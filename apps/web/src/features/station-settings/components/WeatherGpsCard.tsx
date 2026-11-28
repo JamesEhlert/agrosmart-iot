@@ -31,17 +31,14 @@ import {
 } from 'lucide-react';
 import { DeviceModel } from '../../devices/model/device.types';
 import { updateDeviceOperationalSettings } from '../../devices/api/deviceRepository';
+import { CitySearch } from './CitySearch';
+import { Place, formatOffset, formatPlace, offsetHoursForTimeZone } from '../api/geocoding';
 
 interface WeatherGpsCardProps {
   device: DeviceModel;
   disabled?: boolean;
 }
 
-const CITY_PRESETS = [
-  { label: 'Florianópolis / SC', lat: -27.5954, lon: -48.548 },
-  { label: 'Itajaí / SC', lat: -26.9078, lon: -48.6619 },
-  { label: 'Porto Alegre / RS', lat: -30.0346, lon: -51.2177 },
-] as const;
 
 export function WeatherGpsCard({ device, disabled = false }: WeatherGpsCardProps) {
   const [enableWeather, setEnableWeather] = useState(
@@ -51,6 +48,7 @@ export function WeatherGpsCard({ device, disabled = false }: WeatherGpsCardProps
   const [lonStr, setLonStr] = useState(String(device.settings.longitude));
 
   const [isLocating, setIsLocating] = useState(false);
+  const [picked, setPicked] = useState<{ label: string; tz?: string; offset: number | null } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
@@ -282,28 +280,35 @@ export function WeatherGpsCard({ device, disabled = false }: WeatherGpsCardProps
             <span>Usar Posição Deste Aparelho (GPS)</span>
           </button>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-semibold text-ink-muted mr-1">
-              Atalhos rápidos:
-            </span>
-            {CITY_PRESETS.map((city) => (
-              <button
-                key={city.label}
-                type="button"
-                disabled={disabled || isSaving}
-                onClick={() => {
-                  gpsRequestGenRef.current += 1;
-                  setIsLocating(false);
-                  setLatStr(String(city.lat));
-                  setLonStr(String(city.lon));
-                  setEnableWeather(true);
-                }}
-                className="px-2.5 py-1 rounded-lg bg-sunken hover:bg-brand-soft/60 text-xs font-bold text-ink transition disabled:opacity-50"
-              >
-                {city.label}
-              </button>
-            ))}
-          </div>
+        </div>
+
+        <div className="pt-1" data-testid="city-search">
+          <CitySearch
+            disabled={disabled || isSaving}
+            onSelect={(place: Place) => {
+              gpsRequestGenRef.current += 1;
+              setIsLocating(false);
+              setLatStr(place.latitude.toFixed(4));
+              setLonStr(place.longitude.toFixed(4));
+              setEnableWeather(true);
+              setPicked({
+                label: formatPlace(place),
+                tz: place.timeZone,
+                offset: place.timeZone ? offsetHoursForTimeZone(place.timeZone) : null,
+              });
+            }}
+          />
+          {picked && (
+            <p className="mt-2 text-xs text-ink-muted" data-testid="city-picked">
+              <span className="font-bold text-ink">{picked.label}</span> selecionada. Clique em salvar para gravar.
+              {picked.offset !== null && (
+                <>
+                  {' '}Fuso desta cidade agora: <strong>{formatOffset(picked.offset)}</strong>
+                  {Number.isInteger(picked.offset) ? ' — confira em Configurações operacionais.' : ' (a estação aceita só horas inteiras; escolha o mais próximo).'}
+                </>
+              )}
+            </p>
+          )}
         </div>
 
         {feedback && (

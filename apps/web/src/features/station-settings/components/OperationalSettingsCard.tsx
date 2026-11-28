@@ -30,18 +30,15 @@ import {
 } from 'lucide-react';
 import { DeviceModel } from '../../devices/model/device.types';
 import { updateDeviceOperationalSettings } from '../../devices/api/deviceRepository';
+import { ALL_TIMEZONE_OPTIONS } from '../api/geocoding';
 
 interface OperationalSettingsCardProps {
   device: DeviceModel;
   disabled?: boolean;
 }
 
-const DEFAULT_TIMEZONES = [
-  { offset: -3, label: 'UTC-3 (Horário de Brasília — SC / RS / SP)' },
-  { offset: -4, label: 'UTC-4 (Amazonas / Mato Grosso)' },
-  { offset: -2, label: 'UTC-2 (Fernando de Noronha)' },
-  { offset: 0, label: 'UTC+0 (Tempo Universal Coordenado)' },
-];
+// Todos os fusos aceitos pela estação (horas inteiras de UTC-12 a UTC+14), com exemplos e os 4 do Brasil.
+const DEFAULT_TIMEZONES = ALL_TIMEZONE_OPTIONS;
 
 export function OperationalSettingsCard({
   device,
