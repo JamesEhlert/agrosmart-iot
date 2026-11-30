@@ -4,9 +4,27 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logi
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Limites das Agendas Demo)
 DATA DE CRIACAO: 2026-02-18 07:00
-ULTIMA ATUALIZACAO: 2026-11-22T04:15:00Z (UTC)
-VERSAO: v5.27.0 — Comando manual sem confirmação vira "Sem confirmação" (Fase 4.0-E E4)
+ULTIMA ATUALIZACAO: 2026-11-30T23:30:00Z (UTC)
+VERSAO: v5.28.0 — Agendas no horário local de cada estação (`settings.timezone_offset`)
 =====================================================================================
+CHANGELOG v5.28.0 (2026-11-30, defeito de fuso):
+- DEFEITO: o "agora" era único (`TZ_NAME`, Brasília) e `settings.timezone_offset` nunca
+  era lido. Uma agenda das 06:00 de uma estação em UTC−4 disparava às 05:00 locais.
+- A cada ciclo, descobre os deslocamentos em uso lendo `devices` (só o campo
+  `settings.timezone_offset`, cache de `TZ_OFFSET_CACHE_TTL_SEC` = 60 s no contêiner).
+  Valor ausente/inválido = deslocamento atual de `TZ_NAME` (−3; Brasília não tem horário
+  de verão desde 2019). Falha na descoberta = só o grupo padrão (comportamento antigo).
+- Para cada deslocamento: dia da semana, horário e tolerância do minuto anterior locais e
+  a MESMA consulta `collection_group("schedules")` (mesmo índice, sem índice novo).
+- Cada agenda achada só segue se a estação estiver no deslocamento do grupo; a transação
+  revalida o deslocamento (edição concorrente = `timezone_changed`, sem disparo).
+- `command_id` usa a data/hora LOCAIS da estação: para UTC−3 os ids são idênticos aos da
+  v5.27.0 (idempotência preservada na troca de versão).
+- Previsão de chuva pedida e comparada em UTC (antes: horários de São Paulo comparados com
+  o "agora" de Brasília). Janela (3 h) e limiar inalterados; cache por (lat, lon, hora UTC).
+- Logs: `tz_offset` em cada decisão, grupos no `scheduler_tick`, `fw_backend` = v5.28.0.
+- Inalterados: bloqueios (OTA, válvula, telemetria, solo, chuva), Demo, idempotência,
+  varreduras de confirmação e de comandos manuais sem confirmação.
 CHANGELOG v5.27.0 (2026-11-24, Fase 4.0-E E4 / backlog FS-01):
 - Varredura a cada `UNACKED_SWEEP_EVERY_MIN` (5) minutos: comando MANUAL on/off que
   continua `pending` depois de `UNACKED_COMMAND_GRACE_SEC` (150 s = validade de 120 s
@@ -111,6 +129,12 @@ def _env_int(
 # =====================================================================================
 AWS_REGION = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-2"
 TZ_NAME = os.getenv("TZ_NAME", "America/Sao_Paulo")
+# v5.28.0: fuso por estação (deslocamento fixo em horas, mesmo contrato das regras v5.32.0)
+TZ_OFFSET_MIN_HOURS = -12
+TZ_OFFSET_MAX_HOURS = 14
+TZ_FALLBACK_OFFSET_HOURS = -3
+TZ_OFFSET_CACHE_TTL_SEC = _env_int("TZ_OFFSET_CACHE_TTL_SEC", 60, min_val=0, max_val=900)
+TZ_MAX_DEVICES = _env_int("TZ_MAX_DEVICES", 200, min_val=1, max_val=1000)
 IOT_TOPIC_PREFIX = os.getenv("IOT_TOPIC_PREFIX", "agrosmart/v5").strip().strip("/")
 IOT_DATA_ENDPOINT_URL = (
     os.getenv("IOT_DATA_ENDPOINT_URL", "").strip()
@@ -183,6 +207,9 @@ _current_device_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextV
 _current_schedule_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "schedule_id", default=None
 )
+_current_tz_offset: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
+    "tz_offset", default=None
+)
 
 
 def _log(level: str, event_name: str, **fields: Any) -> None:
@@ -206,6 +233,10 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     if sid and "schedule_id" not in fields:
         fields["schedule_id"] = sid
 
+    tzo = _current_tz_offset.get()
+    if tzo is not None and "tz_offset" not in fields:
+        fields["tz_offset"] = tzo
+
     start_ns = _request_start_ns.get()
     elapsed_ms: Optional[float] = None
     if start_ns is not None:
@@ -214,7 +245,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SchedulerLogic",
-        "fw_backend": "v5.26.0",
+        "fw_backend": "v5.28.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -302,6 +333,110 @@ def get_firestore_client() -> firestore.Client:
         init_latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
     )
     return _firestore_client
+
+
+# =====================================================================================
+# v5.28.0: RELÓGIO E FUSO POR ESTAÇÃO
+# =====================================================================================
+_tz_offsets_cache: Dict[str, Any] = {"expires_mono": 0.0, "offsets": None}
+
+
+def _utcnow() -> datetime.datetime:
+    """Relógio UTC do ciclo (isolado para os testes poderem fixar o horário)."""
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _default_tz_offset_hours(now_utc: datetime.datetime) -> int:
+    """Deslocamento padrão = o de `TZ_NAME` agora (−3 em Brasília); inválido = −3."""
+    try:
+        off = now_utc.astimezone(pytz.timezone(TZ_NAME)).utcoffset()
+        secs = int(off.total_seconds()) if off is not None else None
+        if secs is not None and secs % 3600 == 0:
+            hours = secs // 3600
+            if TZ_OFFSET_MIN_HOURS <= hours <= TZ_OFFSET_MAX_HOURS:
+                return hours
+    except Exception:
+        pass
+    return TZ_FALLBACK_OFFSET_HOURS
+
+
+def _parse_tz_offset(raw: Any, default: int) -> int:
+    """Aceita só inteiro (ou float inteiro) entre −12 e +14; o resto vira `default`."""
+    if isinstance(raw, bool):
+        return default
+    if isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, float) and math.isfinite(raw) and raw.is_integer():
+        value = int(raw)
+    else:
+        return default
+    if TZ_OFFSET_MIN_HOURS <= value <= TZ_OFFSET_MAX_HOURS:
+        return value
+    return default
+
+
+def _device_tz_offset(device_data: Dict[str, Any], default: int) -> int:
+    settings = (device_data or {}).get("settings") or {}
+    if not isinstance(settings, dict):
+        return default
+    return _parse_tz_offset(settings.get("timezone_offset"), default)
+
+
+def _station_now(now_utc: datetime.datetime, offset_hours: int) -> datetime.datetime:
+    """Horário local da estação com deslocamento fixo (sem horário de verão)."""
+    return now_utc.astimezone(datetime.timezone(datetime.timedelta(hours=offset_hours)))
+
+
+def _local_slot(now_utc: datetime.datetime, offset_hours: int) -> Dict[str, Any]:
+    """Dia (1=Seg..7=Dom), horário e tolerância do minuto anterior no MESMO dia local."""
+    now_local = _station_now(now_utc, offset_hours)
+    current_time_str = now_local.strftime("%H:%M")
+    candidate_times = [current_time_str]
+    prev_dt = now_local - datetime.timedelta(minutes=1)
+    if prev_dt.date() == now_local.date():
+        prev_time_str = prev_dt.strftime("%H:%M")
+        if prev_time_str != current_time_str:
+            candidate_times.append(prev_time_str)
+    return {
+        "tz_offset": offset_hours,
+        "now_local": now_local,
+        "day_flutter": now_local.weekday() + 1,
+        "current_time": current_time_str,
+        "candidate_times": candidate_times,
+    }
+
+
+def _discover_tz_offsets(db: Any, default_offset: int) -> Tuple[List[int], str, int]:
+    """
+    Deslocamentos em uso nas estações (lê só `settings.timezone_offset`).
+    Retorna (deslocamentos ordenados, origem, estações lidas). Em falha, só o padrão.
+    """
+    now_mono = time.monotonic()
+    cached = _tz_offsets_cache.get("offsets")
+    if cached is not None and now_mono < float(_tz_offsets_cache.get("expires_mono") or 0.0):
+        return (list(cached), "cache", 0)
+    try:
+        offsets = set()
+        read = 0
+        for dev_snap in (
+            db.collection("devices")
+            .select(["settings.timezone_offset"])
+            .limit(TZ_MAX_DEVICES)
+            .stream()
+        ):
+            read += 1
+            offsets.add(_device_tz_offset(dev_snap.to_dict() or {}, default_offset))
+        if not offsets:
+            offsets.add(default_offset)
+        result = sorted(offsets)
+        _tz_offsets_cache["offsets"] = list(result)
+        _tz_offsets_cache["expires_mono"] = now_mono + TZ_OFFSET_CACHE_TTL_SEC
+        if read >= TZ_MAX_DEVICES:
+            _log("WARN", "tz_offsets_device_limit_reached", devices_read=read, limit=TZ_MAX_DEVICES)
+        return (result, "firestore", read)
+    except Exception as exc:
+        _log("WARN", "tz_offsets_discovery_failed", error=str(exc)[:200])
+        return ([default_offset], "fallback", 0)
 
 
 def _has_enough_lambda_time(context: Any) -> bool:
@@ -629,6 +764,8 @@ def check_rain_forecast(
     """
     Consulta a API Open-Meteo (com 1 retry rápido em caso de falha transitória) e avalia
     a probabilidade de precipitação nas próximas `WEATHER_FORECAST_WINDOW_HOURS` (3h).
+    v5.28.0: horários pedidos e comparados em UTC (GMT é o padrão da Open-Meteo), então
+    serve para qualquer fuso; `now_local` pode estar em qualquer fuso (com tzinfo).
     """
     if not (
         math.isfinite(lat)
@@ -638,7 +775,11 @@ def check_rain_forecast(
     ):
         return (False, "Coordenadas GPS fora do intervalo válido (prosseguindo)")
 
-    hour_key = now_local.strftime("%Y%m%d%H")
+    if now_local.tzinfo is None:
+        now_utc_ref = now_local.replace(tzinfo=datetime.timezone.utc)
+    else:
+        now_utc_ref = now_local.astimezone(datetime.timezone.utc)
+    hour_key = now_utc_ref.strftime("%Y%m%d%H")
     cache_key = (round(float(lat), 4), round(float(lon), 4), hour_key)
 
     if cache_key in _cycle_weather_cache:
@@ -649,14 +790,13 @@ def check_rain_forecast(
         f"?latitude={lat:.4f}&longitude={lon:.4f}"
         "&hourly=precipitation_probability"
         "&forecast_days=2"
-        "&timezone=America%2FSao_Paulo"
     )
 
     data: Optional[Dict[str, Any]] = None
     for attempt in range(1, 3):
         try:
             req = urllib.request.Request(
-                url, headers={"User-Agent": "AgroSmart-Precision-IoT/5.26.0"}
+                url, headers={"User-Agent": "AgroSmart-Precision-IoT/5.28.0"}
             )
             with urllib.request.urlopen(req, timeout=5) as response:
                 data = json.loads(response.read().decode("utf-8", errors="replace"))
@@ -680,7 +820,7 @@ def check_rain_forecast(
         _cycle_weather_cache[cache_key] = res
         return res
 
-    now_naive = now_local.replace(tzinfo=None)
+    now_naive = now_utc_ref.replace(tzinfo=None)
     window_start = now_naive.replace(minute=0, second=0, microsecond=0)
     window_end = now_naive + datetime.timedelta(hours=WEATHER_FORECAST_WINDOW_HOURS)
 
@@ -823,12 +963,15 @@ def _atomic_reserve_and_create_scheduled_command(
     expected_sched_time: str,
     expected_day_flutter: int,
     command_expires_epoch: Optional[int] = None,
+    expected_tz_offset: Optional[int] = None,
+    default_tz_offset: int = TZ_FALLBACK_OFFSET_HOURS,
 ) -> Tuple[str, Optional[str], int, int, int]:
     """
     Executa numa única Transação Atómica (`@firestore.transactional`):
       1. Relê `schedules/{schedule_id}` (e `private/demo_auth` apenas para agendas Demo)
          para confirmar que a agenda continua `enabled == True`, no mesmo horário/dia
-         (SCH-1) e que a sessão Demo segue ativa (F1.3);
+         (SCH-1), que a estação continua no mesmo fuso (v5.28.0, `expected_tz_offset`)
+         e que a sessão Demo segue ativa (F1.3);
       2. Aplica teto de 300s para agendas Demo (`created_by_demo is True`);
       3. Verifica se `commands/{command_id}` já existe (permitindo retry de
          `publish_failed` sem cobrar novamente, CMD-2);
@@ -884,6 +1027,12 @@ def _atomic_reserve_and_create_scheduled_command(
             or expected_day_flutter not in fresh_days
         ):
             return ("schedule_disabled_or_changed", "reconfigured", duration_s, now_epoch, default_expires_epoch)
+
+        # v5.28.0: o fuso da estação mudou entre a consulta e a transação
+        if expected_tz_offset is not None:
+            fresh_offset = _device_tz_offset(dev_snap.to_dict() or {}, default_tz_offset)
+            if fresh_offset != expected_tz_offset:
+                return ("schedule_disabled_or_changed", "timezone_changed", duration_s, now_epoch, default_expires_epoch)
 
         effective_duration_s = _parse_schedule_duration_s(fresh_sched)
         if is_demo_schedule:
@@ -1408,9 +1557,12 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
     _cycle_weather_cache.clear()
     _cycle_telemetry_cache.clear()
 
-    tz = pytz.timezone(TZ_NAME)
-    now_local = datetime.datetime.now(tz)
-    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    _current_tz_offset.set(None)
+
+    # v5.28.0: um único relógio UTC; o horário de referência (`TZ_NAME`) só serve às
+    # varreduras e ao corpo da resposta. Cada estação usa o próprio horário local.
+    now_utc = _utcnow()
+    now_ref = now_utc.astimezone(pytz.timezone(TZ_NAME))
     now_epoch = int(time.time())
 
     # v5.27.0 (E4): contagem sem gravar, só por invocação manual com IAM (o EventBridge
@@ -1421,52 +1573,63 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         return {"dry_run": True, "unacked_candidates": found, "command_ids": list(_LAST_DRYRUN_IDS),
                 "grace_sec": UNACKED_COMMAND_GRACE_SEC}
 
-    current_day_flutter = now_local.weekday() + 1  # 1=Seg ... 7=Dom
-    current_time_str = now_local.strftime("%H:%M")
-
-    # Janela de tolerância de 1 minuto (no mesmo dia) contra atrasos de segundo do EventBridge
-    prev_dt = now_local - datetime.timedelta(minutes=1)
-    candidate_times = [current_time_str]
-    if prev_dt.date() == now_local.date():
-        prev_time_str = prev_dt.strftime("%H:%M")
-        if prev_time_str != current_time_str:
-            candidate_times.append(prev_time_str)
-
-    _log(
-        "INFO",
-        "scheduler_tick",
-        now_local=now_local.isoformat(),
-        day_flutter=current_day_flutter,
-        candidate_times=candidate_times,
-        dynamo_table=DYNAMO_TABLE,
-    )
+    default_offset = _default_tz_offset_hours(now_utc)
 
     try:
         db = get_firestore_client()
 
-        t0_q = time.perf_counter()
-        docs_list = list(
-            db.collection_group("schedules")
-            .where("enabled", "==", True)
-            .where("days", "array_contains", current_day_flutter)
-            .where("time", "in", candidate_times)
-            .limit(MAX_SCHEDULES_PER_TICK)
-            .stream()
-        )
-        query_ms = round((time.perf_counter() - t0_q) * 1000.0, 2)
+        # v5.28.0: um grupo por deslocamento em uso (dia, horário e tolerância LOCAIS)
+        tz_offsets, tz_source, tz_devices_read = _discover_tz_offsets(db, default_offset)
+        slots = [_local_slot(now_utc, off) for off in tz_offsets]
 
-        if len(docs_list) >= MAX_SCHEDULES_PER_TICK:
-            _log(
-                "WARN",
-                "scheduler_tick_limit_reached",
-                matched_count=len(docs_list),
-                max_schedules_per_tick=MAX_SCHEDULES_PER_TICK,
+        _log(
+            "INFO",
+            "scheduler_tick",
+            now_utc=now_utc.isoformat(),
+            now_local=now_ref.isoformat(),
+            default_tz_offset=default_offset,
+            tz_source=tz_source,
+            tz_devices_read=tz_devices_read,
+            tz_groups=[
+                {
+                    "tz_offset": sl["tz_offset"],
+                    "now_local": sl["now_local"].isoformat(),
+                    "day_flutter": sl["day_flutter"],
+                    "candidate_times": sl["candidate_times"],
+                }
+                for sl in slots
+            ],
+            dynamo_table=DYNAMO_TABLE,
+        )
+
+        t0_q = time.perf_counter()
+        work_items: List[Tuple[Dict[str, Any], Any]] = []
+        for sl in slots:
+            group_docs = list(
+                db.collection_group("schedules")
+                .where("enabled", "==", True)
+                .where("days", "array_contains", sl["day_flutter"])
+                .where("time", "in", sl["candidate_times"])
+                .limit(MAX_SCHEDULES_PER_TICK)
+                .stream()
             )
+            if len(group_docs) >= MAX_SCHEDULES_PER_TICK:
+                _log(
+                    "WARN",
+                    "scheduler_tick_limit_reached",
+                    matched_count=len(group_docs),
+                    max_schedules_per_tick=MAX_SCHEDULES_PER_TICK,
+                    tz_offset=sl["tz_offset"],
+                )
+            for group_doc in group_docs:
+                work_items.append((sl, group_doc))
+        query_ms = round((time.perf_counter() - t0_q) * 1000.0, 2)
 
         _log(
             "DEBUG",
             "schedules_collection_group_queried",
-            matched_count=len(docs_list),
+            matched_count=len(work_items),
+            tz_groups=len(slots),
             query_latency_ms=query_ms,
         )
 
@@ -1483,13 +1646,19 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             _log("ERROR", "schedule_confirmation_sweep_failed", error=str(exc))
 
         # v5.27.0 (E4): comandos manuais sem confirmação (a cada N minutos; falha = WARN)
-        if now_local.minute % UNACKED_SWEEP_EVERY_MIN == 0:
+        if now_ref.minute % UNACKED_SWEEP_EVERY_MIN == 0:
             try:
                 _expire_unacked_manual_commands(db, now_epoch)
             except Exception as exc:
                 _log("WARN", "unacked_command_sweep_failed", error=str(exc)[:200])
 
-        for doc in docs_list:
+        for slot, doc in work_items:
+            # v5.28.0: horário local do grupo de fuso desta agenda
+            now_local = slot["now_local"]
+            current_day_flutter = slot["day_flutter"]
+            current_time_str = slot["current_time"]
+            _current_tz_offset.set(slot["tz_offset"])
+
             if not _has_enough_lambda_time(context):
                 _log(
                     "WARN",
@@ -1549,6 +1718,17 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                     continue
 
                 device_data = device_doc.to_dict() or {}
+
+                # v5.28.0: só dispara no grupo do fuso da própria estação
+                device_offset = _device_tz_offset(device_data, default_offset)
+                if device_offset != slot["tz_offset"]:
+                    _log(
+                        "DEBUG",
+                        "schedule_skipped_other_tz_group",
+                        device_tz_offset=device_offset,
+                    )
+                    continue
+
                 owner_uid = str(device_data.get("owner_uid") or device_data.get("ownerUid") or "").strip()
                 if not owner_uid:
                     _log("WARN", "schedule_skipped_unowned_device")
@@ -1751,6 +1931,8 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                     expected_sched_time=sched_time_str,
                     expected_day_flutter=current_day_flutter,
                     command_expires_epoch=initial_expires_at,
+                    expected_tz_offset=slot["tz_offset"],
+                    default_tz_offset=default_offset,
                 )
 
                 if tx_status in ("schedule_disabled_or_changed", "demo_schedule_expired"):
@@ -1853,6 +2035,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
 
         _current_device_id.set(None)
         _current_schedule_id.set(None)
+        _current_tz_offset.set(None)
 
         body = {
             "message": "Scheduler cycle completed",
@@ -1860,7 +2043,8 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             "skipped": skipped,
             "duplicates": duplicates,
             "errors": errors,
-            "timestamp": now_local.isoformat(),
+            "timestamp": now_ref.isoformat(),
+            "tz_groups": [sl["tz_offset"] for sl in slots],
             "request_id": request_id,
         }
 
