@@ -50,16 +50,17 @@ describe('WEB-549 cidades do mundo e fusos', () => {
     expect(formatOffset(0)).toBe('UTC+0');
   });
   it('WEB-549-05 tela usa a busca; atalhos fixos e lista curta de fusos saíram', () => {
-    const card = src('features/station-settings/components/WeatherGpsCard.tsx');
+    // v5.50.0: busca e fusos ficam juntos no cartão "Localização da estação"
+    const card = src('features/station-settings/components/StationLocationCard.tsx');
     expect(card).toContain('<CitySearch');
     expect(card).not.toContain('CITY_PRESETS');
-    expect(src('features/station-settings/components/OperationalSettingsCard.tsx')).toContain('ALL_TIMEZONE_OPTIONS');
+    expect(card).toContain('ALL_TIMEZONE_OPTIONS');
   });
   it('WEB-549-06 CSP libera só o endereço de busca de cidades a mais', () => {
     const fb = readFileSync(resolve(__dirname, '../../firebase.json'), 'utf8');
     expect(fb).toContain('https://geocoding-api.open-meteo.com');
   });
-  it('WEB-549-07 versão 5.49.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.49.0');
+  it('WEB-549-07 versão 5.49.x ou posterior', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(49|50)\.\d+$/);
   });
 });

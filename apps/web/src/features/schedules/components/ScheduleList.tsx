@@ -774,6 +774,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
         deviceId={device.id}
         scheduleToEdit={editingSchedule}
         prefill={prefillSchedule}
+        timezoneOffset={tz}
         onClose={() => setIsModalOpen(false)}
       />
     </div>

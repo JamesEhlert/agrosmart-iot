@@ -10,7 +10,7 @@ const src = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8');
 
 describe('WEB-548 última versão da V5', () => {
   it('WEB-548-01 versão 5.48.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(48|49)\.\d+$/);
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(48|49|50)\.\d+$/);
   });
   it('WEB-548-02 sem e-mail nem WhatsApp no site', () => {
     const all = src('features/about/AuthorContact.tsx');
@@ -30,7 +30,8 @@ describe('WEB-548 última versão da V5', () => {
     expect(t).not.toContain('Pausada — não será executada');
   });
   it('WEB-548-06 MOB-09 cabeçalho do cartão de clima empilha no celular', () => {
-    expect(src('features/station-settings/components/WeatherGpsCard.tsx')).toContain('flex flex-col sm:flex-row sm:items-center sm:justify-between');
+    // v5.50.0: o cartão de clima virou "Localização da estação" (mesmo cabeçalho empilhado)
+    expect(src('features/station-settings/components/StationLocationCard.tsx')).toContain('flex flex-col sm:flex-row sm:items-center sm:justify-between');
   });
   it('WEB-548-07 MOB-05 banner do clima mostra seta no celular', () => {
     expect(src('features/weather/components/WeatherSummaryBanner.tsx')).toContain('sm:hidden w-5 h-5');

@@ -17,7 +17,7 @@ import { useAuth } from '../features/auth/hooks/useAuth';
 import { useSelectedDevice } from '../features/devices/hooks/useSelectedDevice';
 import { unlinkDeviceFromCurrentUser } from '../features/devices/api/deviceRepository';
 import { OperationalSettingsCard } from '../features/station-settings/components/OperationalSettingsCard';
-import { WeatherGpsCard } from '../features/station-settings/components/WeatherGpsCard';
+import { StationLocationCard } from '../features/station-settings/components/StationLocationCard';
 import { NvsCalibrationCard } from '../features/station-settings/components/NvsCalibrationCard';
 import { LocalControlsCard } from '../features/station-settings/components/LocalControlsCard';
 import { DemoAccessManagerCard } from '../features/station-settings/components/DemoAccessManagerCard';
@@ -95,8 +95,8 @@ export function SettingsPage() {
         {/* 2. Parâmetros Operacionais */}
         <OperationalSettingsCard device={selectedDevice} disabled={isDemoUser} />
 
-        {/* 3. Inteligência Climática Open-Meteo 3h & Coordenadas GPS */}
-        <WeatherGpsCard device={selectedDevice} disabled={isDemoUser} />
+        {/* 3. v5.50.0: localização da estação (cidade, GPS, coordenadas, fuso e previsão de chuva, um só salvar) */}
+        <StationLocationCard device={selectedDevice} disabled={isDemoUser} />
 
         {/* 4. Calibração Remota da Memória Flash NVS */}
         <NvsCalibrationCard device={selectedDevice} disabled={isDemoUser} />

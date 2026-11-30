@@ -3,12 +3,14 @@
  * ARQUIVO: src/features/station-settings/components/OperationalSettingsCard.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-03T01:05:00-03:00
- * VERSÃO: v5.25.0
+ * DATA DE ATUALIZAÇÃO: 2026-11-30T23:45:00Z (UTC)
+ * VERSÃO: v5.50.0
  * PROPÓSITO: Card de configurações operacionais no Cloud Firestore: Nome Amigável da
- *            Estação, Meta de Umidade do Solo (0..100%), Tempo de Rega Manual (1..15m)
- *            e Fuso Horário.
+ *            Estação, Meta de Umidade do Solo (0..100%) e Tempo de Rega Manual (1..15m).
  * CHANGELOG:
+ * - v5.50.0: o FUSO saiu daqui e foi para o cartão "Localização da estação", que salva
+ *            cidade, coordenadas e fuso juntos. Este cartão NÃO grava mais
+ *            `timezone_offset` (antes podia regravar um fuso antigo por cima do novo).
  * - v5.25.0: [Auditorias 04 e 05]
  *            1. Suporte à prop `disabled` para desabilitar controles nativos no modo
  *               Recrutador (`isDemoUser`), impedindo navegação/submissão via teclado;
@@ -17,7 +19,7 @@
  * =====================================================================================
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Sprout,
   Save,
@@ -26,19 +28,14 @@ import {
   AlertCircle,
   Tag,
   Clock,
-  Globe,
 } from 'lucide-react';
 import { DeviceModel } from '../../devices/model/device.types';
 import { updateDeviceOperationalSettings } from '../../devices/api/deviceRepository';
-import { ALL_TIMEZONE_OPTIONS } from '../api/geocoding';
 
 interface OperationalSettingsCardProps {
   device: DeviceModel;
   disabled?: boolean;
 }
-
-// Todos os fusos aceitos pela estação (horas inteiras de UTC-12 a UTC+14), com exemplos e os 4 do Brasil.
-const DEFAULT_TIMEZONES = ALL_TIMEZONE_OPTIONS;
 
 export function OperationalSettingsCard({
   device,
@@ -47,7 +44,6 @@ export function OperationalSettingsCard({
   const [deviceName, setDeviceName] = useState(device.settings.deviceName);
   const [targetMoisture, setTargetMoisture] = useState(device.settings.targetMoisture);
   const [manualDuration, setManualDuration] = useState(device.settings.manualDuration);
-  const [timezoneOffset, setTimezoneOffset] = useState(device.settings.timezoneOffset);
 
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -59,26 +55,13 @@ export function OperationalSettingsCard({
     setDeviceName(device.settings.deviceName);
     setTargetMoisture(device.settings.targetMoisture);
     setManualDuration(device.settings.manualDuration);
-    setTimezoneOffset(device.settings.timezoneOffset);
     setFeedback(null);
   }, [
     device.id,
     device.settings.deviceName,
     device.settings.targetMoisture,
     device.settings.manualDuration,
-    device.settings.timezoneOffset,
   ]);
-
-  const timezoneOptions = useMemo(() => {
-    if (DEFAULT_TIMEZONES.some((tz) => tz.offset === timezoneOffset)) {
-      return DEFAULT_TIMEZONES;
-    }
-    const sign = timezoneOffset >= 0 ? `+${timezoneOffset}` : String(timezoneOffset);
-    return [
-      ...DEFAULT_TIMEZONES,
-      { offset: timezoneOffset, label: `UTC${sign} (Fuso Personalizado)` },
-    ];
-  }, [timezoneOffset]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,7 +80,6 @@ export function OperationalSettingsCard({
         deviceName: deviceName.trim(),
         targetMoisture,
         manualDuration,
-        timezoneOffset,
       });
       setFeedback({
         type: 'success',
@@ -124,13 +106,13 @@ export function OperationalSettingsCard({
             Parâmetros Operacionais de Irrigação
           </h2>
           <p className="text-xs text-ink-muted">
-            Sincronizados em tempo real com o agendador AWS Lambda e o aplicativo Android
+            Usados pelo agendador na nuvem a cada minuto e pela rega manual
           </p>
         </div>
       </div>
 
       <form onSubmit={handleSave} className="space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="max-w-xl">
           {/* Nome da Estação */}
           <div>
             <label
@@ -150,32 +132,6 @@ export function OperationalSettingsCard({
                 onChange={(e) => setDeviceName(e.target.value)}
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-line text-sm font-semibold focus:outline-none focus:border-brand disabled:bg-slate-100"
               />
-            </div>
-          </div>
-
-          {/* Fuso Horário de Exibição */}
-          <div>
-            <label
-              htmlFor="op-timezone-select"
-              className="block text-xs font-bold text-ink mb-1.5"
-            >
-              Fuso Horário de Exibição da Estação
-            </label>
-            <div className="relative">
-              <Globe className="w-4 h-4 text-ink-muted absolute left-3.5 top-3" />
-              <select
-                id="op-timezone-select"
-                disabled={disabled || isSaving}
-                value={timezoneOffset}
-                onChange={(e) => setTimezoneOffset(Number(e.target.value))}
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-line text-sm font-semibold bg-surface focus:outline-none focus:border-brand disabled:bg-slate-100"
-              >
-                {timezoneOptions.map((tz) => (
-                  <option key={tz.offset} value={tz.offset}>
-                    {tz.label}
-                  </option>
-                ))}
-              </select>
             </div>
           </div>
         </div>

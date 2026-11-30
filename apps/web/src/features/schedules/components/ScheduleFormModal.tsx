@@ -41,6 +41,7 @@ import {
 } from '../model/schedule.types';
 import { Dialog, useConfirm } from '../../../shared/ui';
 import { scheduleFormSnapshot, type ScheduleFormValues } from '../model/scheduleForm';
+import { formatOffset } from '../../station-settings/api/geocoding';
 
 interface ScheduleFormModalProps {
   isOpen: boolean;
@@ -48,6 +49,8 @@ interface ScheduleFormModalProps {
   scheduleToEdit: ScheduleModel | null;
   /** v5.38.0: "Duplicar" — abre como NOVO agendamento já preenchido com esta rotina. */
   prefill?: ScheduleModel | null;
+  /** v5.50.0: fuso da estação (o agendador v5.28.0 dispara no horário local dela). */
+  timezoneOffset?: number;
   onClose: () => void;
 }
 
@@ -56,6 +59,7 @@ export function ScheduleFormModal({
   deviceId,
   scheduleToEdit,
   prefill = null,
+  timezoneOffset = -3,
   onClose,
 }: ScheduleFormModalProps) {
   const { isDemoUser } = useAuth();
@@ -183,7 +187,7 @@ export function ScheduleFormModal({
       dismissible={!isSaving}
       eyebrow={isEditing ? 'Editar rotina' : 'Nova rotina'}
       title={isEditing ? 'Editar agendamento' : 'Novo agendamento'}
-      description={<>Estação <strong>{deviceId}</strong> · horário de Brasília (UTC-3)</>}
+      description={<>Estação <strong>{deviceId}</strong> · horário local da estação ({formatOffset(timezoneOffset)})</>}
     >
       <div>
         {errorMsg && (
