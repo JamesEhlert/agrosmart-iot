@@ -2,7 +2,8 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/components/StationNowCard.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
- * VERSÃO: v5.51.0
+ * VERSÃO: v5.56.0 (compacto: no celular, título + uma linha de chips com "Detalhes" para abrir
+ *          os quadros; no computador, os 4 quadros numa linha mais baixa); v5.51.0
  * PROPÓSITO: Cartão "Agora na estação" no topo do Monitor: responde "está tudo bem?"
  *            em uma linha (ok / atenção / problema) e resume válvula, solo, próxima rega
  *            e o horário da estação (com o fuso). Regras em `../model/stationNow.ts`.
@@ -11,7 +12,7 @@
  * =====================================================================================
  */
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CalendarClock, CheckCircle2, Clock, Droplets, Sprout, XCircle } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, ChevronDown, Clock, Droplets, Sprout, XCircle } from 'lucide-react';
 import type { DeviceModel } from '../../devices/model/device.types';
 import type { TelemetryModel } from '../../telemetry/model/telemetry.types';
 import type { ScheduleModel } from '../../schedules/model/schedule.types';
@@ -72,6 +73,8 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
   }, []);
 
   const tz = device.settings.timezoneOffset;
+  // v5.56.0: no celular os quadros ficam recolhidos até tocar em "Detalhes"
+  const [expanded, setExpanded] = useState(false);
 
   const nextRun = useMemo(() => {
     if (!schedules) return null;
@@ -111,11 +114,15 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
       : view.next;
 
   const tiles = [
-    { key: 'valve', icon: <Droplets className="w-4 h-4" aria-hidden="true" />, label: 'Válvula', ...view.valve },
-    { key: 'soil', icon: <Sprout className="w-4 h-4" aria-hidden="true" />, label: 'Umidade do solo', ...view.soil },
-    { key: 'next', icon: <CalendarClock className="w-4 h-4" aria-hidden="true" />, label: 'Próxima rega', ...nextTile },
+    { key: 'valve', short: 'Válvula', icon: <Droplets className="w-4 h-4" aria-hidden="true" />, label: 'Válvula', ...view.valve },
+    { key: 'soil', short: 'Solo', icon: <Sprout className="w-4 h-4" aria-hidden="true" />, label: 'Umidade do solo', ...view.soil,
+      chip: telemetry?.soilFault ? 'Falha' : undefined },
+    { key: 'next', short: 'Rega', icon: <CalendarClock className="w-4 h-4" aria-hidden="true" />, label: 'Próxima rega', ...nextTile,
+      // chip do celular: só o horário ("06:00") ou "—" quando não há rotina ativa
+      chip: nextTile.title === 'Nenhuma' ? '—' : (nextTile.title.match(/\d{1,2}:\d{2}/)?.[0] ?? undefined) },
     {
       key: 'clock',
+      short: 'Hora',
       icon: <Clock className="w-4 h-4" aria-hidden="true" />,
       label: 'Horário da estação',
       title: view.clock.time,
@@ -124,28 +131,46 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
   ];
 
   return (
-    <section aria-labelledby="station-now-title" data-testid="station-now-card" className={`rounded-2xl border p-5 shadow-sm ${style.box}`}>
-      <div className="flex items-start gap-3">
-        <div className={`shrink-0 mt-0.5 ${style.text}`}>{style.icon}</div>
-        <div className="min-w-0">
+    <section aria-labelledby="station-now-title" data-testid="station-now-card" className={`rounded-2xl border p-3.5 lg:p-4 shadow-sm ${style.box}`}>
+      <div className="flex items-start gap-2.5">
+        <div className={`shrink-0 ${style.text}`}>{style.icon}</div>
+        <div className="min-w-0 flex-1">
           <p className={`text-[11px] font-extrabold uppercase tracking-wide ${style.text}`}>
-            Agora na estação · {style.label}
+            Agora na estação
           </p>
-          <h2 id="station-now-title" className="text-lg font-extrabold text-ink leading-tight">
+          <h2 id="station-now-title" className="text-base lg:text-lg font-extrabold text-ink leading-tight">
             {view.headline}
           </h2>
-          <p className="text-sm text-ink-muted mt-0.5">{view.detail}</p>
+          {/* v5.56.0: quando está tudo certo, a frase de apoio só aparece no computador (no celular repetia o título) */}
+          <p className={`text-sm text-ink-muted mt-0.5 ${view.level === 'ok' ? 'hidden lg:block' : ''}`}>{view.detail}</p>
         </div>
       </div>
 
-      <dl className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* v5.56.0: celular — os 4 valores numa linha só (rótulo pequeno + valor); "Detalhes" abre os quadros */}
+      <ul className="lg:hidden mt-2.5 grid grid-cols-4 gap-1.5" aria-label="Resumo da estação" data-testid="station-now-chips">
         {tiles.map((t) => (
-          <div key={t.key} className="bg-surface rounded-xl border border-line p-3 min-w-0">
+          <li key={t.key} className="min-w-0 rounded-lg bg-surface border border-line px-1.5 py-1 text-center">
+            <span className="flex items-center justify-center gap-1 text-[11px] font-bold uppercase tracking-wide text-ink-muted truncate">
+              {t.short}
+            </span>
+            <span className="block text-xs font-extrabold text-ink truncate" title={t.title}>{'chip' in t && t.chip ? t.chip : t.title}</span>
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} aria-controls="station-now-details"
+        className="lg:hidden mt-1.5 inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-xs font-bold text-ink-muted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+        {expanded ? 'Ocultar detalhes' : 'Ver detalhes'}
+        <ChevronDown className={`w-4 h-4 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+      </button>
+
+      <dl id="station-now-details" className={`mt-2 lg:mt-3 grid-cols-2 lg:grid-cols-4 gap-2 lg:gap-3 ${expanded ? 'grid' : 'hidden lg:grid'}`}>
+        {tiles.map((t) => (
+          <div key={t.key} className="bg-surface rounded-xl border border-line px-3 py-2 min-w-0">
             <dt className="flex items-center gap-1.5 text-xs font-bold text-ink-muted">
               {t.icon}
               {t.label}
             </dt>
-            <dd className="mt-1">
+            <dd className="mt-0.5">
               <span className="block text-base font-extrabold text-ink truncate">{t.title}</span>
               <span className="block text-xs text-ink-muted leading-snug">{t.detail}</span>
             </dd>

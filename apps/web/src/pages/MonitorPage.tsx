@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-01T04:30:00Z (UTC)
- * VERSÃO: v5.54.0 (âncora #controle-irrigacao para o tour do convidado); v5.51.0
+ * VERSÃO: v5.56.0 (cabeçalho compacto no celular); v5.54.0 (âncora #controle-irrigacao); v5.51.0
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
@@ -91,7 +91,9 @@ export function MonitorPage() {
           selectedDevice.isOnline ? (
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-brand motion-safe:animate-pulse" aria-hidden="true" />
-              Online · conectada à nuvem por MQTT com certificado (mTLS)
+              {/* v5.56.0: no celular, só "Online" (a frase longa ocupava duas linhas) */}
+              <span className="sm:hidden">Online</span>
+              <span className="hidden sm:inline">Online · conectada à nuvem por MQTT com certificado (mTLS)</span>
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-danger">
@@ -104,7 +106,7 @@ export function MonitorPage() {
           <>
             {telemetry && (
               <>
-                <span className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-surface border border-line text-xs font-bold text-ink">
+                <span className="hidden sm:inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-surface border border-line text-xs font-bold text-ink">
                   <Clock className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
                   Coleta {formatWithDeviceTimezone(telemetry.timestamp, tzOffset)}
                 </span>
@@ -117,9 +119,10 @@ export function MonitorPage() {
               variant="secondary"
               disabled={isFetching}
               onClick={() => refetch()}
+              aria-label="Atualizar as leituras"
               icon={<RefreshCw className={`w-4 h-4 text-brand ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />}
             >
-              Atualizar
+              <span className="hidden sm:inline">Atualizar</span>
             </Button>
           </>
         }

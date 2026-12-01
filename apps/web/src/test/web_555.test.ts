@@ -143,7 +143,7 @@ describe('WEB-555 App Check desligado (decisão do titular)', () => {
       expect(s).not.toMatch(/App Check|reCAPTCHA/);
     }
   });
-  it('WEB-555-11 versão 5.55.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.55.0');
+  it('WEB-555-11 versão 5.55.0 ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[5-9]\.\d+$/);
   });
 });

@@ -14,6 +14,25 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.56.0] — 2026-12-01
+
+Lighter mobile layout.
+
+### Changed
+- **Mobile bottom bar:** Monitor · Charts · Readings · Schedules · More. The audit log moved into
+  "More" (it is an investigation screen).
+- **"More" sheet:** a short list of screens plus one row of tools, instead of large tiles.
+- **"Right now" card:** on phones, the headline plus the four key values in a single row, with
+  "Show details" to expand; shorter on desktop.
+- **Monitor header on phones:** shorter status text and an icon-only refresh button (accessible
+  name kept). Weather banner is shorter on desktop.
+
+### Fixed
+- The drag handle of mobile sheets was invisible.
+
+### Tests
+- Web: 349 unit tests (an existing readability test caught a 10 px label during development).
+
 ## [web 5.55.0] — 2026-12-01
 
 Demo robustness.

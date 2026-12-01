@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T01:05:00-03:00
- * VERSÃO: v5.25.0
+ * VERSÃO: v5.56.0 (faixa mais baixa no computador); v5.25.0
  * PROPÓSITO: Banner executivo de clima atual com gradiente verde institucional
  *            (`#2E7D32` -> `#1B5E20`) e abertura do modal de 7 dias.
  * CHANGELOG:
@@ -109,7 +109,7 @@ export function WeatherSummaryBanner({ device }: WeatherSummaryBannerProps) {
             setIsModalOpen(true);
           }
         }}
-        className="rounded-2xl bg-gradient-to-br from-brand to-brand-strong text-white p-4 sm:p-5 shadow-md hover:shadow-lg transition cursor-pointer flex items-center justify-between gap-3 sm:gap-4"
+        className="rounded-2xl bg-gradient-to-br from-brand to-brand-strong text-white p-4 sm:p-5 lg:py-3 shadow-md hover:shadow-lg transition cursor-pointer flex items-center justify-between gap-3 sm:gap-4"
       >
         <div className="flex items-center gap-3 sm:gap-5 min-w-0">
           <div className="flex flex-col items-center justify-center w-14 sm:w-16 text-center shrink-0">
@@ -119,7 +119,7 @@ export function WeatherSummaryBanner({ device }: WeatherSummaryBannerProps) {
             </span>
           </div>
 
-          <div className="text-4xl sm:text-5xl font-extrabold tracking-tight">
+          <div className="text-4xl sm:text-5xl lg:text-4xl font-extrabold tracking-tight">
             {forecast.currentTemp}°
           </div>
 

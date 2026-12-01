@@ -156,7 +156,7 @@ export function Dialog({ open, onClose, title, eyebrow, description, children, f
           className={cn('relative w-full bg-surface border border-line shadow-2xl outline-none flex flex-col',
             'max-h-[92dvh] rounded-t-3xl sm:rounded-2xl anim-sheet sm:anim-pop', width)}
         >
-          <div className="sm:hidden mx-auto mt-2 h-1.5 w-10 rounded-full bg-line" aria-hidden="true" />
+          <div className="sm:hidden mx-auto mt-2 h-1.5 w-10 rounded-full bg-slate-300" aria-hidden="true" />
           <div className="flex items-start gap-3 px-5 pt-4 pb-3 border-b border-line">
             <div className="min-w-0 flex-1">
               {eyebrow && <p className="text-[11px] font-extrabold uppercase tracking-wider text-brand mb-0.5">{eyebrow}</p>}
