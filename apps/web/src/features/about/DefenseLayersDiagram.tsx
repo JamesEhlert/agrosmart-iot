@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T23:50:00Z (UTC)
- * VERSÃO: v5.41.0
+ * VERSÃO: v5.55.0 (camada do navegador sem App Check); v5.41.0
  * PROPÓSITO: "Defesa em camadas": o caminho de um comando do navegador até a válvula e o
  *            que cada camada confere. Um pulso desce de camada em camada (CSS leve, sem
  *            biblioteca); com "reduzir movimento" ligado no sistema, nada se move.
@@ -36,7 +36,7 @@ export const DEFENSE_LAYERS: ReadonlyArray<Layer> = [
     color: '#1976D2',
     light: '#90CAF9',
     ink: '#0D47A1',
-    checks: ['Política de conteúdo (CSP) e cabeçalhos de segurança', 'App Check contra robôs', 'Nenhum segredo no código do site'],
+    checks: ['Política de conteúdo (CSP) e cabeçalhos de segurança', 'Limite de pedidos por usuário e por convidado', 'Nenhum segredo no código do site'],
   },
   {
     title: 'Identidade',

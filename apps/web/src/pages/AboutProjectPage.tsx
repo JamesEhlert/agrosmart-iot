@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T21:30:00Z (UTC)
- * VERSÃO: v5.41.0
+ * VERSÃO: v5.55.0 (sem App Check, desligado por decisão do titular); v5.41.0
  * PROPÓSITO: Página "Sobre o Projeto" (F1.4): o que é o AgroSmart, como funciona,
  *            arquitetura em 4 camadas, fluxos principais, segurança, robustez, hardware,
  *            dados e tecnologias. Pensada para titular, convidados e recrutadores.
@@ -247,7 +247,7 @@ const SENSORS: ReadonlyArray<{ icon: ReactNode; name: string; text: string }> = 
 const STACK: ReadonlyArray<{ group: string; items: string[] }> = [
   { group: 'Firmware', items: ['ESP32', 'C++ / Arduino', 'FreeRTOS', 'PlatformIO', 'MQTT + TLS mútuo', 'NVS', 'microSD'] },
   { group: 'Nuvem', items: ['AWS IoT Core', 'API Gateway', 'Lambda (Python)', 'DynamoDB', 'S3', 'EventBridge Scheduler', 'SSM Parameter Store', 'CloudWatch', 'CloudTrail'] },
-  { group: 'Firebase', items: ['Authentication', 'Cloud Firestore', 'Hosting', 'App Check (reCAPTCHA Enterprise)'] },
+  { group: 'Firebase', items: ['Authentication', 'Cloud Firestore', 'Hosting'] },
   { group: 'Web', items: ['React 18', 'TypeScript', 'Vite', 'Tailwind CSS', 'TanStack Query', 'Apache ECharts', 'Zod', 'Vitest'] },
 ];
 
@@ -265,7 +265,7 @@ const TEST_STATS: ReadonlyArray<{ value: string; label: string; text: string }> 
 const MILESTONES: ReadonlyArray<{ title: string; text: string }> = [
   { title: 'TCC em Análise e Desenvolvimento de Sistemas', text: 'Primeira versão: ESP32 com sensores, válvula e controle pelo aplicativo.' },
   { title: 'V5: arquitetura em nuvem', text: 'AWS IoT Core, funções Lambda, DynamoDB e Firebase; site em React e TypeScript.' },
-  { title: 'Revisão de segurança em camadas', text: 'Posse da estação conferida no servidor, regras do banco testadas, App Check, segredos protegidos e acesso de convidado isolado.' },
+  { title: 'Revisão de segurança em camadas', text: 'Posse da estação conferida no servidor, regras do banco testadas, limite de pedidos, segredos protegidos e acesso de convidado isolado.' },
   { title: 'Firmware assinado', text: 'Atualização pela internet (OTA) com assinatura digital conferida em 5 pontos e volta automática se falhar.' },
   { title: 'Estação resiliente', text: 'Fila no cartão SD, confirmações duráveis, proteção contra rajadas e testes de queda de rede e de energia.' },
   { title: 'Site profissional', text: 'Auditoria com filtros e exclusão segura, agendamentos inteligentes, histórico com CSV, explicações e diagramas.' },
@@ -286,7 +286,7 @@ const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; ite
     title: 'Próximo',
     icon: <Rocket className="w-4 h-4 text-info" />,
     tone: 'border-info-soft bg-info-tint/50',
-    items: ['Firmware com recuperação automática de falhas', 'Proteção anti-robô obrigatória (App Check)', 'Gráficos de meses e anos com resumos por hora e por dia'],
+    items: ['Firmware com recuperação automática de falhas', 'Testes automáticos a cada envio de código (CI)', 'Gráficos de meses e anos com resumos por hora e por dia'],
   },
   {
     title: 'Futuro',

@@ -50,7 +50,8 @@ export interface CommandAckEvent {
   terminalEventId?: string | null;
   ackProtocol?: number | null;
   interruptedCommandId?: string | null;
-  resolvedBy?: 'command_doc';
+  /** v5.55.0: 'server_read' = confirmado pela leitura direta do servidor (tempo real congelado). */
+  resolvedBy?: 'command_doc' | 'server_read';
   confirmedByServer?: boolean;
 }
 

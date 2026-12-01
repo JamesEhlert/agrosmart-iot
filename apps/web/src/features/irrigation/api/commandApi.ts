@@ -5,14 +5,15 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 — F1.4)
  * DATA DE ATUALIZAÇÃO: 2026-11-21T02:30:00Z (UTC)
- * VERSÃO: v5.29.0 (ACK Web v1 + Geracao/Revogacao de Passe Demo via Backend AWS)
+ * VERSÃO: v5.55.0 (ACK: consulta direta ao servidor se o tempo real congelar); v5.29.0 (ACK Web v1
+ *         + Geracao/Revogacao de Passe Demo via Backend AWS)
  * PROPÓSITO: Serviço unificado de envio de comandos (`POST /command`), administração
  *            Zero-Trust de passes Demo (exclusivo do titular) e escuta reativa do ACK
  *            no Firestore com rastreamento detalhado em UTC (diagnostics.ts).
  * =====================================================================================
  */
 
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, getDocFromServer, onSnapshot } from 'firebase/firestore';
 import { awsAuthenticatedFetch } from '../../../shared/api/httpClient';
 import { EnvConfig } from '../../../shared/config/env';
 import { firestoreDb } from '../../../shared/config/firebase';
@@ -376,12 +377,76 @@ export async function sendOtaUpdateCommand(params: {
   };
 }
 
-/** Wait only for the correlated command document confirmed by the Firestore server. */
-export function waitForCommandAck(params: {
+/**
+ * v5.55.0: consulta direta ao servidor enquanto espera o ACK. Se a conexão em tempo real do
+ * Firestore "congelar" (comum no celular depois de a tela apagar ou de trocar de rede), só
+ * chegam fotos do CACHE, que nunca valem como confirmação; o site esperava 20 s e mostrava
+ * "não confirmado" mesmo com o ACK já gravado no servidor (01/12, 06:19–06:25Z). Agora, a
+ * partir de 5 s, o site também lê o documento DIRETO DO SERVIDOR a cada 4 s até o prazo.
+ * A leitura do servidor passa pelas MESMAS regras do ouvinte (nada de cache).
+ */
+export const ACK_SERVER_CHECK_FIRST_MS = 5_000;
+export const ACK_SERVER_CHECK_EVERY_MS = 4_000;
+
+export interface AckWaitParams {
   deviceId: string;
   commandId: string;
   targetStatuses: AckLifecycleStatus[];
   expectedAction?: 'on' | 'off' | 'config' | 'ota';
+}
+
+export type AckEvaluation =
+  | { kind: 'ack'; event: CommandAckEvent }
+  | { kind: 'wait' }
+  | { kind: 'mismatch'; what: 'identity' | 'requested_action' };
+
+/**
+ * Regras de confirmação do documento do comando (puras; usadas pelo ouvinte e pela leitura
+ * direta do servidor). Nunca recebe dado de cache: quem chama garante isso.
+ */
+export function evaluateCommandAck(
+  data: Record<string, unknown>,
+  params: AckWaitParams,
+  resolvedBy: 'command_doc' | 'server_read' = 'command_doc',
+): AckEvaluation {
+  const rawStatus = String(data.last_status ?? data.status ?? 'unknown').trim().toLowerCase() as AckLifecycleStatus;
+  if ((data.command_id != null && data.command_id !== params.commandId) ||
+      (data.device_id != null && data.device_id !== params.deviceId)) {
+    return { kind: 'mismatch', what: 'identity' };
+  }
+  if (params.expectedAction && data.requested_action != null && data.requested_action !== params.expectedAction) {
+    return { kind: 'mismatch', what: 'requested_action' };
+  }
+  if (!params.targetStatuses.includes(rawStatus)) return { kind: 'wait' };
+  if (params.expectedAction === 'off' && rawStatus === 'done' && data.action !== 'off') return { kind: 'wait' };
+  if (params.expectedAction === 'on' && rawStatus === 'started' && data.action !== 'on') return { kind: 'wait' };
+  const resolvedInterruptedId =
+    typeof data.interrupted_cmd_id === 'string' && data.interrupted_cmd_id
+      ? data.interrupted_cmd_id
+      : typeof data.released_pending_command_id === 'string' && data.released_pending_command_id
+        ? data.released_pending_command_id
+        : null;
+  return {
+    kind: 'ack',
+    event: {
+      commandId: params.commandId, status: rawStatus,
+      result: typeof data.result === 'string' ? data.result : null,
+      action: typeof data.action === 'string' ? data.action : null,
+      duration: typeof data.duration === 'number' && Number.isFinite(data.duration) ? data.duration : null,
+      reason: typeof data.reason === 'string' ? data.reason : null,
+      error: parseCommandErrorField(data.error),
+      updatedAt: parseFirestoreDate(data.last_status_at ?? data.updated_at),
+      evidence: typeof data.evidence === 'string' ? data.evidence : null,
+      terminalEventId: typeof data.terminal_event_id === 'string' ? data.terminal_event_id : null,
+      ackProtocol: typeof data.ack_protocol === 'number' ? data.ack_protocol : null,
+      interruptedCommandId: resolvedInterruptedId,
+      resolvedBy, confirmedByServer: true,
+    },
+  };
+}
+
+/** Wait only for the correlated command document confirmed by the Firestore server. */
+export function waitForCommandAck(params: AckWaitParams & {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<CommandAckEvent> {
@@ -394,14 +459,22 @@ export function waitForCommandAck(params: {
     device_id: params.deviceId, command_id: params.commandId,
     expected_action: params.expectedAction, target_statuses: params.targetStatuses,
     timeout_ms: timeoutMs, confirmation_policy: 'server_command_document',
+    server_check_first_ms: ACK_SERVER_CHECK_FIRST_MS,
   });
 
   return new Promise<CommandAckEvent>((resolve, reject) => {
     let settled = false;
     let unsubscribeCmd: (() => void) | null = null;
     let timerId: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let serverTimerId: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let serverSnapshots = 0;
+    let cacheSnapshots = 0;
+    let serverReads = 0;
+    let stallLogged = false;
+    const elapsed = () => Math.round(performance.now() - waitStartPerf);
     const cleanup = () => {
       if (timerId !== null) { globalThis.clearTimeout(timerId); timerId = null; }
+      if (serverTimerId !== null) { globalThis.clearTimeout(serverTimerId); serverTimerId = null; }
       params.signal?.removeEventListener('abort', onAbort);
       if (unsubscribeCmd) { const unsubscribe = unsubscribeCmd; unsubscribeCmd = null; unsubscribe(); }
     };
@@ -409,10 +482,32 @@ export function waitForCommandAck(params: {
       if (settled) return;
       settled = true; cleanup(); reject(error);
     };
+    const succeed = (ackEvent: CommandAckEvent) => {
+      if (settled) return;
+      settled = true; cleanup();
+      logWebDiagnostic('INFO', 'ack.wait.resolved', {
+        device_id: params.deviceId, command_id: params.commandId, resolved_by: ackEvent.resolvedBy,
+        status: ackEvent.status, result: ackEvent.result, reason: ackEvent.reason,
+        interrupted_cmd_id: ackEvent.interruptedCommandId,
+        evidence: ackEvent.evidence, terminal_event_id: ackEvent.terminalEventId,
+        confirmed_by_server: true, elapsed_ms: elapsed(),
+        listener_server_snapshots: serverSnapshots, listener_cache_snapshots: cacheSnapshots, server_reads: serverReads,
+      });
+      resolve(ackEvent);
+    };
+    const handle = (data: Record<string, unknown>, by: 'command_doc' | 'server_read') => {
+      const ev = evaluateCommandAck(data, params, by);
+      if (ev.kind === 'mismatch') {
+        logWebDiagnostic('ERROR', ev.what === 'identity' ? 'ack.snapshot.identity_mismatch' : 'ack.snapshot.requested_action_mismatch', {
+          device_id: params.deviceId, command_id: params.commandId, source: by,
+        });
+        return;
+      }
+      if (ev.kind === 'ack') succeed(ev.event);
+    };
     const onAbort = () => {
       logWebDiagnostic('WARN', 'ack.wait.aborted', {
-        device_id: params.deviceId, command_id: params.commandId,
-        elapsed_ms: Math.round(performance.now() - waitStartPerf),
+        device_id: params.deviceId, command_id: params.commandId, elapsed_ms: elapsed(),
       });
       fail(new DOMException('Espera de ACK cancelada; isso não cancela um comando já enviado.', 'AbortError'));
     };
@@ -422,11 +517,46 @@ export function waitForCommandAck(params: {
     timerId = globalThis.setTimeout(() => {
       logWebDiagnostic('WARN', 'ack.wait.timeout', {
         device_id: params.deviceId, command_id: params.commandId,
-        expected_action: params.expectedAction, outcome: 'unconfirmed',
-        elapsed_ms: Math.round(performance.now() - waitStartPerf),
+        expected_action: params.expectedAction, outcome: 'unconfirmed', elapsed_ms: elapsed(),
+        listener_server_snapshots: serverSnapshots, listener_cache_snapshots: cacheSnapshots, server_reads: serverReads,
       });
       fail(new Error('TIMEOUT_ACK'));
     }, timeoutMs);
+
+    const checkServer = () => {
+      serverTimerId = null;
+      if (settled) return;
+      if (!stallLogged && serverSnapshots === 0) {
+        stallLogged = true;
+        logWebDiagnostic('WARN', 'ack.listen.no_server_snapshot', {
+          device_id: params.deviceId, command_id: params.commandId,
+          cache_snapshots: cacheSnapshots, elapsed_ms: elapsed(),
+          note: 'conexão em tempo real sem dados do servidor; consultando o servidor diretamente',
+        });
+      }
+      serverReads += 1;
+      getDocFromServer(cmdRef)
+        .then((snap) => {
+          if (settled) return;
+          logWebDiagnostic('DEBUG', 'ack.server_read', {
+            device_id: params.deviceId, command_id: params.commandId, exists: snap.exists(),
+            status: snap.exists() ? String(snap.data()?.last_status ?? snap.data()?.status ?? 'unknown') : null,
+            read_no: serverReads, elapsed_ms: elapsed(),
+          });
+          if (snap.exists()) handle(snap.data() ?? {}, 'server_read');
+        })
+        .catch((error: unknown) => {
+          logWebDiagnostic('WARN', 'ack.server_read.error', {
+            device_id: params.deviceId, command_id: params.commandId, read_no: serverReads,
+            error_message: String((error as Error)?.message || error).slice(0, 120),
+          });
+        })
+        .finally(() => {
+          if (!settled) serverTimerId = globalThis.setTimeout(checkServer, ACK_SERVER_CHECK_EVERY_MS);
+        });
+    };
+    serverTimerId = globalThis.setTimeout(checkServer, Math.min(ACK_SERVER_CHECK_FIRST_MS, timeoutMs));
+
     try {
       unsubscribeCmd = onSnapshot(
         cmdRef,
@@ -434,63 +564,16 @@ export function waitForCommandAck(params: {
         (snap) => {
           if (settled || !snap.exists()) return;
           const data = snap.data() ?? {};
-          const rawStatus = String(data.last_status ?? data.status ?? 'unknown').trim().toLowerCase() as AckLifecycleStatus;
-          const parsedError = parseCommandErrorField(data.error);
-          const resolvedInterruptedId =
-            typeof data.interrupted_cmd_id === 'string' && data.interrupted_cmd_id
-              ? data.interrupted_cmd_id
-              : typeof data.released_pending_command_id === 'string' && data.released_pending_command_id
-                ? data.released_pending_command_id
-                : null;
-
           logWebDiagnostic('DEBUG', 'ack.snapshot.command_doc', {
             device_id: params.deviceId, command_id: params.commandId,
-            status: rawStatus, result: data.result ?? null, reason: data.reason ?? null,
-            interrupted_cmd_id: resolvedInterruptedId,
+            status: String(data.last_status ?? data.status ?? 'unknown'), result: data.result ?? null, reason: data.reason ?? null,
             terminal_event_id: data.terminal_event_id ?? null, evidence: data.evidence ?? null,
             from_cache: snap.metadata.fromCache, has_pending_writes: snap.metadata.hasPendingWrites,
-            elapsed_ms: Math.round(performance.now() - waitStartPerf),
+            elapsed_ms: elapsed(),
           });
-          if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
-          if ((data.command_id != null && data.command_id !== params.commandId) ||
-              (data.device_id != null && data.device_id !== params.deviceId)) {
-            logWebDiagnostic('ERROR', 'ack.snapshot.identity_mismatch', {
-              device_id: params.deviceId, command_id: params.commandId,
-            });
-            return;
-          }
-          if (params.expectedAction && data.requested_action != null && data.requested_action !== params.expectedAction) {
-            logWebDiagnostic('ERROR', 'ack.snapshot.requested_action_mismatch', {
-              device_id: params.deviceId, command_id: params.commandId,
-            });
-            return;
-          }
-          if (!params.targetStatuses.includes(rawStatus)) return;
-          if (params.expectedAction === 'off' && rawStatus === 'done' && data.action !== 'off') return;
-          if (params.expectedAction === 'on' && rawStatus === 'started' && data.action !== 'on') return;
-          const ackEvent: CommandAckEvent = {
-            commandId: params.commandId, status: rawStatus,
-            result: typeof data.result === 'string' ? data.result : null,
-            action: typeof data.action === 'string' ? data.action : null,
-            duration: typeof data.duration === 'number' && Number.isFinite(data.duration) ? data.duration : null,
-            reason: typeof data.reason === 'string' ? data.reason : null,
-            error: parsedError,
-            updatedAt: parseFirestoreDate(data.last_status_at ?? data.updated_at),
-            evidence: typeof data.evidence === 'string' ? data.evidence : null,
-            terminalEventId: typeof data.terminal_event_id === 'string' ? data.terminal_event_id : null,
-            ackProtocol: typeof data.ack_protocol === 'number' ? data.ack_protocol : null,
-            interruptedCommandId: resolvedInterruptedId,
-            resolvedBy: 'command_doc', confirmedByServer: true,
-          };
-          settled = true; cleanup();
-          logWebDiagnostic('INFO', 'ack.wait.resolved', {
-            device_id: params.deviceId, command_id: params.commandId, resolved_by: 'command_doc',
-            status: ackEvent.status, result: ackEvent.result, reason: ackEvent.reason,
-            interrupted_cmd_id: ackEvent.interruptedCommandId,
-            evidence: ackEvent.evidence, terminal_event_id: ackEvent.terminalEventId,
-            confirmed_by_server: true, elapsed_ms: Math.round(performance.now() - waitStartPerf),
-          });
-          resolve(ackEvent);
+          if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) { cacheSnapshots += 1; return; }
+          serverSnapshots += 1;
+          handle(data, 'command_doc');
         },
         (error) => {
           if (settled) return;
@@ -498,7 +581,11 @@ export function waitForCommandAck(params: {
             device_id: params.deviceId, command_id: params.commandId, outcome: 'unconfirmed',
             error_message: error?.message || String(error),
           });
-          fail(error);
+          // Sem permissão: falha na hora (passe revogado, sessão encerrada).
+          const code = String((error as { code?: string })?.code ?? '');
+          if (code === 'permission-denied' || code === 'unauthenticated') { fail(error); return; }
+          // v5.55.0: outros erros do ouvinte (rede): a consulta direta ao servidor continua até o prazo
+          if (unsubscribeCmd) { const u = unsubscribeCmd; unsubscribeCmd = null; u(); }
         },
       );
       if (settled && unsubscribeCmd) { unsubscribeCmd(); unsubscribeCmd = null; }

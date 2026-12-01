@@ -118,7 +118,7 @@ describe('WEB-554 login no celular e atalho do tour', () => {
     expect(GUEST_TOUR_STEPS.filter((s) => s.shortcut).length).toBe(1);
   });
 
-  it('WEB-554-13 versão 5.54.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.54.0');
+  it('WEB-554-13 versão 5.54.0 ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[4-9]\.\d+$/);
   });
 });

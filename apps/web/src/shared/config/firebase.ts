@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-23T11:30:00Z
- * VERSÃO: v5.34.0
+ * VERSÃO: v5.55.0 (App Check desligado no site por decisão do titular); v5.34.0
  * PROPÓSITO: Inicializa e exporta as instâncias Singleton do Firebase Authentication,
  *            Cloud Firestore e provedor Google OAuth 2.0.
  * CHANGELOG:
@@ -89,6 +89,16 @@ export function waitForRecaptchaEnterprise(
   });
 }
 
+/**
+ * v5.55.0 — DECISÃO DO TITULAR (2026-12-01): o App Check fica DESLIGADO no site.
+ * Motivo: nada pode impedir um recrutador de usar o sistema numa demonstração, e o reCAPTCHA
+ * é um script de terceiros que pode falhar, atrasar ou ser barrado por bloqueadores. O
+ * back-end também está com `APPCHECK_MODE=off` (Authorizer e SendCommand) e nenhum serviço do
+ * Firebase exige App Check. Com `false`, o site não carrega o reCAPTCHA nem envia o cabeçalho
+ * `X-Firebase-AppCheck`. O código fica pronto para religar trocando para `true`.
+ */
+export const APP_CHECK_WEB_ENABLED = false;
+
 let appCheckInstance: AppCheck | null = null;
 
 /** Instancia atual do App Check (`null` enquanto liga, em testes ou sem reCAPTCHA). */
@@ -102,6 +112,10 @@ export function getFirebaseAppCheck(): AppCheck | null {
  */
 async function startFirebaseAppCheck(): Promise<AppCheck | null> {
   if (typeof window === 'undefined' || typeof document === 'undefined' || import.meta.env.MODE === 'test') {
+    return null;
+  }
+  if (!APP_CHECK_WEB_ENABLED) {
+    logWebDiagnostic('INFO', 'appcheck.disabled_by_decision', { note: 'App Check desligado no site (v5.55.0)' });
     return null;
   }
   const siteKey = EnvConfig.appCheck.recaptchaEnterpriseSiteKey;

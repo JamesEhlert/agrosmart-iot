@@ -14,6 +14,27 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.55.0] — 2026-12-01
+
+Demo robustness.
+
+### Fixed
+- **Valve confirmation on mobile.** A log review showed the whole chain worked (command published,
+  station executed it, acknowledgement stored in under a second), but a phone's real-time
+  connection had silently stalled and only delivered cached data, which never counts as a
+  confirmation. The page now also reads the command document directly from the server every few
+  seconds after the first 5 s, using exactly the same validation rules, until the 20 s deadline.
+  A permission error still fails immediately.
+
+### Removed
+- **Firebase App Check** (owner's decision: nothing may block a reviewer during a live demo; the
+  reCAPTCHA script is a third-party dependency that can fail or be blocked). The site no longer
+  loads reCAPTCHA; the back-end verification is switched off by configuration and no Firebase
+  service enforces it. The code stays ready to be re-enabled.
+
+### Tests
+- Web: 342 unit tests, including a simulated stalled real-time connection.
+
 ## [web 5.54.0] — 2026-12-01
 
 Guest experience, part two: first and last impressions. Front-end only.
