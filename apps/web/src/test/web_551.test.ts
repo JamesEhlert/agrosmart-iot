@@ -37,7 +37,7 @@ describe('WEB-551 Agora na estação', () => {
     expect(v.headline).toBe('Tudo certo');
     expect(v.clock).toEqual({ time: '23:00', tz: 'UTC−3' });
     expect(v.valve.title).toBe('Fechada');
-    expect(v.soil).toMatchObject({ title: '40 %', belowTarget: true });
+    expect(v.soil).toMatchObject({ title: '40%', belowTarget: true });
     expect(v.soil.detail).toContain('a próxima rega irriga');
     expect(v.next).toEqual({ title: 'amanhã 06:00', detail: 'em 7 h · Rega manhã' });
   });
@@ -54,7 +54,7 @@ describe('WEB-551 Agora na estação', () => {
 
   it('WEB-551-03 frases seguem o agendador: solo na meta pula a rega; previsão pode cancelar', () => {
     const v = assessStationNow({ ...base, soilMoisture: 75, enableWeatherControl: true });
-    expect(v.soil).toMatchObject({ title: '75 %', belowTarget: false });
+    expect(v.soil).toMatchObject({ title: '75%', belowTarget: false });
     expect(v.soil.detail).toContain('a próxima rega é pulada');
     expect(v.next.detail).toContain('pode ser cancelada por chuva prevista');
     expect(assessStationNow({ ...base, soilFault: true }).soil.title).toBe('Falha no sensor');

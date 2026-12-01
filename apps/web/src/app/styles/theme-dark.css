@@ -101,6 +101,7 @@
 :where(.dark) .focus-visible\:ring-\[\#1976D2\]:focus-visible{--tw-ring-color:rgb(43 107 171)}
 :where(.dark) .focus-visible\:ring-\[\#2E7D32\]:focus-visible{--tw-ring-color:rgb(46 125 50)}
 :where(.dark) .focus-visible\:ring-\[\#2E7D32\]\/40:focus-visible{--tw-ring-color:rgb(46 125 50 / 0.4)}
+:where(.dark) .focus-visible\:ring-emerald-400:focus-visible{--tw-ring-color:rgb(43 171 124)}
 :where(.dark) .focus-visible\:ring-sky-400:focus-visible{--tw-ring-color:rgb(43 132 171)}
 :where(.dark) .focus-visible\:ring-white:focus-visible{--tw-ring-color:rgb(38 49 61)}
 :where(.dark) .focus\:border-emerald-400:focus{border-color:rgb(43 171 124)}
@@ -157,6 +158,7 @@
 :where(.dark) .text-amber-800{color:rgb(241 170 126)}
 :where(.dark) .text-blue-500{color:rgb(126 170 241)}
 :where(.dark) .text-blue-800{color:rgb(133 157 234)}
+:where(.dark) .text-emerald-900{color:rgb(126 241 211)}
 :where(.dark) .text-sky-400{color:rgb(126 206 241)}
 :where(.dark) .text-sky-800{color:rgb(126 201 241)}
 :where(.dark) .text-sky-900{color:rgb(126 199 241)}

@@ -1,5 +1,5 @@
 /**
- * ARQUIVO: src/shared/ui/UpdateBanner.tsx — v5.52.0
+ * ARQUIVO: src/shared/ui/UpdateBanner.tsx — v5.53.0 (posição fixa vem do bloco de faixas do AppShell); v5.52.0
  * Faixa "Nova versão disponível". Verifica `/version.json` 10 s depois de abrir, a cada
  * 15 min com a aba visível, ao voltar para a aba e quando a internet volta (no máximo uma
  * vez por minuto). Nunca recarrega sozinho: "Atualizar agora" recarrega; "Depois" esconde
@@ -74,7 +74,7 @@ export function UpdateBanner() {
   if (!remote) return null;
   return (
     <div role="status" aria-live="polite" data-testid="update-banner"
-      className="sticky top-14 lg:top-20 z-[19] bg-sky-50 border-b border-sky-300 text-sky-900 px-4 lg:px-8 py-2 text-xs sm:text-sm font-semibold flex flex-wrap items-center gap-x-3 gap-y-1">
+      className="bg-sky-50 border-b border-sky-300 text-sky-900 px-4 lg:px-8 py-2 text-xs sm:text-sm font-semibold flex flex-wrap items-center gap-x-3 gap-y-1">
       <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
       <span className="flex-1 min-w-[12rem]">
         Nova versão do site disponível (v{remote.version}). Atualize para usar a versão mais recente.

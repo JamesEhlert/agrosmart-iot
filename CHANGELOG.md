@@ -14,6 +14,28 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.53.0] — 2026-12-01
+
+Guest (recruiter) experience, part one. Front-end only: the guest pass, Firestore rules and
+back-end are unchanged, and the server is still the one that ends the session.
+
+### Added
+- **Guest session bar:** "Guest access until HH:MM · time left: 1 h 12 min", shown in the
+  visitor's own clock (they may be in another time zone) and rounded down. In the last 10 minutes
+  it switches to a warning color.
+- **3-step guided tour** ("A real station", "You can irrigate", "Everything is audited"): opens
+  once per pass, can be reopened from the bar ("How it works"), can be skipped at any time and
+  each step links to the page it describes. The limits it mentions are asserted against the same
+  constants the pages use.
+
+### Fixed
+- Top banners (offline, new version, guest) are stacked in a single sticky block instead of
+  overlapping.
+- "Right now" card: percentages are written like the rest of the Monitor page ("73%").
+
+### Tests
+- Web: 318 unit tests.
+
 ## [web 5.52.0] — 2026-12-01
 
 ### Added

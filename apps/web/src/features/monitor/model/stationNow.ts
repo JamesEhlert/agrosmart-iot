@@ -2,7 +2,8 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/model/stationNow.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.52.0 (frase do solo coerente com "nenhuma rotina ativa")
+ * VERSÃO: v5.53.0 (porcentagem sem espaço, como o resto do Monitor); v5.52.0 (frase do solo
+ *         coerente com "nenhuma rotina ativa")
  * PROPÓSITO: Regras puras do cartão "Agora na estação" (Monitor): responde "está tudo
  *            bem?" com um nível (ok / atenção / problema), uma frase e quatro resumos
  *            (válvula, solo, próxima rega e horário da estação).
@@ -75,7 +76,7 @@ export function assessStationNow(i: StationNowInput): StationNowView {
   // ---- solo
   let soil: StationNowView['soil'];
   if (!i.hasTelemetry || i.soilMoisture === null || !Number.isFinite(i.soilMoisture)) {
-    soil = { title: 'Sem leitura', detail: `meta ${Math.round(i.targetMoisture)} %`, belowTarget: null };
+    soil = { title: 'Sem leitura', detail: `meta ${Math.round(i.targetMoisture)}%`, belowTarget: null };
   } else if (i.soilFault) {
     soil = { title: 'Falha no sensor', detail: 'regas agendadas são puladas', belowTarget: null };
   } else {
@@ -84,14 +85,14 @@ export function assessStationNow(i: StationNowInput): StationNowView {
     // v5.52.0: sem rotina ativa não há "próxima rega" para prometer (antes o cartão dizia
     // "a próxima rega irriga" ao lado de "Próxima rega: Nenhuma").
     soil = {
-      title: `${Math.round(i.soilMoisture)} %`,
+      title: `${Math.round(i.soilMoisture)}%`,
       detail: !i.nextRun
         ? below
-          ? `abaixo da meta de ${meta} %; nenhuma rotina ativa para irrigar`
-          : `na meta de ${meta} %`
+          ? `abaixo da meta de ${meta}%; nenhuma rotina ativa para irrigar`
+          : `na meta de ${meta}%`
         : below
-          ? `abaixo da meta de ${meta} %: a próxima rega irriga`
-          : `na meta de ${meta} %: a próxima rega é pulada`,
+          ? `abaixo da meta de ${meta}%: a próxima rega irriga`
+          : `na meta de ${meta}%: a próxima rega é pulada`,
       belowTarget: below,
     };
   }

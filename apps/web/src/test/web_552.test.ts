@@ -42,20 +42,20 @@ const LOCAL = { version: '5.52.0', buildUtc: '2026-12-01T05:00:00.000Z' };
 describe('WEB-552 cartão "Agora na estação": solo sem rotina ativa', () => {
   it('WEB-552-01 abaixo da meta e sem rotina: não promete rega (caso do print de 01/12)', () => {
     const v = assessStationNow(base);
-    expect(v.soil).toMatchObject({ title: '0 %', belowTarget: true });
-    expect(v.soil.detail).toBe('abaixo da meta de 73 %; nenhuma rotina ativa para irrigar');
+    expect(v.soil).toMatchObject({ title: '0%', belowTarget: true });
+    expect(v.soil.detail).toBe('abaixo da meta de 73%; nenhuma rotina ativa para irrigar');
     expect(v.soil.detail).not.toContain('próxima rega');
     expect(v.next).toEqual({ title: 'Nenhuma', detail: 'nenhuma rotina ativa' });
   });
 
   it('WEB-552-02 na meta e sem rotina: só informa a meta', () => {
-    expect(assessStationNow({ ...base, soilMoisture: 80 }).soil.detail).toBe('na meta de 73 %');
+    expect(assessStationNow({ ...base, soilMoisture: 80 }).soil.detail).toBe('na meta de 73%');
   });
 
   it('WEB-552-03 com rotina ativa as frases continuam as da 5.51.0', () => {
     const nextRun = { whenText: 'hoje 06:00', relText: 'em 2 h', label: null };
-    expect(assessStationNow({ ...base, nextRun }).soil.detail).toBe('abaixo da meta de 73 %: a próxima rega irriga');
-    expect(assessStationNow({ ...base, nextRun, soilMoisture: 73 }).soil.detail).toBe('na meta de 73 %: a próxima rega é pulada');
+    expect(assessStationNow({ ...base, nextRun }).soil.detail).toBe('abaixo da meta de 73%: a próxima rega irriga');
+    expect(assessStationNow({ ...base, nextRun, soilMoisture: 73 }).soil.detail).toBe('na meta de 73%: a próxima rega é pulada');
     expect(assessStationNow({ ...base, nextRun }).next.detail).toContain('pode ser cancelada por chuva prevista');
   });
 });
@@ -122,7 +122,7 @@ describe('WEB-552 aviso "Nova versão disponível"', () => {
     expect(cfg).toContain('plugins: [react(), versionFile()]');
   });
 
-  it('WEB-552-10 versão 5.52.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.52.0');
+  it('WEB-552-10 versão 5.52.0 ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[2-9]\.\d+$/);
   });
 });
