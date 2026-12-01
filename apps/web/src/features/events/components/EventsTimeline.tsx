@@ -69,6 +69,7 @@ import {
   ActivityLogModel,
   formatLogMessageDuration,
   PROTECTIVE_EVENT_REASONS,
+  eventTimezone,
 } from '../model/event.types';
 import {
   isDeletionProtected,
@@ -92,6 +93,7 @@ import {
 import { useLogBrowser } from '../hooks/useLogBrowser';
 import { CleanupOlderModal, DeleteSelectedModal } from './LogMaintenanceModals';
 import { formatWithDeviceTimezone } from '../../../shared/lib/formatters';
+import { formatOffset } from '../../station-settings/api/geocoding';
 import { classifyAuditEvent, auditEventSource } from '../model/auditPresentation';
 import { EventAuditModal } from './EventAuditModal';
 import { scrollBehavior } from '../../../shared/lib/motion';
@@ -741,7 +743,11 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
                       <p className="text-sm font-bold text-ink line-clamp-2">{formatLogMessageDuration(log.message)}</p>
                       <p className="text-xs text-ink-muted mt-0.5">
                         {log.deviceEventAt ? 'Horário da estação · ' : 'Registro no servidor · '}
-                        {formatWithDeviceTimezone(log.deviceEventAt ?? log.timestamp, tzOffset)} • {auditEventSource(log)}
+                        {formatWithDeviceTimezone(log.deviceEventAt ?? log.timestamp, eventTimezone(log, tzOffset).offset)}
+                        {eventTimezone(log, tzOffset).differsFromCurrent && (
+                          <span className="font-semibold"> ({formatOffset(eventTimezone(log, tzOffset).offset)}, fuso na época)</span>
+                        )}{' '}
+                        • {auditEventSource(log)}
                       </p>
                       {log.scheduleLabel && (
                         <p className="mt-1 truncate text-xs text-ink" title={log.scheduleLabel}>
@@ -814,7 +820,12 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
         </div>
       )}
 
-      <EventAuditModal deviceId={device.id} log={selectedLog} timezoneOffset={tzOffset} onClose={() => setSelectedLog(null)} />
+      <EventAuditModal
+        deviceId={device.id}
+        log={selectedLog}
+        timezoneOffset={selectedLog ? eventTimezone(selectedLog, tzOffset).offset : tzOffset}
+        onClose={() => setSelectedLog(null)}
+      />
 
       {canManage && modal === 'delete' && (
         <DeleteSelectedModal

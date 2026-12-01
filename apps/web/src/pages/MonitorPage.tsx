@@ -3,11 +3,13 @@
  * ARQUIVO: src/pages/MonitorPage.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-03T01:05:00-03:00
- * VERSÃO: v5.25.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-01T04:30:00Z (UTC)
+ * VERSÃO: v5.51.0
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
+ * - v5.51.0: cartão "Agora na estação" no topo (está tudo bem? + válvula, solo, próxima
+ *            rega e horário da estação com o fuso).
  * - v5.25.0: [Auditorias 02 e 05 - UI-03]
  *            1. Adicionado Badge de Frescor da Telemetria (`classifyTelemetryFreshness`)
  *               que avalia a idade real do pacote em relação ao `telemetryIntervalMs`
@@ -31,6 +33,7 @@ import { SensorSummaryGrid } from '../features/telemetry/components/SensorSummar
 import { StationHealthCard } from '../features/telemetry/components/StationHealthCard';
 import { WeatherSummaryBanner } from '../features/weather/components/WeatherSummaryBanner';
 import { ValveControlCard } from '../features/irrigation/components/ValveControlCard';
+import { StationNowCard } from '../features/monitor/components/StationNowCard';
 import {
   classifyTelemetryFreshness,
   formatWithDeviceTimezone,
@@ -121,6 +124,9 @@ export function MonitorPage() {
           </>
         }
       />
+
+      {/* v5.51.0: resumo "está tudo bem?" antes dos detalhes */}
+      <StationNowCard device={selectedDevice} telemetry={telemetry ?? null} freshness={freshness.status} />
 
       {/* Aviso explícito caso a API AWS retorne erro */}
       {isError && (

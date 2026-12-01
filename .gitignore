@@ -1,0 +1,32 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.firebase/
+
+# Firmware build and local tooling
+.pio/
+.vscode/
+compile_commands.json
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Secrets and credentials: never commit these (use the *.example files)
+.env
+.env.*
+!.env.example
+secrets.h
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*service-account*.json
+*adminsdk*.json
+
+# Logs and archives
+*.log
+*.zip

@@ -4,9 +4,17 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logi
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Limites das Agendas Demo)
 DATA DE CRIACAO: 2026-02-18 07:00
-ULTIMA ATUALIZACAO: 2026-11-30T23:30:00Z (UTC)
-VERSAO: v5.28.0 — Agendas no horário local de cada estação (`settings.timezone_offset`)
+ULTIMA ATUALIZACAO: 2026-12-01T04:00:00Z (UTC)
+VERSAO: v5.29.0 — Fuso do evento gravado no histórico + registro "agenda disparada"
 =====================================================================================
+CHANGELOG v5.29.0 (2026-12-01, achados do teste E2E de fuso):
+- O histórico (`history/cmd-*`, inclusive regas puladas) e o comando (`schedule.tz_offset`)
+  passam a gravar `station_tz_offset`: o fuso da estação NO MOMENTO da rega. O site 5.51.0
+  mostra cada evento no fuso em que aconteceu (antes usava o fuso atual da estação).
+- Novo log INFO `schedule_dispatched` (schedule_id, command_id, tz_offset, horário local,
+  duração) quando o comando é publicado: antes o disparo só aparecia no contador
+  `executed`, e a auditoria não conseguia achar a agenda pelos logs.
+- Somente campos e logs novos: nenhuma regra de disparo, bloqueio ou idempotência mudou.
 CHANGELOG v5.28.0 (2026-11-30, defeito de fuso):
 - DEFEITO: o "agora" era único (`TZ_NAME`, Brasília) e `settings.timezone_offset` nunca
   era lido. Uma agenda das 06:00 de uma estação em UTC−4 disparava às 05:00 locais.
@@ -245,7 +253,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SchedulerLogic",
-        "fw_backend": "v5.28.0",
+        "fw_backend": "v5.29.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -796,7 +804,7 @@ def check_rain_forecast(
     for attempt in range(1, 3):
         try:
             req = urllib.request.Request(
-                url, headers={"User-Agent": "AgroSmart-Precision-IoT/5.28.0"}
+                url, headers={"User-Agent": "AgroSmart-Precision-IoT/5.29.0"}
             )
             with urllib.request.urlopen(req, timeout=5) as response:
                 data = json.loads(response.read().decode("utf-8", errors="replace"))
@@ -947,6 +955,10 @@ def _schedule_skip_record(
         "message": message, "timestamp": firestore.SERVER_TIMESTAMP,
         "updated_at": firestore.SERVER_TIMESTAMP, "extra": extra or {},
     }
+    # v5.29.0: fuso da estação no momento da decisão (o site mostra o evento nesse fuso)
+    tzo = _current_tz_offset.get()
+    if tzo is not None:
+        record["station_tz_offset"] = tzo
     if final_valve_conflict:
         record["schedule_skip_final"] = True
     return record
@@ -1168,6 +1180,8 @@ def _atomic_reserve_and_create_scheduled_command(
             else fresh_label
         )
         occurrence_label = _occurrence_schedule_label(history, fallback_label)
+        # v5.29.0: fuso da estação no momento da reserva (vai para o comando e o histórico)
+        event_tz_offset = expected_tz_offset if expected_tz_offset is not None else _current_tz_offset.get()
         confirmation_due = effective_expires_at + effective_duration_s + STALE_LOCK_GRACE_SEC
 
         cmd_doc: Dict[str, Any] = {
@@ -1191,6 +1205,7 @@ def _atomic_reserve_and_create_scheduled_command(
                 "path": schedule_ref.path,
                 "local_time": now_local.isoformat(),
                 "label": occurrence_label,
+                "tz_offset": event_tz_offset,
             },
             "mqtt": {"topic": topic, "qos": 1},
             "schema_version": 2,
@@ -1240,6 +1255,7 @@ def _atomic_reserve_and_create_scheduled_command(
             "type": "command_execution", "source": "schedule", "status": "pending",
             "device_id": device_id, "command_id": command_id, "schedule_id": schedule_ref.id,
             "schedule_label": occurrence_label,
+            "station_tz_offset": event_tz_offset,
             "message": "Agendamento em processamento; execução ainda não confirmada.",
             "timestamp": now_server, "updated_at": now_server,
         }, merge=True)
@@ -2021,6 +2037,14 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
 
                 _update_schedule_confirmation(
                     db, device_ref.collection("commands").document(command_id), "published"
+                )
+                # v5.29.0: disparo visível nos logs (schedule_id/device_id/tz_offset vêm do contexto)
+                _log(
+                    "INFO",
+                    "schedule_dispatched",
+                    command_id=command_id,
+                    local_time=now_local.isoformat(),
+                    duration_s=effective_duration_s,
                 )
                 executed += 1
 

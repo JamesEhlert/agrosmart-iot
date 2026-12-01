@@ -8,6 +8,9 @@
  * PROPÓSITO: Modelo e tradutores semânticos para a linha do tempo de auditoria
  *            (`devices/{deviceId}/history`).
  * CHANGELOG:
+ * - v5.51.0 (2026-12-01 UTC): `stationTzOffset` = fuso da estação NO MOMENTO do evento
+ *            (`station_tz_offset`, Scheduler_Logic v5.29.0+) e `eventTimezone()`: cada
+ *            evento é mostrado no fuso em que aconteceu; sem o campo, usa o fuso atual.
  * - v5.36.0 (2026-11-24 UTC): guarda `status` e `event_code` do histórico; comando de
  *            convidado aparece como "Demonstração (convidado)" (WEB-01); novo motivo
  *            `no_ack_timeout` (comando sem confirmação, Scheduler_Logic v5.27.0).
@@ -33,6 +36,8 @@ export interface ActivityLogModel {
   timestamp: Date | null;
   updatedAt?: Date | null;
   deviceEventAt?: Date | null;
+  /** v5.51.0: fuso (horas) da estação no momento do evento; null em registros antigos/manuais. */
+  stationTzOffset?: number | null;
   terminalEventId?: string | null;
   scheduleLabel?: string | null;
   type: string;
@@ -62,6 +67,25 @@ export function parseDeviceEventDate(value: unknown): Date | null {
   if (!Number.isFinite(seconds) || seconds < 1577836800 || seconds > 253402300799) return null;
   const date = new Date(seconds * 1000);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** v5.51.0: fuso gravado no evento (inteiro de −12 a +14) ou null. */
+export function parseStationTzOffset(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= -12 && value <= 14 ? value : null;
+}
+
+/**
+ * v5.51.0: fuso em que o evento deve ser mostrado. Usa o fuso gravado no momento do
+ * evento; sem ele (registros antigos, comandos manuais), usa o fuso atual da estação.
+ * `differsFromCurrent` avisa a tela para mostrar o fuso ao lado do horário.
+ */
+export function eventTimezone(
+  log: Pick<ActivityLogModel, 'stationTzOffset'>,
+  currentOffset: number,
+): { offset: number; recorded: boolean; differsFromCurrent: boolean } {
+  const recorded = typeof log.stationTzOffset === 'number';
+  const offset = recorded ? (log.stationTzOffset as number) : currentOffset;
+  return { offset, recorded, differsFromCurrent: recorded && offset !== currentOffset };
 }
 
 const ALERT_REASONS = new Set([
@@ -137,6 +161,7 @@ export function parseActivityLogFromFirestore(
     timestamp: parseFirestoreDate(raw.timestamp),
     updatedAt: parseFirestoreDate(raw.updated_at),
     deviceEventAt: parseDeviceEventDate(raw.device_ts ?? details?.device_ts),
+    stationTzOffset: parseStationTzOffset(raw.station_tz_offset),
     terminalEventId: typeof raw.terminal_event_id === 'string'
       ? raw.terminal_event_id
       : typeof details?.event_id === 'string' ? details.event_id : null,

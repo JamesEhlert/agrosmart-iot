@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes to AgroSmart Precision IoT V5 are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and each component
+uses [Semantic Versioning](https://semver.org/) with its own tag:
+
+| Component | Tag prefix | Path in this repository |
+|---|---|---|
+| Web app (React + TypeScript) | `web-v` | `apps/web/` |
+| Scheduler (AWS Lambda, Python) | `sched-v` | `cloud/aws/lambdas/AgroSmart_Scheduler_Logic/` |
+| Station firmware (ESP32) | `fw-v` | `firmware/station/` |
+
+This repository is generated from a private repository by an allowlist-based exporter with
+secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
+history contains release snapshots rather than every working commit.
+
+## [web 5.51.0] / [sched 5.29.0] — 2026-12-01
+
+Follow-ups from the end-to-end time zone test run against the real station.
+
+### Added
+- **"Right now" card on the Monitor page**: one line answering "is everything OK?"
+  (ok / attention / problem) plus valve state (with end time), soil moisture vs. target
+  (and whether the next watering will run or be skipped), next scheduled watering, and the
+  **station clock with its UTC offset**. The wording mirrors the scheduler's real rules.
+- Scheduler: `schedule_dispatched` INFO log (schedule, command, time zone, local time,
+  duration) whenever a scheduled command is published.
+- Scheduler: the station's UTC offset **at the time of the event** is stored with each
+  scheduled watering (history entry and command), including skipped ones.
+
+### Fixed
+- Event history is now shown in the time zone in which each event happened. Previously,
+  after changing a station's time zone, older events were displayed shifted to the new one.
+
+### Tests
+- Web: 296 unit tests. Scheduler: 36 offline tests (fixed clock, fake Firestore/IoT/HTTP).
+- End-to-end run on the real station (UTC−3, UTC−4, UTC−5): each schedule fired 30 s after
+  its local time, the "wrong time zone" control schedules never fired, the valve opened within
+  ~45 ms of the command, and every acknowledgment was durably committed.
+
+## [web 5.50.0] / [sched 5.28.0] — 2026-11-30
+
+### Fixed
+- **Schedules now run in each station's local time.** The scheduler used a single clock
+  (UTC−3) and ignored the station's configured offset, so a 06:00 schedule on a UTC−4
+  station ran at 05:00 local time. It now groups stations by offset, queries each group with
+  its local day/time (same index), only fires a schedule in its own station's group
+  (re-checked inside the transaction), keeps command IDs identical for UTC−3 stations, and
+  compares the rain forecast in UTC.
+- Saving a city could leave the time zone behind (two cards, two save buttons).
+
+### Added
+- Single **"Station location"** card: city search, GPS, coordinates, time zone and rain
+  forecast with one save button; picking a city fills the time zone (still editable;
+  half-hour zones are not auto-filled) and warns when schedules will shift.
+
+### Changed
+- The schedule form shows the station's time zone instead of a fixed "UTC−3".
+
+## [web 5.47.0 – 5.49.0] — 2026-11-26 to 2026-11-28
+
+- **5.49.0**: worldwide city search (Open-Meteo Geocoding) and all 27 whole-hour time zones.
+- **5.48.x**: mobile layout refinements, contact without e-mail, "View the code on GitHub".
+- **5.47.0**: accessibility and resilience pass (native `<dialog>`, per-screen titles,
+  visible focus, labels, reduced motion, offline banner, 44 px touch targets) and the mobile shell.
