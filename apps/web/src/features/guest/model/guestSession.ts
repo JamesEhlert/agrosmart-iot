@@ -2,7 +2,7 @@
  * =====================================================================================
  * ARQUIVO: src/features/guest/model/guestSession.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.53.0
+ * VERSÃO: v5.54.0 (atalho do passo 2 até o controle da válvula); v5.53.0
  * PROPÓSITO: Regras puras da experiência do convidado (passe temporário):
  *            1. quanto tempo resta do passe e a que horas ele termina (no relógio de
  *               QUEM está usando, não no da estação: o recrutador pode estar em outro fuso);
@@ -80,7 +80,12 @@ export interface GuestTourStep {
   paragraphs: string[];
   route: '/monitor' | '/schedules' | '/logs';
   routeLabel: string;
+  /** v5.54.0: atalho extra que leva a um ponto exato de uma tela (rola até a âncora). */
+  shortcut?: { label: string; route: '/monitor'; anchor: string };
 }
+
+/** Âncora do cartão de controle da válvula no Monitor. */
+export const VALVE_CONTROL_ANCHOR = 'controle-irrigacao';
 
 export const GUEST_TOUR_STEPS: readonly GuestTourStep[] = [
   {
@@ -102,6 +107,7 @@ export const GUEST_TOUR_STEPS: readonly GuestTourStep[] = [
     ],
     route: '/schedules',
     routeLabel: 'Abrir os Agendamentos',
+    shortcut: { label: 'Ir para o controle da válvula', route: '/monitor', anchor: VALVE_CONTROL_ANCHOR },
   },
   {
     id: 'auditoria',

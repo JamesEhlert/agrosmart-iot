@@ -4,7 +4,8 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1C — Probe Server-Side + Anti-PII)
  * DATA DE ATUALIZAÇÃO: 2026-11-22T19:03:00Z (UTC)
- * VERSÃO: v5.31.0 (Sondagem de Operador com Cache por UID + Zero Heuristicas por E-mail)
+ * VERSÃO: v5.54.0 (aviso de fim da sessão de convidado não sobrescreve outro já gravado);
+ *         v5.31.0 (Sondagem de Operador com Cache por UID + Zero Heuristicas por E-mail)
  * PROPÓSITO: Provedores globais da aplicação Web:
  *            1. TanStack QueryClient (sem retry em 401/403 e limpeza no Logout);
  *            2. Contexto de Autenticação Firebase (`AuthContext`) com `onIdTokenChanged`,
@@ -432,7 +433,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           try {
             sessionStorage.removeItem('agrosmart_v5_demo_session_id');
             sessionStorage.removeItem('agrosmart_v5_demo_device_id');
-            sessionStorage.setItem(
+            // v5.54.0: não sobrescreve um aviso já gravado (ex.: o convidado acabou de sair por conta própria)
+            if (!sessionStorage.getItem('agrosmart_v5_demo_expired_notice')) sessionStorage.setItem(
               'agrosmart_v5_demo_expired_notice',
               'Sua sessão de Usuário Teste expirou ou foi encerrada pelo administrador.',
             );
@@ -481,7 +483,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         try {
           sessionStorage.removeItem('agrosmart_v5_demo_session_id');
           sessionStorage.removeItem('agrosmart_v5_demo_device_id');
-          sessionStorage.setItem(
+          if (!sessionStorage.getItem('agrosmart_v5_demo_expired_notice')) sessionStorage.setItem(
             'agrosmart_v5_demo_expired_notice',
             isExpired
               ? 'O tempo do seu acesso de Usuário Teste expirou.'

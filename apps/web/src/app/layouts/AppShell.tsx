@@ -4,7 +4,8 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T01:05:00-03:00
- * VERSÃO: v5.53.0 (faixa e tour do convidado; faixas do topo num bloco só); v5.52.0 (aviso
+ * VERSÃO: v5.54.0 (despedida do convidado ao sair); v5.53.0 (faixa e tour do convidado;
+ *          faixas do topo num bloco só); v5.52.0 (aviso
  *          "Nova versão disponível"); v5.47.0 (celular: cabeçalho compacto e barra de 5 itens + Mais; título da aba,
  *          rolagem ao topo, foco no conteúdo e "Pular para o conteúdo"; proteção por tela)
  * PROPÓSITO: Layout Responsivo Executivo com Sidebar 100% Fixa (`lg:sticky lg:top-0
@@ -65,6 +66,7 @@ import { OfflineBanner } from '../../shared/ui/OfflineBanner';
 import { UpdateBanner } from '../../shared/ui/UpdateBanner';
 import { GuestSessionBar } from '../../features/guest/components/GuestSessionBar';
 import { GuestTour } from '../../features/guest/components/GuestTour';
+import { FAREWELL_NOTICE_KEY, GUEST_LEFT_NOTICE } from '../../features/guest/model/guestFarewell';
 import { PageErrorBoundary } from './PageErrorBoundary';
 import { MobileMoreSheet } from './MobileMoreSheet';
 import { isMoreRoute, MOBILE_PRIMARY_ROUTES, pageTitle } from '../router/routeMeta';
@@ -130,7 +132,12 @@ export function AppShell() {
       confirmLabel: 'Encerrar sessão',
       tone: 'danger',
     });
-    if (ok) logoutUser().catch(() => undefined);
+    if (!ok) return;
+    // v5.54.0: o login mostra a despedida do convidado ("Você saiu da sessão de convidado")
+    if (isDemoUser) {
+      try { sessionStorage.setItem(FAREWELL_NOTICE_KEY, GUEST_LEFT_NOTICE); } catch { /* sem sessionStorage: login normal */ }
+    }
+    logoutUser().catch(() => undefined);
   };
 
   // v5.43.0: com a tela aberta e o navegador ocioso, baixa as outras páginas em segundo

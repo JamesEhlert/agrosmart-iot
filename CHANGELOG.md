@@ -14,6 +14,28 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.54.0] — 2026-12-01
+
+Guest experience, part two: first and last impressions. Front-end only.
+
+### Added
+- **Mobile login intro** (the large presentation column is desktop-only).
+- **"Guest" tab** explaining in plain words what the pass allows.
+- **Friendlier pass-code field:** accepts lowercase, spaces, missing dashes or just the last
+  8 characters, finds the code inside a pasted message, and gives live hints (characters missing,
+  characters the code never uses, valid format). Validation still happens on the server.
+- **Farewell screen:** when a guest session ends (time is up, a new pass was issued, the owner
+  revoked it, or the guest left), the login page now says thank you, explains why, and links to
+  the project page and contacts, instead of showing a red error.
+- **Tour shortcut** that opens the Monitor page and scrolls straight to the valve control card.
+
+### Changed
+- A session-end notice is no longer overwritten by a later one (leaving voluntarily could be
+  reported as "expired" if a permission error arrived during sign-out).
+
+### Tests
+- Web: 331 unit tests.
+
 ## [web 5.53.0] — 2026-12-01
 
 Guest (recruiter) experience, part one. Front-end only: the guest pass, Firestore rules and

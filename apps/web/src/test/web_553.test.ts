@@ -120,7 +120,7 @@ describe('WEB-553 faixas do topo e porcentagem', () => {
     expect(v.soil.detail).toBe('abaixo da meta de 73%; nenhuma rotina ativa para irrigar');
   });
 
-  it('WEB-553-12 versão 5.53.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.53.0');
+  it('WEB-553-12 versão 5.53.0 ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[3-9]\.\d+$/);
   });
 });

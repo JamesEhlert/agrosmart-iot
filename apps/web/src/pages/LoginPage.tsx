@@ -4,7 +4,8 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1C — Operador Somente Google)
  * DATA DE ATUALIZAÇÃO: 2026-11-22T19:03:00Z (UTC)
- * VERSÃO: v5.41.0 (link "Conheça o projeto" para /sobre; versão real no rodapé)
+ * VERSÃO: v5.54.0 (convidado: apresentação no celular, campo do código amigável e tela de
+ *          despedida no lugar do erro vermelho); v5.41.0 (link "Conheça o projeto")
  * PROPÓSITO: Página Executiva de Autenticação com 3 Modos:
  *            1. Operador (Login exclusivo via Google OAuth 2.0 validado no servidor);
  *            2. Usuário Teste (Validação Zero-Credential `AGRO-XXXX-XXXX` via rota
@@ -20,7 +21,7 @@
  * =====================================================================================
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Sprout,
   Mail,
@@ -36,6 +37,8 @@ import {
   Info,
   BookOpen,
   ArrowRight,
+  ExternalLink,
+  HeartHandshake,
 } from 'lucide-react';
 import {
   claimDemoPassAndLogin,
@@ -46,6 +49,13 @@ import {
 import { Link } from 'react-router-dom';
 import { APP_VERSION_LABEL } from '../shared/config/appInfo';
 import { pageTitle } from '../app/router/routeMeta';
+import { formatInviteCode, inviteCodeHint, inviteCodeStatus } from '../features/guest/model/inviteCode';
+import { classifyFarewell, farewellCopy, FAREWELL_NOTICE_KEY, type FarewellReason } from '../features/guest/model/guestFarewell';
+import { TOUR_LIMITS } from '../features/guest/model/guestSession';
+import { AUTHOR_SOCIAL } from '../features/about/AuthorContact';
+
+/** v5.54.0: links da tela de despedida do convidado (os mesmos da página Sobre). */
+const FAREWELL_LINKS = AUTHOR_SOCIAL.filter((l) => l.name === 'LinkedIn' || l.name === 'Código do projeto');
 
 const DEFAULT_STATION_ID = 'ESP32-AgroSmart-Station-V5';
 
@@ -75,6 +85,9 @@ export function LoginPage() {
 
   // Estado do Passe Temporário de Uso Único (AGRO-XXXX-XXXX) para Usuário Teste
   const [inviteToken, setInviteToken] = useState('');
+  const inviteInputRef = useRef<HTMLInputElement>(null);
+  // v5.54.0: motivo do fim da sessão de convidado (tempo, passe novo, revogação ou saída)
+  const [farewell, setFarewell] = useState<FarewellReason | null>(null);
   const [targetDeviceId] = useState<string>(initialTarget.deviceId);
 
   // Estado do Simulador de Onboarding Comercial (Não grava no banco)
@@ -94,11 +107,12 @@ export function LoginPage() {
 
   useEffect(() => {
     try {
-      const expiredNotice = sessionStorage.getItem('agrosmart_v5_demo_expired_notice');
+      const expiredNotice = sessionStorage.getItem(FAREWELL_NOTICE_KEY);
       if (expiredNotice) {
-        sessionStorage.removeItem('agrosmart_v5_demo_expired_notice');
+        sessionStorage.removeItem(FAREWELL_NOTICE_KEY);
         setMode('demo_token');
-        setErrorMsg(expiredNotice);
+        // v5.54.0: despedida amigável (antes: erro vermelho com o texto do aviso)
+        setFarewell(classifyFarewell(expiredNotice));
       }
     } catch {
       // Ignora caso sessionStorage esteja bloqueado
@@ -109,6 +123,7 @@ export function LoginPage() {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    setFarewell(null);
 
     const cleanToken = inviteToken.trim().toUpperCase();
     if (!cleanToken) {
@@ -238,11 +253,21 @@ export function LoginPage() {
               {mode === 'operator'
                 ? 'Acessar Painel de Controle'
                 : mode === 'demo_token'
-                  ? 'Acesso Temporário — Usuário Teste'
+                  ? 'Entrar como convidado'
                   : 'Simulador de Onboarding Comercial'}
             </h2>
             <p className="text-xs font-medium text-ink-muted mt-1">
-              Autenticação federada sincronizada com o ecossistema AgroSmart V5
+              {mode === 'demo_token'
+                ? 'Sem conta e sem senha: use o código do passe que você recebeu.'
+                : 'Autenticação federada sincronizada com o ecossistema AgroSmart V5'}
+            </p>
+          </div>
+
+          {/* v5.54.0 (MOB-11): no celular a coluna de apresentação some; esta faixa curta explica o que é */}
+          <div className="lg:hidden mb-4 rounded-2xl bg-gradient-to-br from-[#0D3314] via-brand-strong to-brand text-white px-4 py-3.5" data-testid="login-mobile-intro">
+            <p className="text-sm font-extrabold leading-snug">Irrigação inteligente de ponta a ponta</p>
+            <p className="text-xs text-emerald-100/90 mt-1 leading-relaxed">
+              Uma estação real com ESP32, ligada à AWS e ao Firebase. Com um passe de convidado, você controla a irrigação por alguns minutos.
             </p>
           </div>
 
@@ -293,7 +318,7 @@ export function LoginPage() {
                     : 'text-ink-muted hover:text-ink'
                 }`}
               >
-                Usuário Teste
+                Convidado
               </button>
               <button
                 type="button"
@@ -379,7 +404,7 @@ export function LoginPage() {
                     }}
                     className="text-xs font-bold text-info hover:underline"
                   >
-                    É recrutador ou avaliador? Entrar como Usuário Teste (Token)
+                    Recebeu um passe de convidado? Entrar com o código
                   </button>
                 </div>
               </div>
@@ -390,29 +415,60 @@ export function LoginPage() {
             {/* ================================================================= */}
             {mode === 'demo_token' && (
               <form onSubmit={handleDemoTokenLogin} className="space-y-4">
-                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-brand-strong space-y-1">
-                  <div className="font-extrabold flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    <span>Acesso Zero-Credential Protegido por SHA-256 (Uso Único)</span>
+                {farewell && (
+                  <div role="status" data-testid="guest-farewell" data-reason={farewell}
+                    className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-ink space-y-2.5">
+                    <div className="flex items-center gap-2 text-sm font-extrabold text-brand-strong">
+                      <HeartHandshake className="w-5 h-5 shrink-0 text-brand" aria-hidden="true" />
+                      <span>{farewellCopy(farewell).title}</span>
+                    </div>
+                    <p className="leading-relaxed">{farewellCopy(farewell).text}</p>
+                    <p className="leading-relaxed text-ink-muted">
+                      Quer ver como a estação, a nuvem e a segurança funcionam por dentro, ou conversar sobre o projeto?
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Link to="/sobre" className="inline-flex items-center gap-1.5 rounded-lg bg-brand text-white px-3 py-1.5 font-extrabold hover:bg-brand-strong">
+                        <BookOpen className="w-3.5 h-3.5" aria-hidden="true" /> Conheça o projeto
+                      </Link>
+                      {FAREWELL_LINKS.map((l) => (
+                        <a key={l.name} href={l.url} target="_blank" rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 font-extrabold text-ink hover:border-brand">
+                          {l.name} <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
+                      ))}
+                    </div>
+                    <button type="button" onClick={() => { setFarewell(null); inviteInputRef.current?.focus(); }}
+                      className="text-xs font-bold text-info hover:underline">
+                      Tenho outro código
+                    </button>
                   </div>
-                  <p className="text-ink leading-relaxed">
-                    Para acessar a estação <code>{targetDeviceId}</code> no{' '}
-                    <strong>Modo Usuário Teste</strong>, digite abaixo o código temporário de uso
-                    único (ex.: <code>AGRO-XXXX-XXXX</code>) fornecido por{' '}
-                    <strong>James Rafael</strong>.
+                )}
+
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-ink space-y-2" data-testid="login-guest-intro">
+                  <div className="font-extrabold text-brand-strong flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Com o passe de convidado você pode:</span>
+                  </div>
+                  <ul className="space-y-1 leading-relaxed list-disc pl-5 marker:text-brand">
+                    <li>ver as leituras da estação ao vivo;</li>
+                    <li>ligar a válvula por até {TOUR_LIMITS.manualMinutes} min de cada vez;</li>
+                    <li>criar até {TOUR_LIMITS.schedulesPerSession} rotinas de irrigação.</li>
+                  </ul>
+                  <p className="text-ink-muted leading-relaxed">
+                    O passe é de uso único, validado no servidor, e termina sozinho. Estação: <code>{targetDeviceId}</code>.
                   </p>
                 </div>
 
                 <div>
                   <label htmlFor="login-invite" className="block text-xs font-bold text-ink mb-1.5">
-                    Código Temporário de Usuário Teste
+                    Código do passe de convidado
                   </label>
                   <div className="relative">
                     <KeyRound className="w-4 h-4 text-brand absolute left-3.5 top-3" />
                     <input
                       id="login-invite"
+                      ref={inviteInputRef}
                       type="text"
-                      maxLength={14}
                       autoComplete="off"
                       autoCapitalize="characters"
                       autoCorrect="off"
@@ -421,12 +477,15 @@ export function LoginPage() {
                       aria-describedby="login-invite-hint"
                       aria-invalid={mode === 'demo_token' && !!errorMsg ? true : undefined}
                       value={inviteToken}
-                      onChange={(e) => setInviteToken(e.target.value.toUpperCase())}
+                      onChange={(e) => setInviteToken(formatInviteCode(e.target.value))}
                       placeholder="AGRO-XXXX-XXXX"
                       className="w-full pl-10 pr-4 py-2.5 rounded-xl border-2 border-brand/40 font-mono font-extrabold text-base uppercase tracking-widest text-brand-strong focus:outline-none focus:border-brand"
                     />
                   </div>
-                  <p id="login-invite-hint" className="mt-1.5 text-xs text-ink-muted">Formato AGRO-XXXX-XXXX (letras e números, como no convite).</p>
+                  <p id="login-invite-hint" aria-live="polite" data-state={inviteCodeStatus(inviteToken).state}
+                    className={`mt-1.5 text-xs ${inviteCodeStatus(inviteToken).state === 'complete' ? 'text-brand font-semibold' : inviteCodeStatus(inviteToken).state === 'invalid' ? 'text-danger font-semibold' : 'text-ink-muted'}`}>
+                    {inviteCodeHint(inviteCodeStatus(inviteToken))}
+                  </p>
                 </div>
 
                 <button

@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-27T00:00:00Z (UTC)
- * VERSÃO: v5.48.1
+ * VERSÃO: v5.54.0 (links exportados como AUTHOR_SOCIAL); v5.48.1
  * PROPÓSITO: Autor e contato na página Sobre (pública). Só redes sociais com link direto
  *            (abrem em nova aba com `noopener noreferrer`). E-mail e telefone saíram do site
  *            na 5.48.0: o contato é feito pelo LinkedIn (menos spam e golpes).
@@ -14,7 +14,8 @@
 import { ReactNode } from 'react';
 import { Facebook, Github, Instagram, Linkedin, MessageSquare, UserCheck } from 'lucide-react';
 
-const SOCIAL: ReadonlyArray<{ name: string; handle: string; url: string; icon: ReactNode; tone: string }> = [
+/** v5.54.0: exportado para a despedida do convidado no login (mesmos links da Sobre). */
+export const AUTHOR_SOCIAL: ReadonlyArray<{ name: string; handle: string; url: string; icon: ReactNode; tone: string }> = [
   { name: 'LinkedIn', handle: 'james-ehlert-reinard', url: 'https://www.linkedin.com/in/james-ehlert-reinard/', icon: <Linkedin className="w-4 h-4" />, tone: 'text-[#0A66C2]' },
   { name: 'Código do projeto', handle: 'JamesEhlert/agrosmart-iot', url: 'https://github.com/JamesEhlert/agrosmart-iot', icon: <Github className="w-4 h-4" />, tone: 'text-brand' },
   { name: 'GitHub', handle: 'JamesEhlert', url: 'https://github.com/JamesEhlert', icon: <Github className="w-4 h-4" />, tone: 'text-ink' },
@@ -60,7 +61,7 @@ export function AuthorContact() {
       </div>
 
       <div className="grid sm:grid-cols-2 gap-2.5">
-        {SOCIAL.map((s) => (
+        {AUTHOR_SOCIAL.map((s) => (
           <a key={s.name} href={s.url} target="_blank" rel="noopener noreferrer" className={linkCard}>
             <span className={`p-2 rounded-lg bg-subtle ${s.tone}`}>{s.icon}</span>
             <span className="min-w-0">

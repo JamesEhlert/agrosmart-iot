@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-01T04:30:00Z (UTC)
- * VERSÃO: v5.51.0
+ * VERSÃO: v5.54.0 (âncora #controle-irrigacao para o tour do convidado); v5.51.0
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
@@ -174,7 +174,8 @@ export function MonitorPage() {
 
       {/* 4. Seção Inferior em Duas Colunas no Desktop: Controle de Válvula + Saúde FreeRTOS */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-5">
+        {/* v5.54.0: âncora do atalho "Ir para o controle da válvula" (tour do convidado) */}
+        <div id="controle-irrigacao" className="lg:col-span-5 scroll-mt-40">
           <ValveControlCard
             device={selectedDevice}
             onTelemetryRefreshRequested={() => {
