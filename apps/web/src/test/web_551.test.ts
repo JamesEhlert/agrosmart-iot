@@ -106,7 +106,7 @@ describe('WEB-551 eventos no fuso em que aconteceram', () => {
     expect(tl).toContain('timezoneOffset={selectedLog ? eventTimezone(selectedLog, tzOffset).offset : tzOffset}');
   });
 
-  it('WEB-551-09 versão 5.51.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.51.0');
+  it('WEB-551-09 versão 5.51.0 ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[1-9]\.\d+$/);
   });
 });

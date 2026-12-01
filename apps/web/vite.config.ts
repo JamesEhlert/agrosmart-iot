@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 
@@ -9,11 +9,29 @@ const pkgVersion = String(
     .version ?? '0.0.0',
 );
 
+// v5.52.0: um instante só para o bundle e para /version.json (a aba compara os dois).
+const buildUtc = new Date().toISOString();
+
+/** v5.52.0: grava dist/version.json ({ version, build_utc }) para o aviso "Nova versão disponível". */
+function versionFile(): Plugin {
+  return {
+    name: 'agrosmart-version-file',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: `${JSON.stringify({ version: pkgVersion, build_utc: buildUtc }, null, 2)}\n`,
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), versionFile()],
   define: {
     __APP_VERSION__: JSON.stringify(pkgVersion),
-    __APP_BUILD_UTC__: JSON.stringify(new Date().toISOString()),
+    __APP_BUILD_UTC__: JSON.stringify(buildUtc),
   },
   server: {
     port: 5173,

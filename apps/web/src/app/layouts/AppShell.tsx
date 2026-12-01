@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T01:05:00-03:00
- * VERSÃO: v5.47.0 (celular: cabeçalho compacto e barra de 5 itens + Mais; título da aba,
+ * VERSÃO: v5.52.0 (aviso "Nova versão disponível"); v5.47.0 (celular: cabeçalho compacto e barra de 5 itens + Mais; título da aba,
  *          rolagem ao topo, foco no conteúdo e "Pular para o conteúdo"; proteção por tela)
  * PROPÓSITO: Layout Responsivo Executivo com Sidebar 100% Fixa (`lg:sticky lg:top-0
  *            lg:h-screen`), isolamento de montagem por estação (`key`) e acesso livre
@@ -61,6 +61,7 @@ import { preloadHandlers, preloadRoute } from '../router/lazyPages';
 import { useConfirm } from '../../shared/ui/Feedback.providers';
 import { CommandCenter, openCommandPalette } from '../../shared/command/CommandCenter';
 import { OfflineBanner } from '../../shared/ui/OfflineBanner';
+import { UpdateBanner } from '../../shared/ui/UpdateBanner';
 import { PageErrorBoundary } from './PageErrorBoundary';
 import { MobileMoreSheet } from './MobileMoreSheet';
 import { isMoreRoute, MOBILE_PRIMARY_ROUTES, pageTitle } from '../router/routeMeta';
@@ -397,6 +398,7 @@ export function AppShell() {
         </header>
 
         <OfflineBanner />
+        <UpdateBanner />
 
         <main id="conteudo" ref={mainRef} tabIndex={-1} className={`flex-1 outline-none ${WIDE_ROUTES.has(location.pathname) ? 'max-w-[1440px]' : 'max-w-7xl'} w-full mx-auto p-4 lg:p-6 2xl:px-8`}>
           {isAboutRoute ? (

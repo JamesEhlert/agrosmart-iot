@@ -14,6 +14,28 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.52.0] — 2026-12-01
+
+### Added
+- **"New version available" banner.** Each build publishes a small static `version.json`
+  (version + build time, the same instant embedded in the bundle). An open tab checks it
+  shortly after loading, every 15 minutes while visible, when the tab regains focus and when
+  the connection comes back (at most once a minute), and offers "Update now / Later". It never
+  reloads on its own. This came from a real finding: a tab left open across a deploy kept
+  running the previous release for hours.
+
+### Fixed
+- "Right now" card: with no active schedule, the soil summary no longer promises that "the next
+  watering will run"; it now says that no active schedule will water.
+
+### Validation
+- The scheduler release from earlier the same day was validated in production with the
+  end-to-end robot (UTC−3, UTC−4, UTC−5): each schedule fired 30 s after its local time, the
+  station's offset was stored with each event, and the control schedules never fired.
+
+### Tests
+- Web: 306 unit tests.
+
 ## [web 5.51.0] / [sched 5.29.0] — 2026-12-01
 
 Follow-ups from the end-to-end time zone test run against the real station.
