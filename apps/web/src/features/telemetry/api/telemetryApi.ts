@@ -64,6 +64,41 @@ export async function fetchLatestTelemetry(
   return latest;
 }
 
+/** v5.56.2: leitura mínima da válvula (para confirmar um comando pela API da AWS). */
+export interface ValveReading {
+  valveState: number | null;
+  seq: number | null;
+  deviceTs: number | null;
+}
+
+/** Extrai a válvula da resposta bruta do GET /telemetry (campo em `sys` ou na raiz). */
+export function parseValveReading(raw: Record<string, unknown>): ValveReading | null {
+  const items = Array.isArray(raw.data) ? (raw.data as Record<string, unknown>[]) : [];
+  const first = items[0];
+  if (!first) return null;
+  const sys = (first.sys as Record<string, unknown> | undefined) ?? {};
+  const num = (v: unknown): number | null => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    valveState: num(sys.valve_state ?? first.valve_state),
+    seq: num(first.telemetry_seq),
+    deviceTs: num(first.timestamp),
+  };
+}
+
+/**
+ * v5.56.2: última leitura da válvula pela API da AWS — a mesma porta que já envia os
+ * comandos. A estação publica uma leitura no instante em que a válvula muda (não espera o
+ * ciclo de 30 s), então isso confirma o comando mesmo se o tempo real do Firestore falhar.
+ */
+export async function fetchLatestValveReading(deviceId: string, signal?: AbortSignal): Promise<ValveReading | null> {
+  const params = new URLSearchParams({ device_id: deviceId, limit: '1' });
+  const raw = await awsAuthenticatedFetch<Record<string, unknown>>(`${EnvConfig.aws.telemetryEndpoint}?${params.toString()}`, { method: 'GET', signal });
+  return parseValveReading(raw);
+}
+
 export interface FetchTelemetryHistoryParams {
   deviceId: string;
   limit?: number;

@@ -93,7 +93,7 @@ describe('WEB-5561 sensores do canal em tempo real', () => {
     expect(src('app/layouts/AppShell.tsx')).toContain('useEffect(() => startRealtimeProbe(firestoreDb), []);');
   });
 
-  it('WEB-5561-07 versão 5.56.1', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.56.1');
+  it('WEB-5561-07 versão 5.56.1 ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[6-9]\.\d+$/);
   });
 });

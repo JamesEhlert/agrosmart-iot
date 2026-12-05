@@ -5,7 +5,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Recusas 400/403/429 e Teto Demo)
  * DATA DE ATUALIZAÇÃO: 2026-11-23T21:00:00Z (UTC)
- * VERSÃO: v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
+ * VERSÃO: v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
  * PROPÓSITO: Hook que gerencia o acionamento/parada da válvula, o cronômetro regressivo
  *            de 1 segundo e grava as transições de fase em UTC (diagnostics.ts).
  * CHANGELOG:
@@ -36,6 +36,7 @@ import {
   TooManyRequestsException,
 } from '../../../shared/api/httpClient';
 import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
+import { fetchLatestValveReading } from '../../telemetry/api/telemetryApi';
 import { useAuth } from '../../auth/hooks/useAuth';
 import { DeviceModel } from '../../devices/model/device.types';
 import {
@@ -60,6 +61,10 @@ export const ACK_TIMEOUT_MS = 20_000;
 export const POST_CONFIRM_GUARD_SECONDS = 1;
 /** Por quanto tempo o resultado do ACK prevalece na tela enquanto o Firestore nao reflete. */
 export const ACK_STATE_OVERRIDE_MS = 10_000;
+/** v5.56.2: quanto tempo segurar "desligada" quando a confirmação veio pela leitura da estação. */
+export const TELEMETRY_OVERRIDE_MS = 5 * 60_000;
+/** v5.56.2: aviso honesto quando o tempo real do navegador não entregou a confirmação. */
+export const SLOW_REALTIME_NOTE = 'As atualizações em tempo real do seu navegador estão lentas ou bloqueadas; algumas telas podem demorar a atualizar.';
 
 export interface AckStateOverride {
   open: boolean;
@@ -450,6 +455,8 @@ export function useValveControl(
           targetStatuses: ['done', 'failed', 'error', 'publish_failed'],
           timeoutMs: ACK_TIMEOUT_MS,
           signal: controller.signal,
+          // v5.56.2: reserva pela leitura da estação na API da AWS
+          readValve: () => fetchLatestValveReading(targetDeviceId, controller.signal),
         });
 
         if (currentGen !== opGenerationRef.current) return;
@@ -471,11 +478,15 @@ export function useValveControl(
         if (isSuccess) {
           markUncertain(false);
           const nowMs = Date.now();
-          setAckOverride({ open: false, untilMs: nowMs + ACK_STATE_OVERRIDE_MS, setAtMs: nowMs, endsAtMs: null, commandId: res.commandId });
+          const byTelemetry = ack.resolvedBy === 'telemetry';
+          // v5.56.2: confirmado pela leitura da estação = o tempo real do Firestore não chegou;
+          // segura o estado mostrado por mais tempo até o banco alcançar.
+          setAckOverride({ open: false, untilMs: nowMs + (byTelemetry ? TELEMETRY_OVERRIDE_MS : ACK_STATE_OVERRIDE_MS), setAtMs: nowMs, endsAtMs: null, commandId: res.commandId });
           setFeedback({
             type: 'success',
-            message:
-              ack.reason === 'already_off' && ack.interruptedCommandId
+            message: byTelemetry
+              ? `Irrigação encerrada. A estação ESP32 confirmou pela leitura da válvula. ${SLOW_REALTIME_NOTE}`
+              : ack.reason === 'already_off' && ack.interruptedCommandId
                 ? 'Reserva cancelada. A estação confirmou a válvula desligada.'
                 : ack.reason === 'already_off'
                   ? 'A estação confirmou: a válvula já estava desligada.'
@@ -521,6 +532,8 @@ export function useValveControl(
           targetStatuses: ['started', 'done', 'failed', 'error', 'publish_failed'],
           timeoutMs: ACK_TIMEOUT_MS,
           signal: controller.signal,
+          // v5.56.2: reserva pela leitura da estação na API da AWS
+          readValve: () => fetchLatestValveReading(targetDeviceId, controller.signal),
         });
 
         if (currentGen !== opGenerationRef.current) return;
@@ -560,16 +573,20 @@ export function useValveControl(
         } else if (ack.status === 'started') {
           markUncertain(false);
           const nowMs = Date.now();
+          const byTelemetry = ack.resolvedBy === 'telemetry';
           setAckOverride({
             open: true,
-            untilMs: nowMs + ACK_STATE_OVERRIDE_MS,
+            // v5.56.2: com confirmação pela leitura da estação, segura o estado até o fim do ciclo
+            untilMs: nowMs + (byTelemetry ? Math.max(ACK_STATE_OVERRIDE_MS, durationSeconds * 1000) : ACK_STATE_OVERRIDE_MS),
             setAtMs: nowMs,
             endsAtMs: nowMs + durationSeconds * 1000,
             commandId: res.commandId,
           });
           setFeedback({
             type: 'success',
-            message: `Irrigação iniciada. A estação ESP32 confirmou a válvula aberta por ${minutes} min.`,
+            message: byTelemetry
+              ? `Irrigação iniciada. A estação ESP32 confirmou pela leitura da válvula (${minutes} min). ${SLOW_REALTIME_NOTE}`
+              : `Irrigação iniciada. A estação ESP32 confirmou a válvula aberta por ${minutes} min.`,
           });
           setCooldownSec(POST_CONFIRM_GUARD_SECONDS);
           onTelemetryRefreshRequested();

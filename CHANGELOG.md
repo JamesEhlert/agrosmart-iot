@@ -14,6 +14,25 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.56.2] — 2026-12-05
+
+Fix for the field report described in 5.56.1: valve confirmation no longer depends only on
+the real-time database channel.
+
+### Fixed
+- **Second, independent confirmation path.** If the real-time confirmation does not arrive,
+  after 3 s the app polls the station's latest reading through the AWS API (the same path that
+  sends the commands) until the 20 s deadline. The station publishes a reading the moment the
+  valve changes, so this is a real hardware confirmation. A reading only counts if it shows the
+  requested state and is newer than the baseline taken when the wait started (or the valve was
+  already in that state); a rejected command never turns into success.
+- **Honest UI:** when the confirmation came this way, the message says so and warns that the
+  browser's real-time updates are slow or blocked; the displayed valve state is held until the
+  database catches up.
+
+### Tests
+- Web: 367 unit tests (new ones simulate a real-time channel that only serves cache).
+
 ## [web 5.56.1] — 2026-12-04
 
 Diagnostics for a field report: a guest on another browser/network could send commands (the

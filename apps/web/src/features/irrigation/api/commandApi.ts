@@ -5,7 +5,8 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 — F1.4)
  * DATA DE ATUALIZAÇÃO: 2026-11-21T02:30:00Z (UTC)
- * VERSÃO: v5.55.0 (ACK: consulta direta ao servidor se o tempo real congelar); v5.29.0 (ACK Web v1
+ * VERSÃO: v5.56.2 (ACK também pela leitura da estação na API da AWS); v5.55.0 (ACK: consulta
+ *         direta ao servidor se o tempo real congelar); v5.29.0 (ACK Web v1
  *         + Geracao/Revogacao de Passe Demo via Backend AWS)
  * PROPÓSITO: Serviço unificado de envio de comandos (`POST /command`), administração
  *            Zero-Trust de passes Demo (exclusivo do titular) e escuta reativa do ACK
@@ -387,6 +388,55 @@ export async function sendOtaUpdateCommand(params: {
  */
 export const ACK_SERVER_CHECK_FIRST_MS = 5_000;
 export const ACK_SERVER_CHECK_EVERY_MS = 4_000;
+/** v5.56.2: confirmação pela leitura da estação na API da AWS (independe do Firestore). */
+export const ACK_TELEMETRY_FIRST_MS = 3_000;
+export const ACK_TELEMETRY_EVERY_MS = 2_500;
+
+export interface ValveReadingLike {
+  valveState: number | null;
+  seq: number | null;
+  deviceTs: number | null;
+}
+
+/**
+ * v5.56.2 — a leitura da estação confirma o comando? Regras:
+ * - só ON/OFF; a válvula lida precisa ser a esperada (on=1, off=0);
+ * - a leitura precisa ser NOVA em relação à do início da espera (outro `seq`), ou a válvula
+ *   já estava no estado pedido no início (ex.: "já estava desligada").
+ */
+export function telemetryConfirms(
+  expectedAction: AckWaitParams['expectedAction'],
+  baseline: ValveReadingLike | null,
+  current: ValveReadingLike | null,
+): boolean {
+  if (expectedAction !== 'on' && expectedAction !== 'off') return false;
+  if (!current || current.valveState === null) return false;
+  const want = expectedAction === 'on' ? 1 : 0;
+  if (current.valveState !== want) return false;
+  if (!baseline) return true;
+  if (baseline.valveState === want) return true;
+  return current.seq !== null && current.seq !== baseline.seq;
+}
+
+/** Evento de confirmação montado a partir da leitura da estação. */
+export function telemetryAckEvent(commandId: string, expectedAction: 'on' | 'off'): CommandAckEvent {
+  return {
+    commandId,
+    status: expectedAction === 'on' ? 'started' : 'done',
+    result: 'success',
+    action: expectedAction,
+    duration: null,
+    reason: 'telemetry_confirmed',
+    error: null,
+    updatedAt: new Date(),
+    evidence: 'station_telemetry',
+    terminalEventId: null,
+    ackProtocol: null,
+    interruptedCommandId: null,
+    resolvedBy: 'telemetry',
+    confirmedByServer: true,
+  };
+}
 
 export interface AckWaitParams {
   deviceId: string;
@@ -449,6 +499,8 @@ export function evaluateCommandAck(
 export function waitForCommandAck(params: AckWaitParams & {
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** v5.56.2: lê a válvula pela API da AWS (reserva independente do Firestore). */
+  readValve?: () => Promise<ValveReadingLike | null>;
 }): Promise<CommandAckEvent> {
   const timeoutMs = params.timeoutMs ?? 20_000;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return Promise.reject(new Error('INVALID_ACK_TIMEOUT'));
@@ -467,6 +519,9 @@ export function waitForCommandAck(params: AckWaitParams & {
     let unsubscribeCmd: (() => void) | null = null;
     let timerId: ReturnType<typeof globalThis.setTimeout> | null = null;
     let serverTimerId: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let telemetryTimerId: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let telemetryReads = 0;
+    let baseline: ValveReadingLike | null = null;
     let serverSnapshots = 0;
     let cacheSnapshots = 0;
     let serverReads = 0;
@@ -475,6 +530,7 @@ export function waitForCommandAck(params: AckWaitParams & {
     const cleanup = () => {
       if (timerId !== null) { globalThis.clearTimeout(timerId); timerId = null; }
       if (serverTimerId !== null) { globalThis.clearTimeout(serverTimerId); serverTimerId = null; }
+      if (telemetryTimerId !== null) { globalThis.clearTimeout(telemetryTimerId); telemetryTimerId = null; }
       params.signal?.removeEventListener('abort', onAbort);
       if (unsubscribeCmd) { const unsubscribe = unsubscribeCmd; unsubscribeCmd = null; unsubscribe(); }
     };
@@ -492,6 +548,7 @@ export function waitForCommandAck(params: AckWaitParams & {
         evidence: ackEvent.evidence, terminal_event_id: ackEvent.terminalEventId,
         confirmed_by_server: true, elapsed_ms: elapsed(),
         listener_server_snapshots: serverSnapshots, listener_cache_snapshots: cacheSnapshots, server_reads: serverReads,
+        telemetry_reads: telemetryReads,
       });
       resolve(ackEvent);
     };
@@ -519,6 +576,7 @@ export function waitForCommandAck(params: AckWaitParams & {
         device_id: params.deviceId, command_id: params.commandId,
         expected_action: params.expectedAction, outcome: 'unconfirmed', elapsed_ms: elapsed(),
         listener_server_snapshots: serverSnapshots, listener_cache_snapshots: cacheSnapshots, server_reads: serverReads,
+        telemetry_reads: telemetryReads,
       });
       fail(new Error('TIMEOUT_ACK'));
     }, timeoutMs);
@@ -556,6 +614,53 @@ export function waitForCommandAck(params: AckWaitParams & {
         });
     };
     serverTimerId = globalThis.setTimeout(checkServer, Math.min(ACK_SERVER_CHECK_FIRST_MS, timeoutMs));
+
+    // v5.56.2: reserva pela leitura da estação na API da AWS (outra porta, outro servidor).
+    const readValve = params.readValve;
+    const action = params.expectedAction;
+    if (readValve && (action === 'on' || action === 'off')) {
+      // A linha de base precisa terminar ANTES de qualquer comparação (rede lenta não pode
+      // transformar "base ainda desconhecida" em confirmação). Se falhar, a primeira leitura
+      // boa vira a base (só confirma se a válvula já estava no estado pedido).
+      let baselineFailed = false;
+      const baselineDone = readValve()
+        .then((r) => { baseline = r; })
+        .catch(() => { baselineFailed = true; });
+      const checkTelemetry = () => {
+        telemetryTimerId = null;
+        if (settled) return;
+        telemetryReads += 1;
+        baselineDone
+          .then(() => readValve())
+          .then((r) => {
+            if (baselineFailed && r) { baseline = r; baselineFailed = false; }
+            if (settled) return;
+            logWebDiagnostic('DEBUG', 'ack.telemetry_read', {
+              device_id: params.deviceId, command_id: params.commandId, read_no: telemetryReads,
+              valve_state: r?.valveState ?? null, seq: r?.seq ?? null,
+              baseline_valve_state: baseline?.valveState ?? null, baseline_seq: baseline?.seq ?? null, elapsed_ms: elapsed(),
+            });
+            if (telemetryConfirms(action, baseline, r)) {
+              logWebDiagnostic('WARN', 'ack.confirmed_by_telemetry', {
+                device_id: params.deviceId, command_id: params.commandId, expected_action: action,
+                listener_server_snapshots: serverSnapshots, listener_cache_snapshots: cacheSnapshots, elapsed_ms: elapsed(),
+                note: 'confirmado pela leitura da estação (API da AWS); o tempo real do Firestore não entregou a tempo',
+              });
+              succeed(telemetryAckEvent(params.commandId, action));
+            }
+          })
+          .catch((error: unknown) => {
+            logWebDiagnostic('DEBUG', 'ack.telemetry_read.error', {
+              device_id: params.deviceId, command_id: params.commandId, read_no: telemetryReads,
+              error_message: String((error as Error)?.message || error).slice(0, 120),
+            });
+          })
+          .finally(() => {
+            if (!settled) telemetryTimerId = globalThis.setTimeout(checkTelemetry, ACK_TELEMETRY_EVERY_MS);
+          });
+      };
+      telemetryTimerId = globalThis.setTimeout(checkTelemetry, Math.min(ACK_TELEMETRY_FIRST_MS, timeoutMs));
+    }
 
     try {
       unsubscribeCmd = onSnapshot(
