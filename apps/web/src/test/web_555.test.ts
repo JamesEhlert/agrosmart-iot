@@ -40,7 +40,6 @@ import {
   evaluateCommandAck,
   waitForCommandAck,
 } from '../features/irrigation/api/commandApi';
-import { APP_CHECK_WEB_ENABLED } from '../shared/config/firebase';
 
 const P = { deviceId: 'D1', commandId: 'C1', targetStatuses: ['started' as const, 'failed' as const, 'error' as const], expectedAction: 'on' as const };
 const OFF = { deviceId: 'D1', commandId: 'C1', targetStatuses: ['done' as const, 'failed' as const], expectedAction: 'off' as const };
@@ -130,12 +129,9 @@ describe('WEB-555 espera do ACK com consulta direta ao servidor', () => {
 });
 
 describe('WEB-555 App Check desligado (decisão do titular)', () => {
-  it('WEB-555-09 o site não liga o App Check nem carrega o reCAPTCHA', () => {
-    expect(APP_CHECK_WEB_ENABLED).toBe(false);
-    const fb = src('shared/config/firebase.ts');
-    const i = fb.indexOf('if (!APP_CHECK_WEB_ENABLED)');
-    expect(i).toBeGreaterThan(0);
-    expect(fb.indexOf('waitForRecaptchaEnterprise(RECAPTCHA_READY_TIMEOUT_MS)', i)).toBeGreaterThan(i);
+  it('WEB-555-09 o site não liga o App Check nem carrega o reCAPTCHA (v5.59.0: código removido)', () => {
+    const fb = src('shared/config/firebase.ts').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(fb).not.toMatch(/firebase\/app-check|initializeAppCheck|recaptcha/i);
   });
   it('WEB-555-10 as páginas não anunciam App Check (seria informação falsa)', () => {
     for (const p of ['pages/AboutProjectPage.tsx', 'features/about/DefenseLayersDiagram.tsx']) {

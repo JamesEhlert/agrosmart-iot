@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1C — Remocao de PII e /demo/claim)
  * DATA DE ATUALIZAÇÃO: 2026-11-22T18:50:00Z (UTC)
- * VERSÃO: v5.31.0 (Autorizacao Server-Side via Sondagem Firestore + Rota /demo/claim)
+ * VERSÃO: v5.59.0 (sem App Check no resgate do passe); v5.31.0 (Autorizacao Server-Side via Sondagem Firestore + Rota /demo/claim)
  * PROPÓSITO: Serviço de autenticação Firebase Auth:
  *            1. Login do Operador Titular exclusivamente via Google OAuth 2.0, com
  *               autorização validada no servidor pelas Security Rules do Firestore
@@ -26,7 +26,6 @@
  */
 
 import { FirebaseError } from 'firebase/app';
-import { getAppCheckHeaders } from '../../../shared/config/appCheck';
 import {
   getAdditionalUserInfo,
   signInWithCustomToken,
@@ -215,13 +214,11 @@ export async function claimDemoPassAndLogin(
     device_id: cleanDeviceId,
   });
 
-  // Fase 2C.3: atestado do App Check (rota sem login; o servidor decide em modo log/enforce)
-  const appCheckHeaders = await getAppCheckHeaders();
+  // v5.59.0: sem App Check (rota sem login; protegida no servidor pelo limite de tentativas por IP)
   const response = await fetch(EnvConfig.aws.demoClaimEndpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...appCheckHeaders,
     },
     body: JSON.stringify({
       device_id: cleanDeviceId,

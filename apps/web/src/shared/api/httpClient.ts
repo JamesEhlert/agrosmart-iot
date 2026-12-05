@@ -4,11 +4,13 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Erros Estruturados e 429)
  * DATA DE ATUALIZAÇÃO: 2026-11-22T04:53:00Z (UTC)
- * VERSÃO: v5.30.0
+ * VERSÃO: v5.59.0 (sem App Check: só o Authorization); v5.30.0
  * PROPÓSITO: Cliente HTTP REST autenticado para comunicação com o AWS API Gateway,
  *            instrumentado com logs UTC em milissegundos (diagnostics.ts) e exceções
  *            tipadas com `reason`, `details` e `TooManyRequestsException` (HTTP 429).
  * CHANGELOG:
+ * - v5.59.0: o cabecalho do App Check saiu (decisao do titular, 2026-12-01; o servidor esta
+ *   com APPCHECK_MODE=off). Historico: o trecho abaixo descreve a 5.33.0.
  * - v5.33.0 (Fase 2C.3): envia o cabecalho `X-Firebase-AppCheck` (quando o token estiver
  *            disponivel) em todas as chamadas a API AWS. Falha do App Check nunca impede a
  *            chamada: o servidor decide (modo log/enforce). O token nunca e registrado.
@@ -22,7 +24,6 @@
 
 import { EnvConfig } from '../config/env';
 import { firebaseAuth } from '../config/firebase';
-import { APP_CHECK_HEADER, getAppCheckHeaders } from '../config/appCheck';
 import { logWebDiagnostic } from '../lib/diagnostics';
 
 const DEFAULT_HTTP_TIMEOUT_MS = 15000;
@@ -284,7 +285,6 @@ export async function awsAuthenticatedFetch<T = unknown>(
 
     try {
       const { token, uid } = await getFirebaseBearerToken(forceRefreshToken, expectedUid);
-      const appCheckHeaders = await getAppCheckHeaders();
 
       if (controller.signal.aborted) {
         if (timedOut) {
@@ -305,13 +305,11 @@ export async function awsAuthenticatedFetch<T = unknown>(
         device_id: devId,
         command_id: cmdId,
         request_body: options.body,
-        has_app_check: Boolean(appCheckHeaders[APP_CHECK_HEADER]),
       });
 
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
-        ...appCheckHeaders,
       };
 
       const response = await fetch(url, {

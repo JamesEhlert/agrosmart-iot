@@ -14,6 +14,21 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.59.0] — 2026-12-05
+
+### Removed
+- Firebase App Check and the reCAPTCHA Enterprise loader were removed from the web app (they
+  had been disabled since 5.55.0 so that nothing third-party can block a visitor). API calls
+  keep the Firebase ID token in `Authorization`; the guest pass route keeps its server-side
+  rate limit.
+
+### Security
+- Tighter Content Security Policy: reCAPTCHA origins removed from `script-src`, `connect-src`
+  and `frame-src`.
+
+### Tests
+- Web: 376 unit tests (tests of the removed code were replaced by checks of what still applies).
+
 ## [web 5.58.0] — 2026-12-05
 
 ### Fixed

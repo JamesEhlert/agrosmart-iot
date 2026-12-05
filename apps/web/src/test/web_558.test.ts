@@ -124,7 +124,7 @@ describe('MOB-06 leituras em lista compacta', () => {
     expect(bloco).not.toMatch(/\[#[0-9A-Fa-f]{6}\]/);
   });
 
-  it('WEB-558-12 versão 5.58.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.58.0');
+  it('WEB-558-12 versão 5.58.0 ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[8-9]\.\d+$/);
   });
 });

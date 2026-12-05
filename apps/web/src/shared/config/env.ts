@@ -8,6 +8,8 @@
  * PROPÓSITO: Centraliza e valida as configurações públicas de ambiente (Endpoints REST
  *            AWS API Gateway e identificadores públicos do projeto Firebase Web).
  * CHANGELOG:
+ * - v5.59.0: bloco `appCheck` removido (App Check fora do sistema; a variavel
+ *   VITE_RECAPTCHA_ENTERPRISE_SITE_KEY, se existir no .env, deixa de ser lida).
  * - v5.33.0 (Fase 2C.3): `appCheck.recaptchaEnterpriseSiteKey` (chave PUBLICA do reCAPTCHA
  *            Enterprise usada pelo Firebase App Check; pode ser sobrescrita por
  *            `VITE_RECAPTCHA_ENTERPRISE_SITE_KEY`).
@@ -52,11 +54,5 @@ export const EnvConfig = {
     storageBucket:
       (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined)?.trim() ||
       'agrosmart-v5.firebasestorage.app',
-  },
-  appCheck: {
-    /** Chave PUBLICA (site key) do reCAPTCHA Enterprise; nao e segredo. */
-    recaptchaEnterpriseSiteKey:
-      (import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY as string | undefined)?.trim() ||
-      '6Leq8C0uAAAAAFg6Ru52uZ_2_Fj3M0K38QCEBV4P', // gitleaks:allow (site key PUBLICA do reCAPTCHA)
   },
 } as const;
