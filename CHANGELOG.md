@@ -14,6 +14,22 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.58.0] — 2026-12-05
+
+### Fixed
+- **Charts use a real time axis.** The x axis used to be categorical, so 10 minutes and 7 hours
+  without data took the same width. Each point is now placed at its timestamp, and a period with
+  no readings breaks the line; the coverage bar reports how many gaps there are and the longest.
+- Axis labels, tooltip and zoom labels use the station's time zone, not the viewer's.
+
+### Changed
+- Mobile charts: the sensor chips are the legend and scroll in one row; summaries become a
+  swipeable carousel; the chart is 300 px tall on phones.
+- Readings: new compact "List" view (default on phones), one row per reading, grouped by day.
+
+### Tests
+- Web: 394 unit tests.
+
 ## [web 5.57.0] — 2026-12-05
 
 ### Added

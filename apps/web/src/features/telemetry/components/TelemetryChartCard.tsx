@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T00:45:00-03:00
- * VERSÃO: v5.40.1
+ * VERSÃO: v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
  * PROPÓSITO: Gráfico analítico multi-série renderizado em HTML5 Canvas via Apache ECharts.
  * CHANGELOG:
  * - v5.40.1: período inicial 6 h (antes 24 h).
@@ -24,11 +24,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTheme } from '../../../shared/theme/ThemeProvider';
 import * as echarts from 'echarts/core';
 import { LineChart } from 'echarts/charts';
-import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+// v5.58.0: sem LegendComponent — os chips dos sensores acima do gráfico já são a legenda (MOB-07).
+import { DataZoomComponent, GridComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { EChartsOption, SeriesOption } from 'echarts';
 
-echarts.use([LineChart, TooltipComponent, LegendComponent, GridComponent, DataZoomComponent, CanvasRenderer]);
+echarts.use([LineChart, TooltipComponent, GridComponent, DataZoomComponent, CanvasRenderer]);
 import {
   Calendar,
   RefreshCw,
@@ -48,6 +49,7 @@ import {
   parseDateTimeLocalInputValue,
   toDateTimeLocalInputValue,
 } from '../../../shared/lib/formatters';
+import { buildTimeSeriesData, findGaps, formatAxisTime, formatGapDuration, gapThresholdMs } from '../model/chartTime';
 
 interface TelemetryChartCardProps {
   device: DeviceModel;
@@ -336,6 +338,16 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
 
   const isDataForCurrentDevice = loadedDeviceId === device.id;
 
+  // v5.58.0 (WEB-27): eixo de tempo real — limiar de lacuna e lacunas da amostra exibida.
+  const timeInfo = useMemo(() => {
+    const ts = chartItems.map((i) => i.timestamp.getTime()).filter((t) => Number.isFinite(t));
+    const threshold = gapThresholdMs(ts);
+    const gaps = findGaps(ts, threshold);
+    const spanMs = ts.length > 1 ? ts[ts.length - 1] - ts[0] : 0;
+    const longest = gaps.reduce((m, g) => Math.max(m, g.endMs - g.startMs), 0);
+    return { threshold, gaps, spanMs, longest };
+  }, [chartItems]);
+
   // Atualiza as curvas no Canvas sempre que os dados, sensores ou escala mudam
   useEffect(() => {
     const instance = chartInstanceRef.current;
@@ -345,10 +357,6 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
       instance.clear();
       return;
     }
-
-    const xLabels = chartItems.map((item) =>
-      formatWithDeviceTimezone(item.timestamp, tzOffset, true),
-    );
 
     const activeConfigs = availableSeries.filter((s) => activeKeys.includes(s.key));
 
@@ -376,10 +384,15 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
               ]),
             }
           : undefined,
-      data: chartItems.map((item) =>
-        conf.isValidSample(item) ? Number(conf.getter(item).toFixed(2)) : null,
+      // v5.58.0 (WEB-27): [instante, valor]; lacuna vira ponto nulo (a linha se interrompe)
+      data: buildTimeSeriesData(
+        chartItems,
+        (item) => item.timestamp.getTime(),
+        (item) => (conf.isValidSample(item) ? Number(conf.getter(item).toFixed(2)) : null),
+        timeInfo.threshold,
       ),
     }));
+    const spanMs = timeInfo.spanMs;
 
     const option: EChartsOption = {
       animationDuration: 450,
@@ -393,41 +406,33 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
           color: '#FFFFFF',
           fontSize: 12,
         },
-      },
-      legend: {
-        top: 4,
-        icon: 'roundRect',
-        itemWidth: 14,
-        itemHeight: 8,
-        textStyle: {
-          color: pal.text,
-          fontWeight: 'bold' as const,
-          fontSize: 12,
+        // v5.58.0: horário no fuso da estação (o eixo de tempo usaria o fuso do navegador).
+        // Nomes das séries são constantes do código e os valores são números (sem HTML externo).
+        formatter: (raw: unknown) => {
+          const params = (Array.isArray(raw) ? raw : [raw]) as Array<{ value: [number, number | null]; marker: string; seriesName: string }>;
+          const first = params[0];
+          if (!first) return '';
+          const head = formatWithDeviceTimezone(new Date(first.value[0]), tzOffset, true);
+          const lines = params
+            .filter((p) => p.value[1] !== null && p.value[1] !== undefined)
+            .map((p) => `${p.marker}${p.seriesName}: <b>${p.value[1]}</b>`);
+          return `${head}<br/>${lines.length ? lines.join('<br/>') : 'Sem leituras neste intervalo'}`;
         },
       },
       grid: {
         left: '2%',
         right: '3%',
-        top: 48,
+        top: 16,
         bottom: 72,
         containLabel: true,
       },
       xAxis: {
-        type: 'category' as const,
-        boundaryGap: false,
-        data: xLabels,
+        type: 'time' as const,
         axisLabel: {
           color: pal.muted,
           fontSize: 11,
-          formatter: (val: string) => {
-            const parts = val.split('•');
-            if (parts.length === 2) {
-              const datePart = parts[0].trim().slice(0, 5);
-              const timePart = parts[1].trim().slice(0, 5);
-              return `${datePart} ${timePart}`;
-            }
-            return val;
-          },
+          hideOverlap: true,
+          formatter: (val: number) => formatAxisTime(val, tzOffset, spanMs),
         },
         axisLine: {
           lineStyle: { color: pal.axis },
@@ -460,6 +465,7 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
           bottom: 12,
           borderColor: pal.border,
           textStyle: { color: pal.muted },
+          labelFormatter: (val: number) => formatWithDeviceTimezone(new Date(val), tzOffset, false),
           fillerColor: 'rgba(46, 125, 50, 0.15)',
           handleStyle: {
             color: '#2E7D32',
@@ -473,7 +479,7 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
     window.requestAnimationFrame(() => {
       instance.resize();
     });
-  }, [chartItems, activeKeys, autoScaleY, tzOffset, availableSeries, isDataForCurrentDevice, pal]);
+  }, [chartItems, activeKeys, autoScaleY, tzOffset, availableSeries, isDataForCurrentDevice, pal, timeInfo]);
 
   const summaryStats = useMemo(() => {
     if (!isDataForCurrentDevice || chartItems.length === 0) return [];
@@ -539,16 +545,16 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
     !errorMsg;
 
   return (
-    <div className="bg-surface rounded-2xl border border-line p-5 shadow-sm space-y-4">
+    <div className="bg-surface rounded-2xl border border-line p-4 sm:p-5 shadow-sm space-y-4">
       {/* 1. Barra de Períodos, Escala e Exportação */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 overflow-x-auto -mx-1 px-1 max-w-full">
           {(
             [
-              { key: '6h', label: 'Últimas 6h' },
-              { key: '24h', label: 'Últimas 24h' },
-              { key: '7d', label: '7 Dias' },
-              { key: 'custom', label: 'Calendário' },
+              { key: '6h', label: 'Últimas 6h', short: '6 h' },
+              { key: '24h', label: 'Últimas 24h', short: '24 h' },
+              { key: '7d', label: '7 Dias', short: '7 dias' },
+              { key: 'custom', label: 'Calendário', short: 'Datas' },
             ] as const
           ).map((btn) => {
             const isSelected = preset === btn.key;
@@ -563,14 +569,16 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
                     loadChartWindow(btn.key);
                   }
                 }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                   isSelected
                     ? 'bg-brand text-white shadow-sm'
                     : 'bg-sunken text-ink-muted hover:text-ink'
                 }`}
               >
                 {btn.key === 'custom' && <Calendar className="w-3.5 h-3.5" />}
-                <span>{btn.label}</span>
+                {/* v5.58.0: rótulo curto no celular (os 4 períodos cabem numa linha) */}
+                <span className="sm:hidden">{btn.short}</span>
+                <span className="hidden sm:inline">{btn.label}</span>
               </button>
             );
           })}
@@ -584,7 +592,8 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line hover:bg-sunken text-xs font-bold text-ink transition"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-brand" />
-            <span>{autoScaleY ? 'Escala Y: Dinâmica' : 'Escala Y: Base Zero'}</span>
+            <span className="sm:hidden">{autoScaleY ? 'Y: Dinâmica' : 'Y: Base zero'}</span>
+            <span className="hidden sm:inline">{autoScaleY ? 'Escala Y: Dinâmica' : 'Escala Y: Base Zero'}</span>
           </button>
 
           {showCanvas && (
@@ -594,7 +603,8 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line hover:bg-sunken text-xs font-bold text-ink transition"
             >
               <Download className="w-3.5 h-3.5 text-brand" />
-              <span>Baixar PNG</span>
+              <span className="sm:hidden">PNG</span>
+              <span className="hidden sm:inline">Baixar PNG</span>
             </button>
           )}
 
@@ -653,7 +663,8 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
       )}
 
       {/* 2. Seletor de Séries dos Sensores */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* v5.58.0 (MOB-07): os chips são a legenda; no celular rolam numa linha só */}
+      <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 overflow-x-auto -mx-1 px-1 pb-1" role="group" aria-label="Sensores no gráfico (legenda)">
         {availableSeries.map((sensor) => {
           const isActive = activeKeys.includes(sensor.key);
           return (
@@ -667,9 +678,9 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
                 backgroundColor: isActive ? `${sensor.color}18` : pal.bg,
                 color: isActive ? sensor.color : pal.muted,
               }}
-              className="px-3.5 py-1.5 rounded-xl border text-xs font-bold transition inline-flex items-center gap-1.5 shadow-sm"
+              className="shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-xl border text-xs font-bold transition inline-flex items-center gap-1.5 shadow-sm"
             >
-              {isActive && <Check className="w-3.5 h-3.5" />}
+              {isActive ? <Check className="w-3.5 h-3.5" /> : <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: sensor.color }} aria-hidden="true" />}
               <span>
                 {sensor.label} {sensor.unit ? `(${sensor.unit})` : ''}
               </span>
@@ -704,6 +715,15 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
             </span>
           </div>
 
+          {timeInfo.gaps.length > 0 && (
+            <span className="font-semibold" data-testid="chart-gaps">
+              {timeInfo.gaps.length === 1
+                ? `1 intervalo sem leituras (${formatGapDuration(timeInfo.longest)})`
+                : `${timeInfo.gaps.length} intervalos sem leituras (o maior: ${formatGapDuration(timeInfo.longest)})`}
+              : a linha fica interrompida.
+            </span>
+          )}
+
           {coverageMeta.coveredStartTs && coverageMeta.coveredEndTs && (
             <span className="font-bold text-ink">
               Coberto:{' '}
@@ -725,11 +745,11 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
 
       {/* 4. Estatísticas Resumidas da Amostra Exibida */}
       {summaryStats.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="flex sm:grid overflow-x-auto sm:overflow-visible snap-x snap-mandatory sm:grid-cols-2 lg:grid-cols-3 gap-3 -mx-1 px-1 pb-1 sm:pb-0">
           {summaryStats.map((st) => (
             <div
               key={st.key}
-              className="p-3.5 rounded-xl border flex flex-col justify-between gap-1.5"
+              className={`shrink-0 ${summaryStats.length > 1 ? 'w-[82%]' : 'w-full'} sm:w-auto snap-start p-3.5 rounded-xl border flex flex-col justify-between gap-1.5`}
               style={{
                 backgroundColor: `${st.color}0D`,
                 borderColor: `${st.color}38`,
@@ -777,7 +797,7 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
       )}
 
       {/* 5. Container Sempre Montado com Dimensões Reais para o Canvas ECharts */}
-      <div className="relative h-[420px] w-full rounded-xl border border-[#EEF2F5] bg-subtle p-2">
+      <div className="relative h-[300px] sm:h-[420px] w-full rounded-xl border border-[#EEF2F5] bg-subtle p-2">
         <div
           ref={chartContainerRef}
           className={`w-full h-full transition-opacity duration-300 ${

@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T21:30:00Z (UTC)
- * VERSÃO: v5.40.1
+ * VERSÃO: v5.58.0 (MOB-06: lista compacta, padrão no celular); v5.40.1
  * PROPÓSITO: Histórico de leituras do DynamoDB com período (atalhos ou datas), páginas de
  *            50 (Anterior/Próxima com o cursor assinado `next_token`) e exportação CSV do
  *            período inteiro (titular e Demo), protegida contra CSV injection.
@@ -22,7 +22,7 @@
  * =====================================================================================
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Thermometer,
   Droplets,
@@ -36,6 +36,7 @@ import {
   AlertCircle,
   Database,
   LayoutGrid,
+  Rows3,
   Table,
   Download,
   Clock,
@@ -50,6 +51,8 @@ import { DeviceModel } from '../../devices/model/device.types';
 import { fetchTelemetryHistory } from '../api/telemetryApi';
 import { TelemetryModel } from '../model/telemetry.types';
 import { formatWithDeviceTimezone } from '../../../shared/lib/formatters';
+import { stationParts } from '../model/chartTime';
+import { defaultReadingsView, groupReadingsByDay, type ReadingsViewMode } from '../model/readingsView';
 import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
 import { CustomRangeInput, formatCount, stationIsoDay } from '../../events/model/logQuery';
 import {
@@ -123,7 +126,8 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
   const [pageIndex, setPageIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  // v5.58.0 (MOB-06): no celular abre na lista compacta (1 leitura ≈ 1/5 da altura do cartão)
+  const [viewMode, setViewMode] = useState<ReadingsViewMode>(() => defaultReadingsView());
   const [showLegend, setShowLegend] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -328,6 +332,17 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
             <div className="flex rounded-xl bg-sunken p-1">
               <button
                 type="button"
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  viewMode === 'list' ? 'bg-surface text-brand shadow-sm' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Rows3 className="w-3.5 h-3.5" />
+                <span>Lista</span>
+              </button>
+              <button
+                type="button"
                 aria-pressed={viewMode === 'cards'}
                 onClick={() => setViewMode('cards')}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
@@ -495,6 +510,51 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
         <div className="bg-surface rounded-2xl border border-line p-12 text-center shadow-sm">
           <p className="text-sm font-bold text-ink">Nenhuma leitura neste período</p>
           <p className="text-xs text-ink-muted mt-1">Escolha um período maior ou confira se a estação está online.</p>
+        </div>
+      ) : viewMode === 'list' ? (
+        /* MODO 0 (v5.58.0, MOB-06): LISTA COMPACTA, agrupada por dia */
+        <div className="bg-surface rounded-2xl border border-line shadow-sm overflow-hidden" data-testid="readings-compact">
+          {groupReadingsByDay(pageItems, firstNumber, tzOffset, Date.now()).map((g) => (
+            <section key={g.key} aria-label={`Leituras de ${g.label}`}>
+              <h3 className="px-4 py-1.5 bg-sunken text-xs font-extrabold text-ink-muted border-b border-line">{g.label}</h3>
+              <ul className="divide-y divide-line">
+                {g.rows.map(({ item, n }) => {
+                  const p = stationParts(item.timestamp.getTime(), tzOffset);
+                  return (
+                    <li
+                      key={`${item.timestamp.getTime()}-${n}`}
+                      // faixa à esquerda por sombra interna: a borda seria repintada pelo divide-y
+                      className={`px-3 py-2.5 flex items-start gap-3 ${
+                        item.soilFault
+                          ? 'shadow-[inset_4px_0_0_rgb(var(--bg-danger))]'
+                          : item.rainDetected
+                            ? 'shadow-[inset_4px_0_0_rgb(var(--bg-info))]'
+                            : 'shadow-[inset_4px_0_0_rgb(var(--bg-brand))]'
+                      }`}
+                    >
+                      <div className="w-12 shrink-0">
+                        <p className="text-sm font-extrabold text-ink tabular-nums">{p.hh}:{p.mi}</p>
+                        <p className="text-[11px] font-bold text-ink-muted tabular-nums">#{n}</p>
+                      </div>
+                      <dl className="grid grid-cols-3 gap-x-3 gap-y-1 flex-1 min-w-0 text-xs">
+                        <CompactValue icon={<Thermometer className="w-3.5 h-3.5 text-warning" />} label="Temperatura do ar" value={item.ahtOk ? `${item.airTemp.toFixed(1)}°C` : 'Erro'} bad={!item.ahtOk} />
+                        <CompactValue icon={<Droplets className="w-3.5 h-3.5 text-sky-600" />} label="Umidade do ar" value={item.ahtOk ? `${item.airHumidity.toFixed(0)}%` : 'Erro'} bad={!item.ahtOk} />
+                        <CompactValue icon={<Sprout className="w-3.5 h-3.5 text-amber-800" />} label="Umidade do solo" value={item.soilFault ? 'Falha' : `${item.soilMoisture.toFixed(0)}%`} bad={item.soilFault} />
+                        <CompactValue icon={<Sun className="w-3.5 h-3.5 text-amber-600" />} label="Luz" value={`${item.lightLevel.toFixed(0)}%`} />
+                        <CompactValue icon={<Sparkles className="w-3.5 h-3.5 text-purple-600" />} label="Índice UV" value={`UV ${item.uvIndex.toFixed(1)}`} />
+                        <CompactValue
+                          icon={item.rainDetected ? <CloudRain className="w-3.5 h-3.5 text-info" /> : <Cloud className="w-3.5 h-3.5 text-ink-muted" />}
+                          label={item.rainDetected ? 'Chuva (chovendo)' : 'Chuva'}
+                          value={`${item.rainPct}%`}
+                          tone={item.rainDetected ? 'text-info' : undefined}
+                        />
+                      </dl>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
         </div>
       ) : viewMode === 'cards' ? (
         /* MODO 1: CARDS ESPAÇADOS E COLORIDOS */
@@ -770,6 +830,19 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
           </nav>
         </div>
       )}
+    </div>
+  );
+}
+
+// ---------- v5.58.0 (MOB-06): lista compacta (regras em model/readingsView.ts) ----------
+function CompactValue({ icon, label, value, bad, tone }: { icon: ReactNode; label: string; value: string; bad?: boolean; tone?: string }) {
+  return (
+    <div className="flex items-center gap-1 min-w-0" title={label}>
+      <dt className="shrink-0">
+        <span aria-hidden="true">{icon}</span>
+        <span className="sr-only">{label}</span>
+      </dt>
+      <dd className={`font-bold tabular-nums truncate ${bad ? 'text-danger' : tone ?? 'text-ink'}`}>{value}</dd>
     </div>
   );
 }
