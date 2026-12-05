@@ -405,6 +405,48 @@ function environmentInfo(): Record<string, unknown> {
     tz_offset_min: -new Date().getTimezoneOffset(),
     viewport: win.innerWidth && win.innerHeight ? `${win.innerWidth}x${win.innerHeight}` : 'n/d',
     url_path: win.location?.pathname ?? 'n/d',
+    ...environmentExtras(),
+  };
+}
+
+/**
+ * v5.56.1: sinais do ambiente que explicam falhas "só no navegador de quem usa" (03/12):
+ * tipo de rede, armazenamento bloqueado (janela anônima/privacidade rígida), app instalado.
+ */
+export function environmentExtras(): Record<string, unknown> {
+  const g = globalThis as unknown as {
+    navigator?: Navigator & { connection?: { effectiveType?: string; downlink?: number; rtt?: number; saveData?: boolean }; deviceMemory?: number };
+    localStorage?: Storage; sessionStorage?: Storage; indexedDB?: IDBFactory; matchMedia?: (q: string) => MediaQueryList;
+  };
+  const probe = (s?: Storage) => {
+    try {
+      if (!s) return false;
+      s.setItem('__agro_probe', '1');
+      s.removeItem('__agro_probe');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const c = g.navigator?.connection;
+  let standalone: boolean | null = null;
+  try {
+    standalone = g.matchMedia ? g.matchMedia('(display-mode: standalone)').matches : null;
+  } catch {
+    standalone = null;
+  }
+  return {
+    net_type: c?.effectiveType ?? 'n/d',
+    net_downlink_mbps: c?.downlink ?? null,
+    net_rtt_ms: c?.rtt ?? null,
+    net_save_data: c?.saveData ?? null,
+    cookies_enabled: g.navigator?.cookieEnabled ?? null,
+    storage_local_ok: probe(g.localStorage),
+    storage_session_ok: probe(g.sessionStorage),
+    indexeddb_present: typeof g.indexedDB !== 'undefined',
+    display_standalone: standalone,
+    cpu_threads: g.navigator?.hardwareConcurrency ?? null,
+    device_memory_gb: g.navigator?.deviceMemory ?? null,
   };
 }
 

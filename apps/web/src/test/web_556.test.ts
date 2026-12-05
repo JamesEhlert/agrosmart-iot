@@ -56,7 +56,7 @@ describe('WEB-556 cartão "Agora" e cabeçalho compactos', () => {
     expect(d).not.toContain('rounded-full bg-line');
   });
 
-  it('WEB-556-07 versão 5.56.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.56.0');
+  it('WEB-556-07 versão 5.56.x ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[6-9]\.\d+$/);
   });
 });

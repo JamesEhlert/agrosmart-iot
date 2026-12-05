@@ -6,7 +6,9 @@
  * DATA DE ATUALIZAÇÃO: 2026-11-24T20:30:00Z (UTC)
  * VERSÃO: v5.38.0
  * PROPÓSITO: Botão discreto no cabeçalho que abre o "Registro de diagnóstico" num painel
- *            lateral (F1.1). Só para o titular; na Demo aparece apenas com `?diag=1`.
+ *            lateral (F1.1). v5.56.1: também para o CONVIDADO, sem precisar de `?diag=1`
+ *            (o teste de 03/12 mostrou que só o navegador de quem usa revela certas falhas).
+ *            O registro não tem segredos: UID só com prefixo, sem tokens nem e-mail.
  *            A captura de eventos continua sempre ligada na memória.
  * =====================================================================================
  */
@@ -35,9 +37,9 @@ export const OPEN_DIAGNOSTICS_EVENT = 'agrosmart:diagnostics';
 export function openDiagnostics(): void {
   window.dispatchEvent(new Event(OPEN_DIAGNOSTICS_EVENT));
 }
-/** O painel existe para esta conta? (titular sempre; convidado só com ?diag=1). */
-export function diagnosticsAvailable(isDemoUser: boolean): boolean {
-  return !isDemoUser || diagnosticsRequested();
+/** O painel existe para esta conta? v5.56.1: sempre (titular e convidado). */
+export function diagnosticsAvailable(_isDemoUser: boolean): boolean {
+  return true;
 }
 
 export function DiagnosticsLauncher({ isDemoUser, buttonClassName = '' }: { isDemoUser: boolean; buttonClassName?: string }) {
@@ -60,7 +62,8 @@ export function DiagnosticsLauncher({ isDemoUser, buttonClassName = '' }: { isDe
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  if (isDemoUser && !diagByUrl) return null;
+  void diagByUrl; // v5.56.1: ?diag=1 continua aceito, mas não é mais necessário
+  void isDemoUser;
 
   const errors = summary?.counts?.ERROR ?? 0;
   const warns = summary?.counts?.WARN ?? 0;

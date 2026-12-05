@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-23T11:30:00Z
- * VERSÃO: v5.55.0 (App Check desligado no site por decisão do titular); v5.34.0
+ * VERSÃO: v5.56.1 (avisos do SDK no registro de diagnóstico); v5.55.0 (App Check desligado); v5.34.0
  * PROPÓSITO: Inicializa e exporta as instâncias Singleton do Firebase Authentication,
  *            Cloud Firestore e provedor Google OAuth 2.0.
  * CHANGELOG:
@@ -25,6 +25,7 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, type AppCheck } from 'firebase/app-check';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import { startFirebaseSdkLogCapture } from '../lib/realtimeProbe';
 import { EnvConfig } from './env';
 import { logWebDiagnostic } from '../lib/diagnostics';
 
@@ -155,6 +156,9 @@ export const firebaseAuth = getAuth(firebaseApp);
 
 /** Instância Singleton do banco de dados em tempo real Cloud Firestore. */
 export const firestoreDb = getFirestore(firebaseApp);
+
+// v5.56.1: avisos/erros do SDK do Firebase vão para o registro de diagnóstico
+startFirebaseSdkLogCapture();
 
 /** Provedor configurado para Login Social com conta Google. */
 export const googleAuthProvider = new GoogleAuthProvider();

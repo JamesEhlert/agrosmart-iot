@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T01:05:00-03:00
- * VERSÃO: v5.54.0 (despedida do convidado ao sair); v5.53.0 (faixa e tour do convidado;
+ * VERSÃO: v5.56.1 (sondagem do tempo real); v5.54.0 (despedida do convidado ao sair); v5.53.0 (faixa e tour do convidado;
  *          faixas do topo num bloco só); v5.52.0 (aviso
  *          "Nova versão disponível"); v5.47.0 (celular: cabeçalho compacto e barra de 5 itens + Mais; título da aba,
  *          rolagem ao topo, foco no conteúdo e "Pular para o conteúdo"; proteção por tela)
@@ -67,6 +67,8 @@ import { UpdateBanner } from '../../shared/ui/UpdateBanner';
 import { GuestSessionBar } from '../../features/guest/components/GuestSessionBar';
 import { GuestTour } from '../../features/guest/components/GuestTour';
 import { FAREWELL_NOTICE_KEY, GUEST_LEFT_NOTICE } from '../../features/guest/model/guestFarewell';
+import { startRealtimeProbe } from '../../shared/lib/realtimeProbe';
+import { firestoreDb } from '../../shared/config/firebase';
 import { PageErrorBoundary } from './PageErrorBoundary';
 import { MobileMoreSheet } from './MobileMoreSheet';
 import { isMoreRoute, MOBILE_PRIMARY_ROUTES, pageTitle } from '../router/routeMeta';
@@ -142,6 +144,9 @@ export function AppShell() {
 
   // v5.43.0: com a tela aberta e o navegador ocioso, baixa as outras páginas em segundo
   // plano (trocar de aba fica instantâneo). Respeita "economia de dados" e rede 2G.
+  // v5.56.1: sondagem do canal em tempo real do Firestore (só registra; não lê o banco)
+  useEffect(() => startRealtimeProbe(firestoreDb), []);
+
   useEffect(() => {
     const nav = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
     if (nav.connection?.saveData || /(^|-)2g$/.test(nav.connection?.effectiveType ?? '')) return;

@@ -14,6 +14,23 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.56.1] — 2026-12-04
+
+Diagnostics for a field report: a guest on another browser/network could send commands (the
+valve responded instantly and every acknowledgement was stored in under a second), but their
+page never received the real-time updates.
+
+### Added
+- The diagnostics log is now available to guests too.
+- Firebase SDK warnings and errors are captured in the log (with burst de-duplication).
+- A real-time channel probe (no extra database reads) logs the first sync, keep-alives and a
+  warning after 20 s without any sync.
+- The log header records network type and whether browser storage is available (private
+  windows and strict privacy modes block it).
+
+### Tests
+- Web: 356 unit tests.
+
 ## [web 5.56.0] — 2026-12-01
 
 Lighter mobile layout.
