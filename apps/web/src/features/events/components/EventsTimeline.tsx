@@ -703,7 +703,8 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
             return (
               <li
                 key={log.id}
-                className={`flex items-stretch transition ${
+                id={`evento-${log.id}`}
+                className={`scroll-mt-40 flex items-stretch transition ${
                   checked ? 'bg-brand-soft/25' : security ? 'bg-red-50/50' : ''
                 } ${security ? 'shadow-[inset_4px_0_0_#D32F2F]' : ''}`}
               >

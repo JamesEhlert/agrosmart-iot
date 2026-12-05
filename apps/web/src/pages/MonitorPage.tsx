@@ -129,7 +129,10 @@ export function MonitorPage() {
       />
 
       {/* v5.51.0: resumo "está tudo bem?" antes dos detalhes */}
-      <StationNowCard device={selectedDevice} telemetry={telemetry ?? null} freshness={freshness.status} />
+      {/* v5.57.0: âncora dos links do sininho (estação offline) */}
+      <div id="agora-na-estacao" className="scroll-mt-40">
+        <StationNowCard device={selectedDevice} telemetry={telemetry ?? null} freshness={freshness.status} />
+      </div>
 
       {/* Aviso explícito caso a API AWS retorne erro */}
       {isError && (
@@ -193,7 +196,8 @@ export function MonitorPage() {
           />
         </div>
 
-        <div className="lg:col-span-7">
+        {/* v5.57.0: âncora dos links do sininho (saúde da estação) */}
+        <div id="saude-estacao" className="lg:col-span-7 scroll-mt-40">
           <StationHealthCard
             telemetry={telemetry ?? null}
             timezoneOffset={tzOffset}

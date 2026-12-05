@@ -14,6 +14,27 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.57.0] — 2026-12-05
+
+### Added
+- The About page links to the undergraduate thesis where the project started (IFSul, 2024),
+  adds a 30-second summary, and documents the fallback valve confirmation as an engineering
+  decision.
+- Notification links now take you to the exact card (or schedule/event), scroll to it,
+  highlight it briefly and move focus there, even when you are already on that page.
+
+### Changed
+- The project timeline shows dates (2024 to Dec 2026) and three new milestones.
+- The test count shown on the About page is checked by a test, so it cannot silently go stale.
+
+### Fixed
+- "Pause all" / "Resume all" schedules is a single atomic write: either every schedule changes
+  or none does.
+- Removed leftover mentions of a simulator that no longer exists.
+
+### Tests
+- Web: 382 unit tests.
+
 ## [web 5.56.2] — 2026-12-05
 
 Fix for the field report described in 5.56.1: valve confirmation no longer depends only on

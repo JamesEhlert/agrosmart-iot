@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1C — Decisao Demo So Por Claim)
  * DATA DE ATUALIZAÇÃO: 2026-11-22T18:50:00Z (UTC)
- * VERSÃO: v5.31.0 (Decisao Demo Exclusiva por Claim is_demo + 5 Vagas Transacionais)
+ * VERSÃO: v5.57.0 (pausar/ativar todas num lote único); v5.31.0 (Decisao Demo Exclusiva por Claim is_demo + 5 Vagas Transacionais)
  * PROPÓSITO: Repositório CRUD em tempo real para a subcoleção `devices/{deviceId}/schedules`
  *            no Cloud Firestore, compatível com `firestore.rules` v5.30.0+:
  *            - Titular: criação via `addDoc` (limite 100), duração até 15 min e CRUD total;
@@ -36,6 +36,7 @@ import {
   runTransaction,
   Unsubscribe,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { firebaseAuth, firestoreDb } from '../../../shared/config/firebase';
 import {
@@ -260,6 +261,34 @@ export async function toggleDeviceScheduleEnabled(
   }
 
   await updateDoc(docRef, { enabled: Boolean(enabled) });
+}
+
+/** v5.57.0: limite de operações por lote do Firestore (500), com folga. */
+export const SCHEDULE_BATCH_MAX = 450;
+
+/**
+ * v5.57.0 — "Pausar todas" / "Ativar todas" numa gravação única (writeBatch): ou todas mudam,
+ * ou nenhuma. Antes eram N gravações em sequência (no teste de 03/12 o convidado viu "12
+ * pausadas e 1 ativa" por ~30 s). Sem leitura prévia: quem decide a permissão de cada
+ * documento são as Security Rules no servidor (a tela já filtra só o que o usuário pode
+ * editar; se uma única regra recusar, o lote inteiro é recusado).
+ */
+export async function setDeviceSchedulesEnabled(
+  deviceId: string,
+  scheduleIds: readonly string[],
+  enabled: boolean,
+): Promise<number> {
+  const ids = [...new Set(scheduleIds)].filter(Boolean);
+  if (ids.length === 0) return 0;
+  if (ids.length > SCHEDULE_BATCH_MAX) {
+    throw new Error(`Muitas rotinas de uma vez (${ids.length}); o limite é ${SCHEDULE_BATCH_MAX}.`);
+  }
+  const batch = writeBatch(firestoreDb);
+  for (const id of ids) {
+    batch.update(doc(firestoreDb, 'devices', deviceId, 'schedules', id), { enabled: Boolean(enabled) });
+  }
+  await batch.commit();
+  return ids.length;
 }
 
 /**

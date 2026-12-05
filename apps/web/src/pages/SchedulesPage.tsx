@@ -41,7 +41,9 @@ export function SchedulesPage() {
         }
       />
 
-      <ScheduleList device={selectedDevice} />
+      <div id="lista-agendas" className="scroll-mt-40">
+        <ScheduleList device={selectedDevice} />
+      </div>
     </div>
   );
 }

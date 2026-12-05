@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T21:20:00-03:00
- * VERSÃO: v5.25.1
+ * VERSÃO: v5.57.0 (âncoras do sininho; texto do convidado atualizado); v5.25.1
  * PROPÓSITO: Página de Configurações Operacionais, Clima/GPS, Calibração Remota NVS,
  *            Painel Executivo OTA, Gerador de Passe Demo (para o dono) e proteção RBAC.
  * =====================================================================================
@@ -78,11 +78,10 @@ export function SettingsPage() {
               Configurações Críticas de Hardware em Modo Somente Leitura
             </h2>
             <p className="text-xs text-ink-muted mt-1 leading-relaxed">
-              Para proteger a estação física instalada em campo, sessões de demonstração podem
-              acionar a válvula na aba <strong>Monitoramento</strong>, testar o{' '}
-              <strong>Simulador Gêmeo Digital</strong> e criar/editar rotinas na aba{' '}
-              <strong>Agenda</strong>, mas não podem gravar na memória Flash (OTA / NVS) nem
-              desvincular a estação.
+              Para proteger a estação de verdade, o convidado pode acionar a válvula no{' '}
+              <strong>Monitor</strong> e criar ou editar as próprias rotinas na{' '}
+              <strong>Agenda</strong>, mas não altera o firmware, a calibração nem as
+              configurações da estação.
             </p>
           </div>
         </div>
@@ -90,19 +89,25 @@ export function SettingsPage() {
 
       <div className={isDemoUser ? 'opacity-80 space-y-6' : 'space-y-6'}>
         {/* 1. Painel Executivo de Atualização Remota OTA */}
-        <OtaExecutivePanel device={selectedDevice} disabled={isDemoUser} />
+        <div id="firmware" className="scroll-mt-40">
+          <OtaExecutivePanel device={selectedDevice} disabled={isDemoUser} />
+        </div>
 
         {/* 2. Parâmetros Operacionais */}
         <OperationalSettingsCard device={selectedDevice} disabled={isDemoUser} />
 
         {/* 3. v5.50.0: localização da estação (cidade, GPS, coordenadas, fuso e previsão de chuva, um só salvar) */}
-        <StationLocationCard device={selectedDevice} disabled={isDemoUser} />
+        <div id="localizacao" className="scroll-mt-40">
+          <StationLocationCard device={selectedDevice} disabled={isDemoUser} />
+        </div>
 
         {/* 4. Calibração Remota da Memória Flash NVS */}
         <NvsCalibrationCard device={selectedDevice} disabled={isDemoUser} />
 
         {/* v5.41.0: display e botões físicos da estação (firmware 5.27.0) */}
-        <LocalControlsCard device={selectedDevice} disabled={isDemoUser} />
+        <div id="display-botoes" className="scroll-mt-40">
+          <LocalControlsCard device={selectedDevice} disabled={isDemoUser} />
+        </div>
       </div>
 
       {/* 5. Zona de Gerenciamento de Vínculo Multi-Tenant */}

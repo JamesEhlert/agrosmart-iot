@@ -4,13 +4,18 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T21:30:00Z (UTC)
- * VERSÃO: v5.55.0 (sem App Check, desligado por decisão do titular); v5.41.0
+ * VERSÃO: v5.57.0 (TCC, resumo em 30 s, linha do tempo datada, números atualizados);
+ *         v5.55.0 (sem App Check, desligado por decisão do titular); v5.41.0
  * PROPÓSITO: Página "Sobre o Projeto" (F1.4): o que é o AgroSmart, como funciona,
  *            arquitetura em 4 camadas, fluxos principais, segurança, robustez, hardware,
  *            dados e tecnologias. Pensada para titular, convidados e recrutadores.
  *            Não publica identificadores internos (contas, ARNs, e-mails, UIDs, IPs,
  *            regras completas, limiares de alarme, nomes de chaves).
  * CHANGELOG:
+ * - v5.57.0: link para o TCC (página do acervo da biblioteca do IFSul, endereço estável);
+ *   seção "Em 30 segundos"; linha do tempo com datas e marcos de nov–dez/2026; decisão de
+ *   engenharia do caminho reserva da confirmação; número de testes conferido por teste
+ *   automático (não envelhece); "Próximos passos" sem item repetido; Lambda em Python e Node.js.
  * - v5.41.0: página também pública (`/sobre`, sem login); defesa em camadas (diagrama),
  *   decisões de engenharia, fluxo do botão físico da estação e autor/contato. Nada removido.
  * - v5.40.0 (WEB-16): diagrama animado dos fluxos (raias, SVG leve e clicável), linha do
@@ -58,14 +63,29 @@ import {
   Contact,
   MousePointerClick,
   Github,
+  GraduationCap,
+  Gauge,
 } from 'lucide-react';
 import { FlowLanesDiagram } from '../features/about/FlowLanesDiagram';
 import { CommandTimeline } from '../features/about/CommandTimeline';
 import { DefenseLayersDiagram } from '../features/about/DefenseLayersDiagram';
 import { AuthorContact } from '../features/about/AuthorContact';
 
+/** v5.57.0: TCC (2024) — página do acervo da biblioteca do IFSul (endereço estável; o link
+ *  direto do PDF é um token longo que pode mudar se o sistema da biblioteca for atualizado). */
+export const TCC_URL = 'https://biblioteca.ifsul.edu.br/acervo/69890';
+export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação inteligente baseado em internet das coisas (IoT) e computação em nuvem';
+
+/**
+ * v5.57.0: piso do número de testes automáticos do site mostrado em "Como foi testado".
+ * O teste WEB-557 falha se ele passar do total real ou ficar mais de 10% abaixo — assim o
+ * número não envelhece em silêncio (a página dizia 270 com 367 testes).
+ */
+export const SITE_TESTS_FLOOR = 380;
+
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },
+  { id: 'resumo', label: 'Em 30 segundos' },
   { id: 'como', label: 'Como funciona' },
   { id: 'arquitetura', label: 'Arquitetura' },
   { id: 'diagrama', label: 'Fluxos animados' },
@@ -108,6 +128,14 @@ function Bullet({ children }: { children: ReactNode }) {
   );
 }
 
+/** v5.57.0: o essencial para quem tem pouco tempo (recrutador): fatos, sem jargão. */
+const SUMMARY: ReadonlyArray<{ title: string; text: string }> = [
+  { title: 'Hardware de verdade', text: 'Uma estação ESP32 mede 6 grandezas e abre uma válvula real; do clique à confirmação na tela leva cerca de 1,3 s.' },
+  { title: 'Segurança em camadas', text: 'O servidor confere a posse da estação em toda chamada, o firmware é assinado e o convidado fica isolado e com prazo.' },
+  { title: 'Feito para falhar bem', text: 'Sem internet, nada se perde; a válvula fecha sozinha no prazo; comandos repetidos não regam duas vezes.' },
+  { title: 'Engenharia rastreável', text: `Mais de ${SITE_TESTS_FLOOR} testes automáticos no site, versões com histórico de mudanças e incidentes investigados com registros.` },
+];
+
 const LAYERS: ReadonlyArray<{ title: string; subtitle: string; icon: ReactNode; tone: string; items: string[] }> = [
   {
     title: 'Estação ESP32',
@@ -121,7 +149,7 @@ const LAYERS: ReadonlyArray<{ title: string; subtitle: string; icon: ReactNode; 
     subtitle: 'Processamento',
     icon: <Cloud className="w-5 h-5" />,
     tone: 'from-[#F57C00] to-[#E65100]',
-    items: ['IoT Core (MQTT com certificado)', 'API Gateway + autorizador', '5 funções Lambda (Python)', 'DynamoDB, S3, Scheduler'],
+    items: ['IoT Core (MQTT com certificado)', 'API Gateway + autorizador (Node.js)', '5 funções Lambda (Python)', 'DynamoDB, S3, Scheduler'],
   },
   {
     title: 'Firebase',
@@ -149,9 +177,9 @@ const FLOWS: ReadonlyArray<{ title: string; icon: ReactNode; steps: string[]; no
       'Comando com número único (command_id)',
       'MQTT até a estação',
       'Válvula abre e a estação confirma (ACK)',
-      'Tela atualiza em tempo real',
+      'Tela confirma em tempo real',
     ],
-    note: 'Cerca de 1,2 a 1,5 s do clique à confirmação na tela. Repetir o mesmo command_id não abre a válvula duas vezes (idempotência).',
+    note: 'Cerca de 1,2 a 1,5 s do clique à confirmação na tela. Repetir o mesmo command_id não abre a válvula duas vezes (idempotência). Se a rede de quem visita bloquear o tempo real, o site confirma pela leitura da própria estação, por outro caminho.',
   },
   {
     title: 'Botão físico na estação',
@@ -229,6 +257,11 @@ const DECISIONS: ReadonlyArray<{ problem: string; decision: string; why: string 
     why: 'O site abre com 1 a 6 horas de dados; períodos longos só quando pedidos, com limite por consulta.',
   },
   {
+    problem: 'A rede de quem visita pode bloquear as atualizações em tempo real',
+    decision: 'Um segundo caminho de confirmação, direto da estação pela API da AWS',
+    why: 'Caso real: num teste, um convidado ligava a válvula e a tela não confirmava. Os registros mostraram que a estação e a nuvem respondiam em menos de 1 s; o bloqueio estava no navegador. Agora, se o tempo real falhar, a tela confirma pela leitura da estação e avisa o motivo.',
+  },
+  {
     problem: 'Código feito com apoio de IA pode esconder falhas',
     decision: 'Revisão de segurança em camadas, testes automáticos e mudanças pequenas',
     why: 'Cada versão passa por testes, conferência de segredos e backup antes de ir ao ar, com caminho de volta.',
@@ -246,13 +279,13 @@ const SENSORS: ReadonlyArray<{ icon: ReactNode; name: string; text: string }> = 
 
 const STACK: ReadonlyArray<{ group: string; items: string[] }> = [
   { group: 'Firmware', items: ['ESP32', 'C++ / Arduino', 'FreeRTOS', 'PlatformIO', 'MQTT + TLS mútuo', 'NVS', 'microSD'] },
-  { group: 'Nuvem', items: ['AWS IoT Core', 'API Gateway', 'Lambda (Python)', 'DynamoDB', 'S3', 'EventBridge Scheduler', 'SSM Parameter Store', 'CloudWatch', 'CloudTrail'] },
+  { group: 'Nuvem', items: ['AWS IoT Core', 'API Gateway', 'Lambda (Python e Node.js)', 'DynamoDB', 'S3', 'EventBridge Scheduler', 'SSM Parameter Store', 'CloudWatch', 'CloudTrail'] },
   { group: 'Firebase', items: ['Authentication', 'Cloud Firestore', 'Hosting'] },
   { group: 'Web', items: ['React 18', 'TypeScript', 'Vite', 'Tailwind CSS', 'TanStack Query', 'Apache ECharts', 'Zod', 'Vitest'] },
 ];
 
 const TEST_STATS: ReadonlyArray<{ value: string; label: string; text: string }> = [
-  { value: '270', label: 'testes automáticos do site', text: 'Regras de tela, filtros, CSV, agendas e proteções, rodados a cada versão.' },
+  { value: `${SITE_TESTS_FLOOR}+`, label: 'testes automáticos do site', text: 'Regras de tela, confirmação da válvula, agendas, CSV e proteções, rodados a cada versão.' },
   { value: '51', label: 'testes das regras do banco', text: 'Titular, convidado, intruso e anônimo, no emulador do Firestore, antes de publicar.' },
   { value: '12/12', label: 'testes de injeção MQTT', text: 'Comandos forjados, repetidos e acima do limite: todos tratados como esperado.' },
   { value: '0', label: 'leituras perdidas', text: 'Internet desligada por 7 minutos: a fila no cartão SD reenviou tudo, sem duplicar.' },
@@ -262,17 +295,25 @@ const TEST_STATS: ReadonlyArray<{ value: string; label: string; text: string }> 
   { value: '1,2–1,5 s', label: 'do clique à confirmação', text: 'Medido do navegador até a tela, passando pela estação e pela nuvem.' },
 ];
 
-const MILESTONES: ReadonlyArray<{ title: string; text: string }> = [
-  { title: 'TCC em Análise e Desenvolvimento de Sistemas', text: 'Primeira versão: ESP32 com sensores, válvula e controle pelo aplicativo.' },
-  { title: 'V5: arquitetura em nuvem', text: 'AWS IoT Core, funções Lambda, DynamoDB e Firebase; site em React e TypeScript.' },
-  { title: 'Revisão de segurança em camadas', text: 'Posse da estação conferida no servidor, regras do banco testadas, limite de pedidos, segredos protegidos e acesso de convidado isolado.' },
-  { title: 'Firmware assinado', text: 'Atualização pela internet (OTA) com assinatura digital conferida em 5 pontos e volta automática se falhar.' },
-  { title: 'Estação resiliente', text: 'Fila no cartão SD, confirmações duráveis, proteção contra rajadas e testes de queda de rede e de energia.' },
-  { title: 'Site profissional', text: 'Auditoria com filtros e exclusão segura, agendamentos inteligentes, histórico com CSV, explicações e diagramas.' },
-  { title: 'Controles na estação', text: 'Botões físicos de irrigação e display, com eventos rastreáveis confirmados pela nuvem, e página pública de apresentação.' },
-  { title: 'Tema escuro e notificações', text: 'Tema claro, escuro ou automático e central de avisos: estação offline, sensores, chuva prevista, regas puladas, firmware novo e falhas.' },
-  { title: 'Site rápido, acessível e no celular', text: 'Design system com tema claro e escuro, páginas sob demanda com orçamento de peso, janelas acessíveis, atalhos de teclado e versão para celular.' },
-  { title: 'Código público com publicação segura', text: 'Repositório no GitHub gerado por um exportador que barra segredos e dados pessoais antes de qualquer arquivo sair do repositório privado.' },
+const MILESTONES: ReadonlyArray<{ when: string; title: string; text: string; link?: { href: string; label: string } }> = [
+  {
+    when: '2024',
+    title: 'TCC em Análise e Desenvolvimento de Sistemas (IFSul)',
+    text: 'Origem do projeto: protótipo com ESP32, sensores de umidade e válvula, agendamentos e um site em PHP/Laravel. Orientação de Vinícius Alves Hax.',
+    link: { href: TCC_URL, label: 'Ler o TCC na biblioteca do IFSul' },
+  },
+  { when: '2026', title: 'V5: arquitetura em nuvem', text: 'AWS IoT Core, funções Lambda, DynamoDB e Firebase; site refeito em React e TypeScript.' },
+  { when: 'nov/2026', title: 'Revisão de segurança em camadas', text: 'Posse da estação conferida no servidor, regras do banco testadas, limite de pedidos, segredos protegidos e acesso de convidado isolado.' },
+  { when: 'nov/2026', title: 'Firmware assinado', text: 'Atualização pela internet (OTA) com assinatura digital conferida em 5 pontos e volta automática se falhar.' },
+  { when: 'nov/2026', title: 'Estação resiliente', text: 'Fila no cartão SD, confirmações duráveis, proteção contra rajadas e testes de queda de rede e de energia.' },
+  { when: 'nov/2026', title: 'Site profissional', text: 'Auditoria com filtros e exclusão segura, agendamentos inteligentes, histórico com CSV, explicações e diagramas.' },
+  { when: 'nov/2026', title: 'Controles na estação', text: 'Botões físicos de irrigação e display, com eventos rastreáveis confirmados pela nuvem, e página pública de apresentação.' },
+  { when: 'nov/2026', title: 'Tema escuro e notificações', text: 'Tema claro, escuro ou automático e central de avisos: estação offline, sensores, chuva prevista, regas puladas, firmware novo e falhas.' },
+  { when: 'nov/2026', title: 'Site rápido, acessível e no celular', text: 'Design system com tema claro e escuro, páginas sob demanda com orçamento de peso, janelas acessíveis, atalhos de teclado e versão para celular.' },
+  { when: 'nov/2026', title: 'Código público com publicação segura', text: 'Repositório no GitHub gerado por um exportador que barra segredos e dados pessoais, com as decisões de arquitetura documentadas.' },
+  { when: 'nov/2026', title: 'Agendas no horário de cada estação', text: 'Fuso por estação, busca de cidade e previsão de chuva com um só salvar, testados de ponta a ponta em três fusos.' },
+  { when: 'dez/2026', title: 'Experiência do convidado', text: 'Faixa com o tempo restante, tour de 3 passos, código fácil de digitar e tela de despedida.' },
+  { when: 'dez/2026', title: 'Confirmação que resiste a rede bloqueada', text: 'Incidente real investigado com os registros da nuvem e do navegador; a tela ganhou um segundo caminho de confirmação.' },
 ];
 
 const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; items: string[] }> = [
@@ -280,13 +321,13 @@ const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; ite
     title: 'Agora',
     icon: <Hourglass className="w-4 h-4 text-brand" />,
     tone: 'border-[#A5D6A7] bg-brand-tint/50',
-    items: ['Instalação da estação no jardim', 'Testes automáticos a cada envio ao GitHub (CI)', 'Diagramas e decisões de arquitetura no repositório público'],
+    items: ['Instalação da estação no jardim', 'Testes automáticos a cada envio ao GitHub (CI)', 'Gráficos e leituras mais leves no celular'],
   },
   {
     title: 'Próximo',
     icon: <Rocket className="w-4 h-4 text-info" />,
     tone: 'border-info-soft bg-info-tint/50',
-    items: ['Firmware com recuperação automática de falhas', 'Testes automáticos a cada envio de código (CI)', 'Gráficos de meses e anos com resumos por hora e por dia'],
+    items: ['Firmware com recuperação automática de falhas', 'Gráficos de meses e anos com resumos por hora e por dia', 'Instalar o site como aplicativo no celular (PWA)'],
   },
   {
     title: 'Futuro',
@@ -317,12 +358,13 @@ export function AboutProjectPage() {
             acompanhar tudo em tempo real, irrigar com um clique e auditar cada ação.
           </p>
           <div className="flex flex-wrap gap-2">
-            {['Começou como TCC em Análise e Desenvolvimento de Sistemas', 'Versão 5 com revisão completa de segurança', 'Acesso de demonstração para convidados'].map((t) => (
+            {['Começou como TCC em Análise e Desenvolvimento de Sistemas (IFSul, 2024)', 'Versão 5 com revisão completa de segurança', 'Acesso de demonstração para convidados'].map((t) => (
               <span key={t} className="px-3 py-1 rounded-full bg-white/15 border border-white/20 text-xs font-bold">
                 {t}
               </span>
             ))}
           </div>
+          <div className="flex flex-wrap gap-2.5">
           <a
             href="https://github.com/JamesEhlert/agrosmart-iot"
             target="_blank"
@@ -333,6 +375,17 @@ export function AboutProjectPage() {
             <Github className="w-4 h-4" aria-hidden="true" />
             Ver o código no GitHub
           </a>
+          <a
+            href={TCC_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="tcc-link"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/40 bg-white/10 text-white text-sm font-extrabold hover:bg-white/20 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-brand"
+          >
+            <GraduationCap className="w-4 h-4" aria-hidden="true" />
+            Ler o TCC (origem do projeto)
+          </a>
+          </div>
         </div>
         <nav className="bg-surface px-4 py-3 flex gap-2 overflow-x-auto" aria-label="Seções da página">
           {SECTIONS.map((s) => (
@@ -346,6 +399,17 @@ export function AboutProjectPage() {
           ))}
         </nav>
       </div>
+
+      <Section id="resumo" title="Em 30 segundos" icon={<Gauge className="w-4 h-4" />}>
+        <ul className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3" data-testid="about-summary">
+          {SUMMARY.map((h) => (
+            <li key={h.title} className="rounded-xl bg-subtle border border-line p-4">
+              <p className="text-sm font-extrabold text-ink">{h.title}</p>
+              <p className="text-xs text-ink-muted mt-1 leading-relaxed">{h.text}</p>
+            </li>
+          ))}
+        </ul>
+      </Section>
 
       <Section id="como" title="Como funciona em 1 minuto" icon={<Zap className="w-4 h-4" />}>
         <ol className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -516,7 +580,7 @@ export function AboutProjectPage() {
 
       <Section id="decisoes" title="Decisões de engenharia" icon={<Lightbulb className="w-4 h-4" />}>
         <p className="text-xs text-ink-muted leading-relaxed">Problemas reais do projeto, a decisão tomada e o porquê.</p>
-        <div className="grid md:grid-cols-2 gap-3">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
           {DECISIONS.map((d) => (
             <div key={d.problem} className="rounded-xl border border-line bg-subtle p-4">
               <p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Problema</p>
@@ -543,11 +607,26 @@ export function AboutProjectPage() {
 
       <Section id="historia" title="Linha do tempo do projeto" icon={<History className="w-4 h-4" />}>
         <ol className="relative border-l-2 border-brand-soft ml-2 space-y-4">
-          {MILESTONES.map((m) => (
+          {MILESTONES.map((m, i) => (
             <li key={m.title} className="pl-5 relative">
               <span className="absolute -left-[9px] top-1 w-4 h-4 rounded-full bg-brand border-2 border-white shadow" />
+              {/* a data aparece só quando muda (evita "nov/2026" repetido em sequência) */}
+              {(i === 0 || MILESTONES[i - 1].when !== m.when) && (
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-brand">{m.when}</p>
+              )}
               <p className="text-sm font-extrabold text-ink">{m.title}</p>
               <p className="text-xs text-ink-muted leading-relaxed">{m.text}</p>
+              {m.link && (
+                <a
+                  href={m.link.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1 inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:text-brand-strong underline underline-offset-2"
+                >
+                  <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+                  {m.link.label}
+                </a>
+              )}
             </li>
           ))}
         </ol>

@@ -39,7 +39,8 @@ describe('WEB-548 última versão da V5', () => {
   it('WEB-5481-01 link do repositório público na Sobre e no contato', () => {
     const about = src('pages/AboutProjectPage.tsx');
     expect(about).toContain('href="https://github.com/JamesEhlert/agrosmart-iot"');
-    expect(about).toContain("value: '270'");
+    // v5.57.0: o número de testes virou SITE_TESTS_FLOOR, conferido contra o total real (WEB-557-01)
+    expect(about).toContain('value: `${SITE_TESTS_FLOOR}+`');
     expect(src('features/about/AuthorContact.tsx')).toContain('https://github.com/JamesEhlert/agrosmart-iot');
   });
 });

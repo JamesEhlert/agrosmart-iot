@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.42.0
+ * VERSÃO: v5.57.0 (âncoras nos links); v5.42.0
  * PROPÓSITO: Central de notificações (regras puras, testáveis). Junta o que o site JÁ lê,
  *            sem consulta nova cara: estado da estação (presença), última leitura (sensores,
  *            cartão SD, botão travado, memória de confirmações), firmware disponível,
@@ -32,7 +32,8 @@ export interface AppNotification {
   title: string;
   body: string;
   at: Date | null;
-  link?: { to: string; label: string };
+  /** v5.57.0: `anchors` = ids dos cartões a destacar, em ordem (o primeiro que existir). */
+  link?: { to: string; label: string; anchors?: string[] };
 }
 
 export interface NotificationInput {
@@ -75,7 +76,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
       title: 'Estação offline',
       body: 'A estação parou de dar sinal de vida. Comandos e agendas esperam até ela voltar; a válvula fecha sozinha no prazo.',
       at: null,
-      link: { to: '/monitor', label: 'Ver monitor' },
+      link: { to: '/monitor', label: 'Ver monitor', anchors: ['agora-na-estacao'] },
     });
   }
 
@@ -88,7 +89,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
         title: 'Atenção no hardware da estação',
         body: alert,
         at: telemetry.timestamp ?? null,
-        link: { to: '/monitor', label: 'Ver saúde da estação' },
+        link: { to: '/monitor', label: 'Ver saúde da estação', anchors: ['saude-estacao'] },
       });
     }
     const fault = telemetry.localControls?.btnFault ?? 0;
@@ -101,7 +102,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
         title: 'Botão da estação travado',
         body: `${which} está apertado há mais de 10 s e foi ignorado. Verifique umidade ou fio em curto na caixa.`,
         at: telemetry.timestamp ?? null,
-        link: { to: '/settings', label: 'Ver display e botões' },
+        link: { to: '/settings', label: 'Ver display e botões', anchors: ['display-botoes'] },
       });
     }
     if (telemetry.protections?.ackOutboxFault) {
@@ -112,7 +113,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
         title: 'Memória de confirmações com falha',
         body: 'A estação não consegue guardar confirmações; por segurança ela recusa ligar a válvula até normalizar.',
         at: telemetry.timestamp ?? null,
-        link: { to: '/monitor', label: 'Ver saúde da estação' },
+        link: { to: '/monitor', label: 'Ver saúde da estação', anchors: ['saude-estacao'] },
       });
     }
   }
@@ -125,7 +126,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
       title: `Nova versão do firmware: v${device.availableOta.version}`,
       body: `A estação está com v${device.currentFw ?? '?'}. A atualização é assinada e volta sozinha se algo der errado.`,
       at: null,
-      link: { to: '/settings', label: 'Atualizar firmware' },
+      link: { to: '/settings', label: 'Atualizar firmware', anchors: ['firmware'] },
     });
   }
   if (device.otaStatus?.inProgress) {
@@ -136,7 +137,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
       title: 'Atualização de firmware em andamento',
       body: 'Não desligue a estação até a confirmação da nova versão.',
       at: null,
-      link: { to: '/settings', label: 'Acompanhar' },
+      link: { to: '/settings', label: 'Acompanhar', anchors: ['firmware'] },
     });
   }
 
@@ -152,7 +153,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
         title: 'Agendas sobrepostas',
         body: `${names.join(', ')}${conflicts.size > 3 ? ' e outras' : ''} se sobrepõem em algum dia. Ajuste os horários para não disputarem a válvula.`,
         at: null,
-        link: { to: '/schedules', label: 'Revisar agendas' },
+        link: { to: '/schedules', label: 'Revisar agendas', anchors: [...active.filter((x) => conflicts.has(x.id)).map((x) => `agenda-${x.id}`).slice(0, 1), 'lista-agendas'] },
       });
     }
     const seen = new Map<string, string>();
@@ -166,7 +167,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
           title: 'Agenda repetida',
           body: `"${s.label || s.time}" é igual a "${seen.get(key)}" (mesmo horário, dias e duração). Uma delas é desnecessária.`,
           at: null,
-          link: { to: '/schedules', label: 'Revisar agendas' },
+          link: { to: '/schedules', label: 'Revisar agendas', anchors: [`agenda-${s.id}`, 'lista-agendas'] },
         });
       } else {
         seen.set(key, s.label || s.time);
@@ -181,7 +182,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
           title: 'Agenda sem dias marcados',
           body: `"${s.label || s.time}" está ativa mas não tem nenhum dia da semana: nunca vai rodar.`,
           at: null,
-          link: { to: '/schedules', label: 'Revisar agendas' },
+          link: { to: '/schedules', label: 'Revisar agendas', anchors: [`agenda-${s.id}`, 'lista-agendas'] },
         });
       }
     }
@@ -202,7 +203,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
             ? 'A IA climática está ligada: regas agendadas podem ser puladas para economizar água.'
             : 'A IA climática está desligada: considere pausar as agendas ou ligá-la em Configurações.',
           at: null,
-          link: { to: ai ? '/schedules' : '/settings', label: ai ? 'Ver agendas' : 'Abrir configurações' },
+          link: { to: ai ? '/schedules' : '/settings', label: ai ? 'Ver agendas' : 'Abrir configurações', anchors: [ai ? 'lista-agendas' : 'localizacao'] },
         });
       }
     });
@@ -215,7 +216,7 @@ function eventNotifications(logs: ActivityLogModel[], nowMs: number): AppNotific
   for (const log of logs) {
     const ts = log.timestamp?.getTime();
     if (typeof ts !== 'number' || nowMs - ts > DAY_MS) continue;
-    const base = { kind: 'event' as const, at: log.timestamp, body: log.message, link: { to: '/logs', label: 'Ver nos logs' } };
+    const base = { kind: 'event' as const, at: log.timestamp, body: log.message, link: { to: '/logs', label: 'Ver nos logs', anchors: [`evento-${log.id}`, 'registro-eventos'] } };
     if (isSecurityLog(log)) {
       out.push({ ...base, id: `log:${log.id}`, severity: 'critical', title: 'Alerta de segurança' });
     } else if ((log.reason ?? '').toLowerCase() === 'button_stuck') {

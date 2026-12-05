@@ -464,7 +464,7 @@ export function AppShell() {
               </h2>
               <p className="text-sm text-ink-muted mt-2 leading-relaxed">
                 Adicione o ID Serial da sua placa ESP32 para monitorar sensores em tempo real ou
-                explore o Simulador Gêmeo Digital.
+                conheça como o projeto funciona.
               </p>
               <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
                 {!isDemoUser && (

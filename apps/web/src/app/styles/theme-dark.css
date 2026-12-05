@@ -93,6 +93,7 @@
 :where(.dark) .border-white\/15{border-color:rgb(38 49 61 / 0.15)}
 :where(.dark) .border-white\/20{border-color:rgb(38 49 61 / 0.2)}
 :where(.dark) .border-white\/25{border-color:rgb(38 49 61 / 0.25)}
+:where(.dark) .border-white\/40{border-color:rgb(38 49 61 / 0.4)}
 :where(.dark) .border-yellow-200\/70{border-color:rgb(171 156 43 / 0.7)}
 :where(.dark) .disabled\:bg-slate-100:disabled{background-color:rgb(34 44 55)}
 :where(.dark) .divide-\[\#E0E6ED\] > :not([hidden]) ~ :not([hidden]){border-color:rgb(38 49 61)}
@@ -141,6 +142,7 @@
 :where(.dark) .text-\[\#1B5E20\]{color:rgb(144 223 150)}
 :where(.dark) .text-\[\#1C252C\]{color:rgb(230 237 243)}
 :where(.dark) .text-\[\#1E88E5\]{color:rgb(127 187 240)}
+:where(.dark) .text-\[\#2E7D32\]{color:rgb(151 217 154)}
 :where(.dark) .text-\[\#33691E\]{color:rgb(166 223 144)}
 :where(.dark) .text-\[\#6D4C41\]{color:rgb(202 175 166)}
 :where(.dark) .text-\[\#78909C\]{color:rgb(173 187 195)}

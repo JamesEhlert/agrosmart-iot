@@ -159,6 +159,17 @@
   .anim-page, .anim-pop, .anim-sheet, .skeleton-shimmer { animation: none !important; }
 }
 
+/* v5.57.0: destaque do cartão aberto por um link do sininho (shared/lib/revealAnchor.ts).
+   Fora de @layer para nunca ser removido pelo Tailwind; o anel usa a cor da marca do tema. */
+@keyframes anchorFlash {
+  0%, 60% { box-shadow: 0 0 0 4px rgb(var(--bg-brand) / 0.55); }
+  100% { box-shadow: 0 0 0 4px rgb(var(--bg-brand) / 0); }
+}
+.anchor-flash { animation: anchorFlash 2.4s ease-out both; border-radius: 1rem; outline: none; }
+@media (prefers-reduced-motion: reduce) {
+  .anchor-flash { animation: none; box-shadow: 0 0 0 4px rgb(var(--bg-brand) / 0.55); }
+}
+
 /* =====================================================================================
    v5.47.0 — o que as IAs costumam esquecer (pesquisa de 26/11; ver backlog WEB-36..44)
    ===================================================================================== */

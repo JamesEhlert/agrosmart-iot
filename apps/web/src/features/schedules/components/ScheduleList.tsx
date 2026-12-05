@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T20:30:00Z (UTC)
- * VERSÃO: v5.38.0
+ * VERSÃO: v5.57.0 (pausar/ativar todas num lote único; âncora por agenda); v5.38.0
  * PROPÓSITO: Agendamentos semanais da estação em tempo real: resumo, filtros, ordem pela
  *            próxima execução, visão semanal, conflitos, duplicar e pausar/ativar todas,
  *            com as proteções da Demo compatíveis com `firestore.rules`.
@@ -44,6 +44,7 @@ import { DeviceModel } from '../../devices/model/device.types';
 import {
   deleteDeviceSchedule,
   subscribeToDeviceSchedules,
+  setDeviceSchedulesEnabled,
   toggleDeviceScheduleEnabled,
 } from '../api/scheduleRepository';
 import {
@@ -269,20 +270,20 @@ export function ScheduleList({ device }: ScheduleListProps) {
     if (!ok) return;
     setBulkBusy(true);
     setErrorMsg(null);
-    let failed = 0;
-    for (const s of targets) {
-      try {
-        await toggleDeviceScheduleEnabled(device.id, s.id, enabled);
-      } catch {
-        failed += 1;
-      }
+    // v5.57.0: uma gravação só (todas ou nenhuma), em vez de N gravações em sequência.
+    try {
+      const n = await setDeviceSchedulesEnabled(device.id, targets.map((s) => s.id), enabled);
+      setNotice(`${n} rotina(s) ${enabled ? 'ativadas' : 'pausadas'}.`);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      setErrorMsg(
+        code === 'permission-denied'
+          ? 'Nenhuma rotina foi alterada: a sessão não tem permissão sobre uma delas. Atualize a página e tente de novo.'
+          : `Nenhuma rotina foi alterada (${(err as Error)?.message || 'falha de rede'}). Tente de novo.`,
+      );
+    } finally {
+      setBulkBusy(false);
     }
-    setBulkBusy(false);
-    setNotice(
-      failed
-        ? `${targets.length - failed} de ${targets.length} rotina(s) ${enabled ? 'ativadas' : 'pausadas'}; ${failed} falharam.`
-        : `${targets.length} rotina(s) ${enabled ? 'ativadas' : 'pausadas'}.`,
-    );
   };
 
   // ---------- Componentes internos ----------
@@ -300,7 +301,8 @@ export function ScheduleList({ device }: ScheduleListProps) {
     return (
       <div
         key={sched.id}
-        className={`bg-white rounded-2xl border p-3.5 sm:p-5 shadow-sm transition flex flex-col justify-between gap-3 sm:gap-4 ${
+        id={`agenda-${sched.id}`}
+        className={`scroll-mt-40 bg-white rounded-2xl border p-3.5 sm:p-5 shadow-sm transition flex flex-col justify-between gap-3 sm:gap-4 ${
           conflictWith.length > 0 ? 'border-amber-300' : 'border-line'
         } ${sched.isEnabled ? '' : 'bg-slate-50/70'}`}
       >

@@ -127,7 +127,7 @@ describe('WEB-5562 espera do ACK com tempo real mudo (cenário do convidado em 0
     expect(hook).toContain('SLOW_REALTIME_NOTE');
   });
 
-  it('WEB-5562-09 versão 5.56.2', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.56.2');
+  it('WEB-5562-09 versão 5.56.2 ou posterior da série 5.5x', () => {
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[6-9]\.\d+$/);
   });
 });

@@ -41,7 +41,9 @@ export function LogsPage() {
         }
       />
 
-      <EventsTimeline device={selectedDevice} canManage={!isDemoUser} />
+      <div id="registro-eventos" className="scroll-mt-40">
+        <EventsTimeline device={selectedDevice} canManage={!isDemoUser} />
+      </div>
     </div>
   );
 }

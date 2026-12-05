@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.42.0
+ * VERSÃO: v5.57.0 (links levam ao cartão certo, com destaque); v5.42.0
  * PROPÓSITO: Sino do cabeçalho com contador e painel de notificações ("Agora" = situação
  *            atual; "Últimas 24 horas" = o que aconteceu). Clicar num aviso marca como lido
  *            e leva à tela certa. Acessível: Esc fecha, foco visível, contador lido pelo
@@ -19,6 +19,7 @@ import type { DeviceModel } from '../../devices/model/device.types';
 import { useNotifications } from '../hooks/useNotifications';
 import type { AppNotification, NotificationSeverity } from '../model/notifications';
 import { formatAge } from '../../../shared/lib/relativeTime';
+import { revealAnchor } from '../../../shared/lib/revealAnchor';
 
 const SEVERITY_STYLE: Record<NotificationSeverity, { icon: typeof Info; box: string; dot: string }> = {
   critical: { icon: AlertOctagon, box: 'bg-red-50 text-danger', dot: 'bg-danger' },
@@ -64,7 +65,11 @@ export function NotificationBell({ device, isDemo }: Props) {
   const go = (n: AppNotification) => {
     markRead([n.id]);
     setOpen(false);
-    if (n.link) navigate(n.link.to);
+    if (!n.link) return;
+    // v5.57.0: troca de página (se precisar) e leva até o cartão certo, com destaque.
+    // Antes, quem já estava na página clicava e nada acontecia.
+    navigate(n.link.to);
+    if (n.link.anchors?.length) void revealAnchor(n.link.anchors);
   };
 
   const renderItem = (n: AppNotification) => {
