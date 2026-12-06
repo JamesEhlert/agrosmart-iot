@@ -6,6 +6,16 @@
  * REVISÃO: 2026-12-06 UTC
  * PROPÓSITO: Implementação da fila persistente WAL no MicroSD (/queue) protegida por
  *            sdMutex, envio Store-and-Forward e esvaziamento seguro antes de reboot.
+ * CHANGELOG 2026-12-06 (v5.28.1):
+ * - Montagem no boot com novas tentativas (sdInitBoot) e auto-recuperação a cada 5 s nos 2
+ *   primeiros minutos: o cartão falhava sempre na 1a montagem (f_mount (3)) e só voltava aos 30 s.
+ * - Migração para /historico roda na PRIMEIRA montagem bem-sucedida do boot (antes só rodava se a
+ *   montagem do setup() desse certo; por isso a 5.28.0 nunca migrou).
+ * - Fila: cada gravação é conferida (tamanho real do arquivo depois de fechar). As últimas
+ *   SD_WAL_VERIFY_RING linhas ficam em RAM; se o arquivo aparecer MENOR que o esperado (uma
+ *   gravação anterior sumiu: seq 240738 em 2026-12-06), as linhas perdidas são regravadas.
+ *   Métricas: sys.sd_repair, sys.sd_lost, sys.sd_vfail, sys.sd_boot_try.
+ * - Drenagem antes do reboot tenta remontar o cartão e, sem cartão, publica direto no MQTT.
  * CHANGELOG 2026-12-06 (v5.28.0):
  * - Histórico CSV em /historico/AAAA/MM/telemetria_AAAA-MM-DD.csv (data UTC da amostra),
  *   cabeçalho em todo arquivo novo; migração única que MOVE os CSV da raiz (FAT16: raiz
@@ -59,6 +69,64 @@ std::atomic<uint32_t> g_sdDeleteErrors{0};
 std::atomic<uint32_t> g_sdTornTails{0};
 std::atomic<uint32_t> g_queueFullRejects{0};
 uint32_t              g_histMigrated = 0;
+// v5.28.1
+std::atomic<uint32_t> g_sdAppendRepairs{0};  // linhas da fila regravadas a partir da RAM
+std::atomic<uint32_t> g_sdAppendLost{0};     // trechos perdidos sem cópia em RAM
+std::atomic<uint32_t> g_sdVerifyFails{0};    // conferências pós-gravação que falharam
+uint32_t              g_sdBootAttempts = 0;  // tentativas usadas na montagem do boot
+static bool           s_migrationDone = false;
+
+// ---- v5.28.1: conferência da fila (WAL-VERIFY) ----
+struct WalRecent {
+  uint32_t seg;
+  uint32_t off;
+  uint16_t len;
+  char     line[PENDING_LINE_MAX + 1];
+};
+static WalRecent s_walRecent[SD_WAL_VERIFY_RING];
+static uint8_t   s_walRecentCount = 0;   // mais antiga primeiro
+static bool      s_walTrackValid = false;
+static uint32_t  s_walTrackSeg = 0;
+static uint32_t  s_walTrackSize = 0;     // tamanho esperado do segmento após a última gravação
+
+/** Esquece o que sabe do segmento de escrita (remoção, remontagem, troca de segmento). */
+static void walTrackInvalidate() {
+  s_walTrackValid = false;
+  s_walRecentCount = 0;
+}
+
+static void walRecentPush(uint32_t seg, uint32_t off, const char* line, uint32_t len) {
+  if (len > PENDING_LINE_MAX) return;
+  if (s_walRecentCount == SD_WAL_VERIFY_RING) {
+    memmove(&s_walRecent[0], &s_walRecent[1], sizeof(WalRecent) * (SD_WAL_VERIFY_RING - 1));
+    s_walRecentCount--;
+  }
+  WalRecent& r = s_walRecent[s_walRecentCount++];
+  r.seg = seg;
+  r.off = off;
+  r.len = static_cast<uint16_t>(len);
+  memcpy(r.line, line, len);
+  r.line[len] = '\0';
+}
+
+static uint32_t walFileSizeLocked(const char* path) {
+  uint32_t sz = 0;
+  if (SD.exists(path)) {
+    File s = SD.open(path, FILE_READ);
+    if (s) { sz = static_cast<uint32_t>(s.size()); s.close(); }
+  }
+  return sz;
+}
+
+static bool walWriteLineLocked(const char* path, const char* line, uint32_t len) {
+  File f = SD.open(path, FILE_APPEND);
+  if (!f) return false;
+  size_t w = f.write(reinterpret_cast<const uint8_t*>(line), len);
+  size_t w2 = f.write('\n');
+  f.flush();
+  f.close();
+  return (w == len) && (w2 == 1);
+}
 
 // Segmentos já ENTREGUES cuja remoção falhou nesta execução: o reconcile tenta de novo.
 static uint32_t s_undeletedSegs[8];
@@ -74,6 +142,7 @@ static const char* baseNameOf(const char* name) {
 
 /** Remove e confere. Arquivo que já não existe conta como removido. */
 static bool sdRemoveVerifiedLocked(const char* path) {
+  walTrackInvalidate();  // v5.28.1: o índice do segmento pode ser reusado depois da remoção
   if (SD.remove(path)) return true;
   if (!SD.exists(path)) return true;
   g_sdDeleteErrors++;
@@ -240,9 +309,61 @@ static void sdSealTornTailLocked(uint32_t segId) {
   }
 }
 
+/**
+ * v5.28.1: o segmento de escrita está MENOR que o esperado (uma gravação anterior sumiu).
+ * Sela a cauda (se cortada no meio de uma linha) e regrava, em ordem, as cópias em RAM das
+ * linhas que não estão mais inteiras no arquivo. Reenvio é permitido (a nuvem é idempotente
+ * pela chave device_id+timestamp); perda não.
+ */
+static uint32_t walRepairLocked(const char* path, uint32_t seg, uint32_t sizeNow) {
+  sdSealTornTailLocked(seg);
+  uint32_t repaired = 0;
+  bool firstLost = true;
+  for (uint8_t i = 0; i < s_walRecentCount; i++) {
+    WalRecent& r = s_walRecent[i];
+    if (r.seg != seg) continue;
+    if (r.off + r.len + 1 <= sizeNow) continue;  // inteira no arquivo
+    if (firstLost) {
+      firstLost = false;
+      if (r.off > sizeNow) {
+        g_sdAppendLost++;  // havia linhas perdidas antes da cópia mais antiga em RAM
+        LOGE("[SD][WAL-VERIFY] Trecho %lu..%lu de %s perdido sem cópia em RAM (perdas=%lu).",
+             static_cast<unsigned long>(sizeNow), static_cast<unsigned long>(r.off), path,
+             static_cast<unsigned long>(g_sdAppendLost.load()));
+      }
+    }
+    uint32_t newOff = walFileSizeLocked(path);
+    if (!walWriteLineLocked(path, r.line, r.len)) break;
+    r.off = newOff;
+    repaired++;
+  }
+  if (firstLost) {
+    g_sdAppendLost++;  // nenhuma cópia cobria o trecho que sumiu
+    LOGE("[SD][WAL-VERIFY] %s encolheu e nenhuma cópia em RAM cobre o trecho (perdas=%lu).", path,
+         static_cast<unsigned long>(g_sdAppendLost.load()));
+  }
+  g_sdAppendRepairs += repaired;
+  g_queueBytesDirty.store(true);
+
+  // O leitor já tinha passado do ponto de corte: volta para o fim atual (as linhas regravadas
+  // serão lidas de novo; reenvio é idempotente).
+  if (g_pendingSegRead == seg) {
+    uint32_t sz = walFileSizeLocked(path);
+    if (g_pendingOffset > sz) {
+      g_pendingOffset = sz;
+      g_offDirty++;
+    }
+  }
+  LOGW("[SD][WAL-VERIFY] %lu linha(s) regravada(s) em %s (total=%lu).",
+       static_cast<unsigned long>(repaired), path,
+       static_cast<unsigned long>(g_sdAppendRepairs.load()));
+  return repaired;
+}
+
 void sdReconcilePendingState(const char* reason) {
   if (!g_sdOk) return;
   if (!lockSem(sdMutex, 3000)) return;
+  const uint32_t walSegBefore = g_pendingSegWrite;  // v5.28.1
 
   LOGD("[SD][RECONCILE] Iniciando reconciliação WAL (motivo=%s)...", reason ? reason : "-");
 
@@ -416,6 +537,7 @@ void sdReconcilePendingState(const char* reason) {
     if (maxSeg != g_pendingSegWrite) sdSealTornTailLocked(maxSeg);
   }
 
+  if (g_pendingSegWrite != walSegBefore) walTrackInvalidate();  // v5.28.1
   if (g_offDirty > 0) persistOffsetIfNeeded(true);
   uint32_t totalB = sdQueueComputeTotalBytesLocked();
   LOGD("[SD][RECONCILE] Concluído: segR=%lu segW=%lu off=%lu totalBytes=%lu",
@@ -439,6 +561,7 @@ bool sdBeginWithFreq(uint32_t freqHz) {
 
 bool sdInit() {
   if (lockSem(sdMutex, 2000)) {
+    walTrackInvalidate();  // v5.28.1: remontagem: o tamanho em cache não vale mais
     SD.end();
     bool ok = sdBeginWithFreq(SD_SPI_FREQ_PRIMARY);
     if (!ok) ok = sdBeginWithFreq(SD_SPI_FREQ_FALLBACK);
@@ -461,15 +584,48 @@ void sdMarkErrorAndTriggerReinit(const char* context) {
   g_sdOk = false;
 }
 
+bool sdInitBoot() {
+  // v5.28.1: a 1a montagem falhava em todos os boots (cartão ainda não pronto). Tenta de novo
+  // com espera crescente antes de desistir (o resto fica com a auto-recuperação).
+  for (uint32_t i = 0; i < SD_BOOT_MOUNT_ATTEMPTS; i++) {
+    g_sdBootAttempts = i + 1;
+    if (sdInit()) {
+      if (i > 0) {
+        LOGI("[SD] Montado na tentativa %lu/%lu do boot.", static_cast<unsigned long>(i + 1),
+             static_cast<unsigned long>(SD_BOOT_MOUNT_ATTEMPTS));
+      }
+      return true;
+    }
+    if (i + 1 < SD_BOOT_MOUNT_ATTEMPTS) {
+      uint32_t waitMs = SD_BOOT_RETRY_BASE_MS << i;  // 250, 500, 1000 ms
+      LOGW("[SD] Montagem do boot falhou (tentativa %lu/%lu); nova tentativa em %lu ms...",
+           static_cast<unsigned long>(i + 1), static_cast<unsigned long>(SD_BOOT_MOUNT_ATTEMPTS),
+           static_cast<unsigned long>(waitMs));
+      delay(waitMs);
+    }
+  }
+  LOGW("[SD] Cartão indisponível no boot; auto-recuperação a cada %lu s.",
+       static_cast<unsigned long>(SD_REINIT_COOLDOWN_EARLY_MS / 1000UL));
+  return false;
+}
+
+uint32_t sdMigrateLegacyCsvOnce(uint32_t budgetMs) {
+  if (s_migrationDone || !g_sdOk) return 0;
+  s_migrationDone = true;
+  return sdMigrateLegacyCsv(budgetMs);
+}
+
 void sdTryReinit() {
   uint32_t now = msNow();
   if (g_sdOk) return;
-  if (!timeReached(now, g_sdLastReinitMs + SD_REINIT_COOLDOWN_MS)) return;
+  uint32_t cooldown = (now < SD_EARLY_WINDOW_MS) ? SD_REINIT_COOLDOWN_EARLY_MS : SD_REINIT_COOLDOWN_MS;
+  if (!timeReached(now, g_sdLastReinitMs + cooldown)) return;
 
   LOGW("[SD] Tentando auto-recuperação (reinit)...");
   g_sdLastReinitMs = now;
   if (sdInit()) {
     sdReconcilePendingState("reinit");
+    sdMigrateLegacyCsvOnce(10000UL);  // v5.28.1: se o boot não montou, migra agora
   }
 }
 
@@ -516,10 +672,16 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
   char path[64];
   queueMakeSegPath(g_pendingSegWrite, path, sizeof(path));
 
-  uint32_t sizeBefore = 0;
-  if (SD.exists(path)) {
-    File s = SD.open(path, FILE_READ);
-    if (s) { sizeBefore = static_cast<uint32_t>(s.size()); s.close(); }
+  const uint32_t seg = g_pendingSegWrite;
+  uint32_t sizeBefore = walFileSizeLocked(path);
+
+  // v5.28.1: o segmento encolheu desde a nossa última gravação? Então uma gravação anterior
+  // sumiu do cartão. Regrava as cópias em RAM antes de seguir.
+  if (s_walTrackValid && s_walTrackSeg == seg && sizeBefore < s_walTrackSize) {
+    LOGE("[SD][WAL-VERIFY] %s tem %lu B, esperado %lu B: gravação anterior sumiu; regravando da RAM...",
+         path, static_cast<unsigned long>(sizeBefore), static_cast<unsigned long>(s_walTrackSize));
+    walRepairLocked(path, seg, sizeBefore);
+    sizeBefore = walFileSizeLocked(path);
   }
 
   File f = SD.open(path, FILE_APPEND);
@@ -534,13 +696,38 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
   f.flush();
   f.close();
 
+  const uint32_t addedBytes = static_cast<uint32_t>(len + 1);
   bool okWrite = (w == len) && (w2 == 1);
 
+  // v5.28.1: confere o tamanho REAL depois de fechar (antes só se somava o que se pediu).
   if (okWrite) {
-    uint32_t addedBytes = static_cast<uint32_t>(len + 1);
+    uint32_t sizeReal = walFileSizeLocked(path);
+    if (sizeReal != sizeBefore + addedBytes) {
+      g_sdVerifyFails++;
+      LOGE("[SD][WAL-VERIFY] Conferência falhou em %s: %lu B (esperado %lu B). Tentando de novo...",
+           path, static_cast<unsigned long>(sizeReal),
+           static_cast<unsigned long>(sizeBefore + addedBytes));
+      okWrite = false;
+      if (sizeReal != sizeBefore) {   // gravou pela metade (ou demais): sela a cauda
+        sdSealTornTailLocked(seg);
+      }
+      uint32_t s2 = walFileSizeLocked(path);
+      if (walWriteLineLocked(path, line, len) && walFileSizeLocked(path) == s2 + addedBytes) {
+        okWrite = true;
+        sizeBefore = s2;
+        g_queueBytesDirty.store(true);
+      }
+    }
+  }
+
+  if (okWrite) {
     uint32_t newTotal = g_cachedQueueBytes.fetch_add(addedBytes) + addedBytes;
 
     uint32_t sizeAfter = sizeBefore + addedBytes;
+    walRecentPush(seg, sizeBefore, line, len);
+    s_walTrackSeg = seg;
+    s_walTrackSize = sizeAfter;
+    s_walTrackValid = true;
     LOGD("[SD][WAL] Append OK em %s (+%lu B | segSize=%lu B | filaTotal=%lu B)",
          path, static_cast<unsigned long>(addedBytes),
          static_cast<unsigned long>(sizeAfter),
@@ -557,7 +744,7 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
   unlockSem(sdMutex);
 
   if (!okWrite) {
-    sdMarkErrorAndTriggerReinit("partial_write_seg");
+    sdMarkErrorAndTriggerReinit("verify_write_seg");
     return false;
   }
 
@@ -802,7 +989,14 @@ bool pendingFlushTick(bool force) {
 void gracefulDrainBeforeOtaReboot(const char* contextLabel) {
   uint32_t t0 = msNow();
   uint32_t drainedCount = 0;
+  uint32_t sentDirect = 0;
   TelemetryData item{};
+
+  // v5.28.1: no OTA de 2026-12-06 o cartão estava fora do ar e 4 amostras foram descartadas.
+  if (!g_sdOk) {
+    LOGW("[DRAIN] Cartão indisponível: tentando remontar antes do reboot...");
+    if (sdInit()) sdReconcilePendingState("reinit");
+  }
 
   if (sensorQueue != nullptr) {
     while (xQueueReceive(sensorQueue, &item, 0) == pdPASS) {
@@ -816,8 +1010,18 @@ void gracefulDrainBeforeOtaReboot(const char* contextLabel) {
       if (g_sdOk && jsonOk) {
         queuedOk = sdAppendPendingLine(g_netSharedJsonBuf, payloadLen);
       }
+      bool sentNow = false;
+      if (!queuedOk && jsonOk && g_mqttConnected && client.connected()) {
+        // v5.28.1: sem cartão, mas com MQTT: publica direto em vez de descartar
+        sentNow = mqttPublish(g_topicTelemetry, reinterpret_cast<const uint8_t*>(g_netSharedJsonBuf),
+                              payloadLen, false);
+        if (sentNow) sentDirect++;
+      }
 
-      if (!queuedOk) {
+      if (sentNow) {
+        LOGI("[DRAIN] Amostra seq=%lu publicada direto no MQTT (cartão indisponível).",
+             static_cast<unsigned long>(item.seq));
+      } else if (!queuedOk) {
         g_telemetryDropped++;
         LOGW("[DRAIN] Falha ao gravar seq=%lu no SD antes do reboot (dropped=%lu).",
              static_cast<unsigned long>(item.seq),
@@ -830,7 +1034,7 @@ void gracefulDrainBeforeOtaReboot(const char* contextLabel) {
       }
 
       if (g_sdOk) {
-        sdCsvAppendRow(item, queuedOk ? "QUEUED" : "DROP");  // v5.28.0: /historico
+        sdCsvAppendRow(item, sentNow ? "SENT" : (queuedOk ? "QUEUED" : "DROP"));  // /historico
       }
     }
   }
@@ -848,10 +1052,11 @@ void gracefulDrainBeforeOtaReboot(const char* contextLabel) {
     persistLastTsIfNeeded(true, tsSnap);
   }
 
-  LOGI("[DRAIN] Concluído (%s) em %lu ms: %lu amostra(s) salva(s) no SD | NVS sincronizado (seq=%lu, last_ts=%lu).",
+  LOGI("[DRAIN] Concluído (%s) em %lu ms: %lu amostra(s) salva(s) no SD, %lu publicada(s) direto | NVS sincronizado (seq=%lu, last_ts=%lu).",
        contextLabel ? contextLabel : "reboot",
        static_cast<unsigned long>(msNow() - t0),
        static_cast<unsigned long>(drainedCount),
+       static_cast<unsigned long>(sentDirect),
        static_cast<unsigned long>(g_telemetrySeq.load()),
        static_cast<unsigned long>(tsSnap));
 }
@@ -998,6 +1203,9 @@ uint32_t sdMigrateLegacyCsv(uint32_t budgetMs) {
     unlockSem(sdMutex);
 
     if (found == 0 || movedThisRound == 0) break;  // terminou, ou nada anda: não insiste
+#ifdef ESP32
+    esp_task_wdt_reset();  // v5.28.1: pode rodar dentro da task Net (auto-recuperação)
+#endif
     vTaskDelay(1);  // cede a CPU entre lotes
   }
 

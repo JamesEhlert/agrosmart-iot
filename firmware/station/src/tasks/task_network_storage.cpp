@@ -6,6 +6,11 @@
  * REVISÃO: 2026-12-06 UTC (v5.28.0)
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
+ * CHANGELOG 2026-12-06 (v5.28.1):
+ * - Amostra só sai da fila de RAM quando há onde guardá-la (cartão montado ou MQTT conectado);
+ *   se a gravação falhar e não der para enviar, volta para a frente da fila em vez de descartar
+ *   (em 2026-12-06 a seq 240522 foi descartada no boot: cartão ainda fora e MQTT desconectado).
+ * - Job OTA retomado após reboot de memória: o MQTT espera o download (otaBootJobHoldsMqtt).
  * CHANGELOG 2026-12-06 (v5.28.0):
  * - Linha do CSV via sdCsvAppendRow() (histórico em /historico/AAAA/MM/). Falha no CSV não
  *   chama mais sdMarkErrorAndTriggerReinit(): antes, um CSV que não abria derrubava a fila.
@@ -254,7 +259,8 @@ void taskNetworkStorage(void* pvParameters) {
     sdTryReinit();
 
     // 5. Máquina de Conexão mTLS MQTT com Limpeza de Socket e Heartbeat de Presença
-    if (g_wifiConnected) {
+    // v5.28.1: com job OTA retomado do boot, o download vem antes do MQTT (memória limpa).
+    if (g_wifiConnected && !otaBootJobHoldsMqtt()) {
       if (!client.connected()) {
         g_mqttConnected = false;
         birthConfirmed = false;
@@ -331,8 +337,11 @@ void taskNetworkStorage(void* pvParameters) {
 
     pendingFlushTick(false);
 
-    // Timeout curto de 5ms na fila de sensores para manter o loop MQTT ultra-responsivo
-    if (xQueueReceive(sensorQueue, &received, pdMS_TO_TICKS(5)) == pdPASS) {
+    // Timeout curto de 5ms na fila de sensores para manter o loop MQTT ultra-responsivo.
+    // v5.28.1: sem cartão E sem MQTT a amostra espera na fila de RAM (SENSOR_QUEUE_LEN) em vez
+    // de ser descartada; a task de sensores só descarta a mais antiga se a fila lotar.
+    bool canStoreOrSend = g_sdOk || (g_mqttConnected && client.connected());
+    if (canStoreOrSend && xQueueReceive(sensorQueue, &received, pdMS_TO_TICKS(5)) == pdPASS) {
       uint32_t payloadLen = 0;
       bool jsonOk = buildTelemetryJson(received, g_netSharedJsonBuf, sizeof(g_netSharedJsonBuf), payloadLen);
 
@@ -356,6 +365,13 @@ void taskNetworkStorage(void* pvParameters) {
       }
 
       if (!sentCloud && !queuedOk) {
+        // v5.28.1: devolve para a frente da fila (tenta de novo quando o cartão voltar)
+        if (jsonOk && xQueueSendToFront(sensorQueue, &received, 0) == pdPASS) {
+          LOGW("[NET] seq=%lu sem cartão e sem MQTT agora: aguardando na fila de RAM.",
+               static_cast<unsigned long>(received.seq));
+          vTaskDelay(pdMS_TO_TICKS(250));  // não insiste em laço apertado
+          continue;
+        }
         g_telemetryDropped++;
       }
 

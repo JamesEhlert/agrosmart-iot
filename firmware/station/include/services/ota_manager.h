@@ -75,3 +75,12 @@ bool waitWifiForOtaRetry(uint32_t maxWaitMs);
  * Executa o download OTA HTTPS S3 em streaming com verificação SHA-256 e intertravamento de válvula.
  */
 void executePendingOtaJobIfAny();
+
+/**
+ * v5.28.1: no boot, recupera da NVS o job OTA que pediu reboot por falta de memória (e apaga
+ * a chave na hora: uma chance por comando). Chamar depois de carregar a NVS, antes das tasks.
+ */
+void otaLoadBootJobIfAny();
+
+/** v5.28.1: true enquanto o job do boot deve rodar antes de abrir o MQTT (até 90 s do boot). */
+bool otaBootJobHoldsMqtt();

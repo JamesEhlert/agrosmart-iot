@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/diagnostics_service.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Bloco 2 — F4.2 Tópico ack_receipt)
- * REVISÃO: 2026-12-06 UTC (v5.28.0: sys.csv_err, sys.sd_del_err, sys.sd_torn, sys.q_full)
+ * REVISÃO: 2026-12-06 UTC (v5.28.1: sys.sd_repair, sd_lost, sd_vfail, sd_boot_try, heap_min, heap_blk;
+ *          v5.28.0: sys.csv_err, sys.sd_del_err, sys.sd_torn, sys.q_full)
  * PROPÓSITO: Implementação das métricas de diagnóstico, identificação de boot,
  *            tópicos MQTT isolados (`command` vs `ack_receipt`) e serialização JSON
  *            de Telemetria (Schema V2) e Presença.
@@ -316,6 +317,13 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["sd_del_err"] = g_sdDeleteErrors.load();
   sys["sd_torn"] = g_sdTornTails.load();
   sys["q_full"] = g_queueFullRejects.load();
+  // v5.28.1: conferência da fila, montagem do boot e saúde da memória (OTA)
+  sys["sd_repair"] = g_sdAppendRepairs.load();
+  sys["sd_lost"] = g_sdAppendLost.load();
+  sys["sd_vfail"] = g_sdVerifyFails.load();
+  sys["sd_boot_try"] = g_sdBootAttempts;
+  sys["heap_min"] = static_cast<uint32_t>(esp_get_minimum_free_heap_size());
+  sys["heap_blk"] = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
 
   sys["valve_state"] = d.sampled_valve_state;
   if (d.sampled_valve_state == 1) {

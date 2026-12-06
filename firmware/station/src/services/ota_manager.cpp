@@ -8,6 +8,13 @@
  *            Rollback de emergência com motivo persistido (`ota_rbwhy`), bloqueio
  *            de versão problemática (`ota_badver`) e download OTA HTTPS S3 com
  *            revalidação ECDSA P-256 + SHA-256 e CA bundle dedicado.
+ * CHANGELOG 2026-12-06 (v5.28.1):
+ * - Memória do OTA medida DEPOIS de liberar a sessão TLS do MQTT (livre >= 70 KB e maior bloco
+ *   contíguo >= 20 KB). A 5.28.0 media ANTES (55 KB) e recusou um OTA que teria ~93 KB.
+ * - Se mesmo assim faltar memória: grava o job na NVS (K_OTA_BOOTJOB), reinicia e baixa logo
+ *   após o Wi-Fi conectar, ANTES do MQTT (memória limpa). Uma vez por comando; o job é apagado
+ *   da NVS ao ser lido (sem laço de reboot). A URL pré-assinada vale 10 min.
+ * - Antes do reboot de sucesso, a drenagem roda com o MQTT conectado (sem cartão, publica direto).
  * CHANGELOG 2026-11-23 (v5.25.0 (Fase 3B)):
  * - Observação pós-OTA: aprova a partição só após 90s CONTÍNUOS de MQTT e heap OK.
  * - Rollback causado por queda de energia/brownout (`power_loss_rollback`) não bloqueia a versão.
@@ -45,6 +52,7 @@
 #include <Update.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <mbedtls/sha256.h>
@@ -59,6 +67,7 @@ volatile bool    g_otaInProgress     = false;
 volatile uint8_t g_otaProgressPct    = 0;
 volatile uint8_t g_otaCurrentAttempt = 1;
 OtaJobRequest    g_otaJob{};
+static bool      s_otaJobFromBoot = false;  // v5.28.1: job recuperado da NVS neste boot
 
 static bool isTrustedOtaUrlLocal(const char* url) {
   if (!url || url[0] == '\0') return false;
@@ -272,6 +281,48 @@ void otaObservationTick(bool mqttConnectedNow) {
   publishPresenceOnline("heartbeat");
 }
 
+// ===================================================================================
+// v5.28.1: JOB OTA QUE SOBREVIVE A UM REBOOT (download com memória limpa)
+// ===================================================================================
+static bool persistOtaBootJob(const OtaJobRequest& job) {
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return false;
+  size_t n = p.putBytes(K_OTA_BOOTJOB, &job, sizeof(job));
+  p.end();
+  return n == sizeof(job);
+}
+
+void otaLoadBootJobIfAny() {
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;
+  if (!p.isKey(K_OTA_BOOTJOB)) { p.end(); return; }
+  OtaJobRequest job{};
+  size_t n = p.getBytesLength(K_OTA_BOOTJOB) == sizeof(job) ? p.getBytes(K_OTA_BOOTJOB, &job, sizeof(job)) : 0;
+  p.remove(K_OTA_BOOTJOB);  // uma chance só: se este boot falhar, não entra em laço
+  p.end();
+  if (n != sizeof(job)) {
+    LOGW("[OTA][BOOTJOB] Job OTA na NVS com tamanho inesperado; descartado.");
+    return;
+  }
+  job.commandId[sizeof(job.commandId) - 1] = '\0';
+  job.targetVersion[sizeof(job.targetVersion) - 1] = '\0';
+  job.expectedSha256[sizeof(job.expectedSha256) - 1] = '\0';
+  job.otaUrl[sizeof(job.otaUrl) - 1] = '\0';
+  job.signatureB64[sizeof(job.signatureB64) - 1] = '\0';
+  job.sigAlg[sizeof(job.sigAlg) - 1] = '\0';
+  if (!lockSem(otaMutex, 100)) return;
+  g_otaJob = job;
+  g_otaJob.pending = true;
+  s_otaJobFromBoot = true;
+  unlockSem(otaMutex);
+  LOGI("[OTA][BOOTJOB] Job OTA retomado após reboot de memória: cmd=%s alvo=v%s (download antes do MQTT).",
+       g_otaJob.commandId, g_otaJob.targetVersion);
+}
+
+bool otaBootJobHoldsMqtt() {
+  return s_otaJobFromBoot && g_otaJob.pending && msNow() < OTA_BOOTJOB_HOLD_MQTT_MS;
+}
+
 bool scheduleOtaJob(const char* cmdId, const char* version, const char* sha256,
                     const char* url, uint32_t fileSize,
                     const char* sigB64, const char* sigAlg) {
@@ -321,11 +372,18 @@ bool waitWifiForOtaRetry(uint32_t maxWaitMs) {
 }
 
 void executePendingOtaJobIfAny() {
+  // v5.28.1: job do boot espera o Wi-Fi conectar (a task Net cuida disso) por até 90 s.
+  if (s_otaJobFromBoot && g_otaJob.pending && WiFi.status() != WL_CONNECTED &&
+      msNow() < OTA_BOOTJOB_HOLD_MQTT_MS) {
+    return;
+  }
   if (!lockSem(otaMutex, 20)) return;
   if (!g_otaJob.pending) {
     unlockSem(otaMutex);
     return;
   }
+  OtaJobRequest jobCopy = g_otaJob;  // v5.28.1: para regravar na NVS se precisar reiniciar
+  const bool jobFromBoot = s_otaJobFromBoot;
 
   char cmdId[48];
   char targetVer[24];
@@ -377,14 +435,18 @@ void executePendingOtaJobIfAny() {
     return;
   }
 
-  uint32_t heapBefore = esp_get_free_heap_size();
-  LOGD("[OTA][MEM] Heap livre antes de liberar sessão MQTT: %lu bytes", static_cast<unsigned long>(heapBefore));
-  if (heapBefore < OTA_MIN_FREE_HEAP_BYTES) {
-    LOGE("[OTA][ABORT] Memória Heap insuficiente (%lu B < %lu B).",
-         static_cast<unsigned long>(heapBefore), static_cast<unsigned long>(OTA_MIN_FREE_HEAP_BYTES));
-    publishOrQueueAck(cmdId, "failed", "ota", 0, "ota_low_heap", "insufficient_ram");
-    return;
+  // v5.28.1: sem cartão, as amostras do download não teriam onde ficar antes do reboot.
+  if (!g_sdOk) {
+    LOGW("[OTA][SD] Cartão indisponível: tentando remontar antes do download...");
+    if (sdInit()) sdReconcilePendingState("reinit");
   }
+
+  // v5.28.1: medir aqui é só registro. A decisão vem DEPOIS de liberar o TLS do MQTT.
+  uint32_t heapBefore = esp_get_free_heap_size();
+  LOGI("[OTA][MEM] Antes de liberar o MQTT: livre=%lu B | maior bloco=%lu B | mínimo histórico=%lu B",
+       static_cast<unsigned long>(heapBefore),
+       static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
+       static_cast<unsigned long>(esp_get_minimum_free_heap_size()));
 
   publishOrQueueAck(cmdId, "started", "ota", 0, nullptr, nullptr);
   flushAckQueueTick();
@@ -400,9 +462,32 @@ void executePendingOtaJobIfAny() {
   vTaskDelay(pdMS_TO_TICKS(100));
 
   uint32_t heapForHttps = esp_get_free_heap_size();
-  LOGI("[OTA][MEM] Heap livre após liberar MQTT TLS: %lu bytes (+%ld B liberados)",
+  uint32_t blockForHttps = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+  LOGI("[OTA][MEM] Heap livre após liberar MQTT TLS: %lu bytes (+%ld B liberados) | maior bloco=%lu B",
        static_cast<unsigned long>(heapForHttps),
-       static_cast<long>(heapForHttps) - static_cast<long>(heapBefore));
+       static_cast<long>(heapForHttps) - static_cast<long>(heapBefore),
+       static_cast<unsigned long>(blockForHttps));
+
+  if (heapForHttps < OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES || blockForHttps < OTA_MIN_LARGEST_BLOCK_BYTES) {
+    if (!jobFromBoot && persistOtaBootJob(jobCopy)) {
+      // Plano B: reinicia e baixa logo após o Wi-Fi, antes do MQTT, com a memória limpa.
+      LOGW("[OTA][MEM] Memória insuficiente (livre=%lu < %lu ou bloco=%lu < %lu). Reiniciando para baixar com memória limpa...",
+           static_cast<unsigned long>(heapForHttps), static_cast<unsigned long>(OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES),
+           static_cast<unsigned long>(blockForHttps), static_cast<unsigned long>(OTA_MIN_LARGEST_BLOCK_BYTES));
+      valveApplyCommand(false, 0);
+      gracefulDrainBeforeOtaReboot("ota_memory_reboot");
+      delay(300);
+      ESP.restart();
+      return;
+    }
+    LOGE("[OTA][ABORT] Memória insuficiente mesmo após liberar o MQTT%s (livre=%lu B, bloco=%lu B).",
+         jobFromBoot ? " e com memória limpa" : "",
+         static_cast<unsigned long>(heapForHttps), static_cast<unsigned long>(blockForHttps));
+    s_otaJobFromBoot = false;
+    publishOrQueueAck(cmdId, "failed", "ota", 0, "ota_low_heap", "insufficient_ram");
+    return;
+  }
+  s_otaJobFromBoot = false;
 
   persistOtaInProgressNVS(cmdId);
   g_otaInProgress = true;
@@ -688,6 +773,7 @@ void executePendingOtaJobIfAny() {
 
   persistOtaInProgressNVS(nullptr);
 
+  s_otaJobFromBoot = false;
   if (!otaSuccess) {
     g_otaInProgress = false;
     LOGE("[OTA][FINAL-FAIL] Procedimento OTA encerrado com falha: reason=%s error=%s",
@@ -699,6 +785,8 @@ void executePendingOtaJobIfAny() {
   persistPendingOtaVerificationNVS(cmdId, targetVer);
   enqueueAck(cmdId, "done", "ota", 0, "ota_rebooting", nullptr);
 
+  valveApplyCommand(false, 0);
+  bool drained = false;  // v5.28.1: drena com o MQTT conectado (sem cartão, publica direto)
   if (waitWifiForOtaRetry(10000UL)) {
     LOGD("[OTA][NET] Reconectando ao AWS IoT Core para despachar ACK 'done' e presença antes do reboot...");
     net.stop();
@@ -718,6 +806,8 @@ void executePendingOtaJobIfAny() {
       g_mqttConnected = true;
       flushAckQueueTick();
       publishPresenceOtaRebooting();
+      gracefulDrainBeforeOtaReboot("ota_success_reboot");
+      drained = true;
       for (int i = 0; i < 10; i++) {
         client.loop();
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -727,8 +817,7 @@ void executePendingOtaJobIfAny() {
     }
   }
 
-  valveApplyCommand(false, 0);
-  gracefulDrainBeforeOtaReboot("ota_success_reboot");
+  if (!drained) gracefulDrainBeforeOtaReboot("ota_success_reboot");
 
   LOGI("[OTA][REBOOT] Reiniciando microcontrolador ESP32 para carregar a nova partição...");
   delay(400);

@@ -5,6 +5,10 @@
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
  * ÚLTIMA ATUALIZAÇÃO: 2026-11-22 UTC
  * VERSÃO DO FIRMWARE: 5.24.0 (OTA Assinado ECDSA P-256 + Anti-Downgrade + Self-Test Robusto)
+ * CHANGELOG 2026-12-06 (v5.28.1):
+ * - Cartão: `sdInitBoot()` (novas tentativas com espera crescente) e migração única
+ *   `sdMigrateLegacyCsvOnce()` (se o boot não montar, a auto-recuperação migra depois).
+ * - OTA: `otaLoadBootJobIfAny()` recupera da NVS o job que pediu reboot por falta de memória.
  * CHANGELOG 2026-12-06 (v5.28.0):
  * - Depois do reconcile da fila, `sdMigrateLegacyCsv()` move os CSV antigos da raiz do
  *   cartão para /historico/AAAA/MM/ (só move; nada é apagado; até 20 s por boot).
@@ -129,12 +133,13 @@ void setup() {
   initBootDiagnostics();
   ackInitAndRecover();
   loadFromNVSAndCheckCrashRecovery();
+  otaLoadBootJobIfAny();  // v5.28.1: OTA que pediu reboot para baixar com memória limpa
   localControlsInit();  // v5.27.0: depois do boot_id (eventos loc-) e antes das tasks
 
   LOGI("[SD] Iniciando cartão...");
-  if (sdInit()) {
+  if (sdInitBoot()) {  // v5.28.1: com novas tentativas (antes falhava em todo boot)
     sdReconcilePendingState("boot");
-    sdMigrateLegacyCsv(20000UL);  // v5.28.0: CSV antigos da raiz -> /historico (só move)
+    sdMigrateLegacyCsvOnce(20000UL);  // CSV antigos da raiz -> /historico (só move)
   }
 
   WiFi.mode(WIFI_STA);

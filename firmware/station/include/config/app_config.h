@@ -7,6 +7,15 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-06 (v5.28.1):
+ * - Fallback FW_VERSION "5.28.1".
+ * - OTA: OTA_MIN_FREE_HEAP_BYTES (55 KB medido ANTES de liberar o MQTT) foi substituído por
+ *   OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES + OTA_MIN_LARGEST_BLOCK_BYTES, medidos DEPOIS de liberar
+ *   a sessão TLS do MQTT; se ainda faltar memória, o job vai para a NVS (K_OTA_BOOTJOB) e a placa
+ *   reinicia para baixar com a memória limpa (uma vez por comando).
+ * - SD: SD_BOOT_MOUNT_ATTEMPTS / SD_BOOT_RETRY_BASE_MS (montagem no boot com novas tentativas),
+ *   SD_REINIT_COOLDOWN_EARLY_MS / SD_EARLY_WINDOW_MS (auto-recuperação rápida nos 2 primeiros
+ *   minutos), SD_WAL_VERIFY_RING (cópias em RAM das últimas linhas da fila para regravar perdas).
  * CHANGELOG 2026-12-06 (v5.28.0):
  * - Fallback FW_VERSION "5.28.0". Organização do cartão SD: histórico em /historico/AAAA/MM/
  *   (regras em core/sd_layout.h); fila /queue e chaves NVS inalteradas.
@@ -46,7 +55,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.28.0"
+  #define FW_VERSION "5.28.1"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -200,6 +209,12 @@ static constexpr uint32_t QUEUE_SEGMENT_MAX_BYTES      = 256UL * 1024UL;        
 static constexpr uint32_t QUEUE_MAX_BYTES              = 16UL * 1024UL * 1024UL; // 16 MB cap (protege wear leveling do SD)
 static constexpr size_t   PENDING_LINE_MAX             = 1500;
 static constexpr uint32_t SD_REINIT_COOLDOWN_MS        = 30000UL;
+// v5.28.1: o cartão falhava SEMPRE na 1a montagem do boot (f_mount (3)) e só voltava 30 s depois.
+static constexpr uint32_t SD_BOOT_MOUNT_ATTEMPTS       = 4;       // tentativas no boot (cada uma: 4 MHz e 1 MHz)
+static constexpr uint32_t SD_BOOT_RETRY_BASE_MS        = 250UL;   // espera 250, 500, 1000 ms entre elas
+static constexpr uint32_t SD_REINIT_COOLDOWN_EARLY_MS  = 5000UL;  // auto-recuperação a cada 5 s logo após o boot
+static constexpr uint32_t SD_EARLY_WINDOW_MS           = 120000UL;// ...durante os 2 primeiros minutos
+static constexpr uint32_t SD_WAL_VERIFY_RING           = 3;       // últimas linhas da fila mantidas em RAM
 static constexpr uint32_t SD_SPI_FREQ_PRIMARY          = 4000000UL;
 static constexpr uint32_t SD_SPI_FREQ_FALLBACK         = 1000000UL;
 static constexpr uint32_t RECONCILE_EVERY_APPENDS      = 50UL;
@@ -222,7 +237,11 @@ static constexpr size_t   MAX_OTA_CMD_PAYLOAD_LEN = 2500; // Limite para comando
 // ===================================================================================
 // ATUALIZAÇÃO REMOTA DE FIRMWARE (OTA OVER-THE-AIR RESILIENTE)
 // ===================================================================================
-static constexpr uint32_t OTA_MIN_FREE_HEAP_BYTES     = 55000UL;  // Mínimo de RAM livre exigida antes de iniciar TLS OTA
+// v5.28.1: a memória é medida DEPOIS de liberar a sessão TLS do MQTT (~42 KB). Medida antes
+// (5.28.0: 55 KB), recusava OTAs que teriam ~93 KB livres para o download.
+static constexpr uint32_t OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES = 70000UL; // download consome ~60 KB (medido: 121 KB -> 60 KB)
+static constexpr uint32_t OTA_MIN_LARGEST_BLOCK_BYTES = 20000UL;  // buffer de entrada TLS (~16,7 KB) precisa ser contíguo
+static constexpr uint32_t OTA_BOOTJOB_HOLD_MQTT_MS    = 90000UL;  // job do boot: MQTT espera o download por até 90 s
 static constexpr size_t   OTA_CHUNK_SIZE              = 1024;     // Tamanho do bloco de leitura/escrita em streaming (1 KB)
 static constexpr uint32_t OTA_HTTP_TIMEOUT_MS         = 20000UL;  // Timeout de leitura de socket HTTP (20s)
 static constexpr uint32_t OTA_MAX_ATTEMPTS            = 3;        // Máximo de tentativas de download em caso de queda de rede
@@ -262,4 +281,5 @@ static constexpr const char* K_OTA_INPROG   = "ota_inprog";
 static constexpr const char* K_OTA_SELFTEST = "ota_selftest";
 static constexpr const char* K_OTA_RBWHY    = "ota_rbwhy";
 static constexpr const char* K_OTA_BADVER   = "ota_badver";
+static constexpr const char* K_OTA_BOOTJOB  = "ota_bootjob";  // v5.28.1: job OTA para rodar logo após o reboot
 static constexpr const char* K_BO_STREAK    = "bo_streak";

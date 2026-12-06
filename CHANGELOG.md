@@ -14,6 +14,29 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.28.1] — 2026-12-06
+
+### Fixed
+- **OTA refused for lack of RAM that was actually available.** Free heap was checked before the
+  MQTT TLS session (~42 KB) was released, so an idle station (~54 KB free) refused updates that
+  would have had ~93 KB for the download. Memory is now checked after the release (free ≥ 70 KB and
+  largest block ≥ 20 KB). If it is still short, the job is stored in NVS and the station reboots to
+  download right after Wi-Fi comes up, before MQTT, with a clean heap (once per command).
+- **The SD card failed to mount at boot** and only recovered 30 s later. Boot now retries with
+  increasing delays, and auto-recovery runs every 5 s during the first two minutes.
+- The one-time move of old CSV files into `/historico` now runs on the first successful mount.
+- Samples are no longer discarded when neither the card nor MQTT is available: they wait in the RAM
+  queue, and the pre-reboot drain remounts the card or publishes directly.
+- **A queue line could be silently lost** when a previous append vanished from the card. Every
+  append is now verified against the real file size, the last lines are kept in RAM, and missing
+  lines are rewritten.
+
+### Added
+- `sys.heap_min`, `sys.heap_blk`, `sys.sd_repair`, `sys.sd_lost`, `sys.sd_vfail`, `sys.sd_boot_try`.
+
+### Tests
+- Firmware host tests: 25 tests, 132 checks (7 new).
+
 ## [fw 5.28.0] — 2026-12-06
 
 ### Fixed

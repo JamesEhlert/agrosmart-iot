@@ -40,6 +40,11 @@ extern std::atomic<uint32_t> g_sdDeleteErrors;    // sys.sd_del_err
 extern std::atomic<uint32_t> g_sdTornTails;       // sys.sd_torn
 extern std::atomic<uint32_t> g_queueFullRejects;  // sys.q_full
 extern uint32_t              g_histMigrated;      // CSV movidos da raiz no boot (log)
+// v5.28.1
+extern std::atomic<uint32_t> g_sdAppendRepairs;   // sys.sd_repair (linhas regravadas da RAM)
+extern std::atomic<uint32_t> g_sdAppendLost;      // sys.sd_lost   (trechos perdidos sem cópia)
+extern std::atomic<uint32_t> g_sdVerifyFails;     // sys.sd_vfail  (conferência pós-gravação falhou)
+extern uint32_t              g_sdBootAttempts;    // sys.sd_boot_try
 
 /** Resultado de uma leitura da fila (v5.28.0): erro nunca é confundido com fim. */
 enum SdReadResult : uint8_t {
@@ -57,6 +62,10 @@ uint32_t sdQueueTotalBytes(bool forceRecalc = false);
 void     sdReconcilePendingState(const char* reason);
 bool     sdBeginWithFreq(uint32_t freqHz);
 bool     sdInit();
+/** v5.28.1: montagem do boot com novas tentativas (SD_BOOT_MOUNT_ATTEMPTS, espera crescente). */
+bool     sdInitBoot();
+/** v5.28.1: migra a raiz para /historico na primeira montagem bem-sucedida do boot (uma vez). */
+uint32_t sdMigrateLegacyCsvOnce(uint32_t budgetMs);
 void     sdMarkErrorAndTriggerReinit(const char* context);
 void     sdTryReinit();
 
