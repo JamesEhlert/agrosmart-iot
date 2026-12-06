@@ -1,0 +1,76 @@
+/**
+ * ARQUIVO: src/features/firmware-update/model/otaLiveness.ts — v5.60.0 (2026-12-06 UTC)
+ * OTA "em andamento" COM PRAZO. Antes, `ota_status.in_progress` sem resposta da estação deixava
+ * o painel girando para sempre na etapa 1 e travava a válvula na tela (caso real de 06/12: o
+ * pedido foi enviado enquanto a estação reiniciava; a mensagem MQTT se perdeu e nunca chegou o
+ * `received`). O servidor já soltava a trava em 5 min (`expires_epoch` da SendCommand); o site
+ * não olhava esse prazo.
+ *
+ * Prazos (conservadores, acima do pior caso do firmware):
+ *  - pedido (pending/received): `expires_epoch` da SendCommand (5 min) ou 5 min do último sinal;
+ *  - download (started): 15 min do último sinal (3 tentativas x 3 min + esperas);
+ *  - reinício/verificação: 15 min do último sinal (o self-test da placa tem prazo de 10 min).
+ * Passado o prazo, o OTA é tratado como "sem resposta": o painel mostra erro e libera o botão,
+ * e a válvula volta a ser controlável. Nada é gravado no Firestore pelo site.
+ */
+import type { DeviceOtaStatus } from '../../devices/model/device.types';
+
+export const OTA_REQUEST_FALLBACK_MS = 5 * 60_000;
+export const OTA_PHASE_TIMEOUT_MS = 15 * 60_000;
+
+export type OtaPhase = 'request' | 'download' | 'reboot' | 'none';
+
+type OtaLike = Pick<
+  DeviceOtaStatus,
+  'inProgress' | 'awaitingReboot' | 'status' | 'reason' | 'updatedAt'
+> & { startedEpoch?: number | null; expiresEpoch?: number | null };
+
+export function otaPhase(o: OtaLike | null | undefined): OtaPhase {
+  if (!o) return 'none';
+  const st = (o.status ?? '').trim().toLowerCase();
+  const reason = (o.reason ?? '').trim().toLowerCase();
+  if (st === 'verifying' || st === 'rebooting' || o.awaitingReboot) return 'reboot';
+  if (st === 'done' && reason === 'ota_rebooting') return 'reboot';
+  if (st === 'started') return 'download';
+  if (st === 'pending' || st === 'received') return 'request';
+  if (o.inProgress && !st) return 'request';
+  return 'none';
+}
+
+function lastSignalMs(o: OtaLike): number | null {
+  const upd = o.updatedAt instanceof Date ? o.updatedAt.getTime() : NaN;
+  if (Number.isFinite(upd)) return upd;
+  const started = typeof o.startedEpoch === 'number' && o.startedEpoch > 0 ? o.startedEpoch * 1000 : NaN;
+  return Number.isFinite(started) ? started : null;
+}
+
+/** Momento (ms) em que a etapa atual expira; null se não há etapa ativa ou não dá para saber. */
+export function otaDeadlineMs(o: OtaLike | null | undefined): number | null {
+  if (!o) return null;
+  const phase = otaPhase(o);
+  if (phase === 'none') return null;
+  if (phase === 'request' && typeof o.expiresEpoch === 'number' && o.expiresEpoch > 0) {
+    return o.expiresEpoch * 1000;
+  }
+  const base = lastSignalMs(o);
+  if (base === null) return null;
+  return base + (phase === 'request' ? OTA_REQUEST_FALLBACK_MS : OTA_PHASE_TIMEOUT_MS);
+}
+
+/** true quando há uma etapa "em andamento" cujo prazo já passou (estação sem resposta). */
+export function isOtaStale(o: OtaLike | null | undefined, nowMs: number): boolean {
+  const deadline = otaDeadlineMs(o);
+  return deadline !== null && nowMs > deadline;
+}
+
+/** OTA realmente em andamento: há etapa ativa e ela ainda está dentro do prazo. */
+export function isOtaEffectivelyActive(o: OtaLike | null | undefined, nowMs: number): boolean {
+  if (!o) return false;
+  if (otaPhase(o) === 'none') return false;
+  return !isOtaStale(o, nowMs);
+}
+
+/** Passo do stepper (1..4) correspondente à etapa. */
+export function otaPhaseStep(phase: OtaPhase): number {
+  return phase === 'request' ? 1 : phase === 'download' ? 2 : phase === 'reboot' ? 3 : 0;
+}

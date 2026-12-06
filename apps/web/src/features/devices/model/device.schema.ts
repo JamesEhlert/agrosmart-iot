@@ -31,6 +31,7 @@ import {
   DeviceState,
   SensorCapability,
 } from './device.types';
+import { isOtaStale, otaPhase, otaPhaseStep } from '../../firmware-update/model/otaLiveness';
 
 /**
  * Schema Zod para validar edições de configurações operacionais antes de salvar no Firestore.
@@ -310,6 +311,9 @@ export function parseDeviceFromFirestore(
         ? rawOta.origin_boot_id.trim()
         : null,
     updatedAt: parseFirestoreDate(rawOta.updated_at),
+    // v5.60.0: prazo do pedido OTA (o painel deixa de girar para sempre sem resposta)
+    startedEpoch: parseSafeNumber(rawOta.started_epoch, 0) > 0 ? Math.trunc(parseSafeNumber(rawOta.started_epoch, 0)) : null,
+    expiresEpoch: parseSafeNumber(rawOta.expires_epoch, 0) > 0 ? Math.trunc(parseSafeNumber(rawOta.expires_epoch, 0)) : null,
   };
 
   const cleanAvailVer =
@@ -379,10 +383,15 @@ export function parseDeviceFromFirestore(
  * Calcula a etapa ativa (1..4) e o tom visual do Stepper de Atualização Remota OTA,
  * dando precedência aos estados em andamento sobre motivos de ciclos anteriores (OTA-1).
  */
-export function computeActiveOtaStep(device: Pick<DeviceModel, 'otaStatus'>): {
+export function computeActiveOtaStep(device: Pick<DeviceModel, 'otaStatus'>, nowMs?: number): {
   currentStep: number;
   stateTone: 'idle' | 'active' | 'success' | 'error';
 } {
+  // v5.60.0: etapa "em andamento" com o prazo vencido = estação sem resposta (erro, não giro eterno)
+  if (typeof nowMs === 'number' && isOtaStale(device.otaStatus, nowMs)) {
+    const step = otaPhaseStep(otaPhase(device.otaStatus));
+    return { currentStep: step > 0 ? step : 1, stateTone: 'error' };
+  }
   const st = (device.otaStatus.status ?? '').trim().toLowerCase();
   const reason = (device.otaStatus.reason ?? '').trim().toLowerCase();
 

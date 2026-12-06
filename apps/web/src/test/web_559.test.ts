@@ -90,6 +90,6 @@ describe('WEB-559 App Check fora do site', () => {
   });
 
   it('WEB-559-06 versão 5.59.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.59.0');
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(59|[6-9]\d)\.\d+$/);
   });
 });

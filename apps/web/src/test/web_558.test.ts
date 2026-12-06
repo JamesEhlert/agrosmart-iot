@@ -125,6 +125,6 @@ describe('MOB-06 leituras em lista compacta', () => {
   });
 
   it('WEB-558-12 versão 5.58.0 ou posterior da série 5.5x', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[8-9]\.\d+$/);
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(5[8-9]|[6-9]\d)\.\d+$/);
   });
 });

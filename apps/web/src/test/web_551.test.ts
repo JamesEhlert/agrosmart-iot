@@ -107,6 +107,6 @@ describe('WEB-551 eventos no fuso em que aconteceram', () => {
   });
 
   it('WEB-551-09 versão 5.51.0 ou posterior da série 5.5x', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[1-9]\.\d+$/);
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(5[1-9]|[6-9]\d)\.\d+$/);
   });
 });

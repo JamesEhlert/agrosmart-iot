@@ -92,6 +92,9 @@ export interface DeviceOtaStatus {
   lastCommandId: string | null;
   originBootId?: string | null;
   updatedAt: Date | null;
+  /** v5.60.0: `started_epoch`/`expires_epoch` gravados pela SendCommand (prazo do pedido). */
+  startedEpoch?: number | null;
+  expiresEpoch?: number | null;
 }
 
 /** Metadados de nova versão publicada no Amazon S3 em `devices/{id}.available_ota`. */

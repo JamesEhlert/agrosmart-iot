@@ -21,6 +21,7 @@ import type { WeatherForecastData } from '../../weather/model/weather.types';
 import type { ActivityLogModel } from '../../events/model/event.types';
 import { findConflicts } from '../../schedules/model/scheduleInsights';
 import { isFailedLog, isSecurityLog, isSkippedWateringLog, isUnconfirmedLog } from '../../events/model/logFilters';
+import { isOtaEffectivelyActive, isOtaStale } from '../../firmware-update/model/otaLiveness';
 
 export type NotificationSeverity = 'critical' | 'warning' | 'info' | 'success';
 
@@ -67,6 +68,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
   const out: AppNotification[] = [];
   const { device, telemetry, schedules, forecast, isDemo } = input;
   if (!device) return out;
+  const nowMs = input.nowMs ?? Date.now();  // v5.60.0: prazo do OTA
 
   if (!device.isOnline) {
     out.push({
@@ -129,7 +131,18 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
       link: { to: '/settings', label: 'Atualizar firmware', anchors: ['firmware'] },
     });
   }
-  if (device.otaStatus?.inProgress) {
+  // v5.60.0: "em andamento" só dentro do prazo; vencido vira aviso de "sem resposta"
+  if (device.otaStatus && isOtaStale(device.otaStatus, nowMs)) {
+    out.push({
+      id: `state:otastale:${device.otaStatus.lastCommandId ?? device.otaStatus.targetVersion ?? ''}`,
+      severity: 'warning',
+      kind: 'state',
+      title: 'Atualização de firmware sem resposta',
+      body: 'A estação não respondeu ao pedido a tempo e ele expirou. Confira se ela está online e tente de novo.',
+      at: null,
+      link: { to: '/settings', label: 'Ver atualização', anchors: ['firmware'] },
+    });
+  } else if (device.otaStatus && isOtaEffectivelyActive(device.otaStatus, nowMs)) {
     out.push({
       id: `state:otaprog:${device.otaStatus.targetVersion ?? ''}`,
       severity: 'info',

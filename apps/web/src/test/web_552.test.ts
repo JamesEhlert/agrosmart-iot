@@ -123,6 +123,6 @@ describe('WEB-552 aviso "Nova versão disponível"', () => {
   });
 
   it('WEB-552-10 versão 5.52.0 ou posterior da série 5.5x', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[2-9]\.\d+$/);
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(5[2-9]|[6-9]\d)\.\d+$/);
   });
 });

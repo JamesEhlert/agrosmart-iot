@@ -10,7 +10,7 @@ const src = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8');
 
 describe('WEB-548 última versão da V5', () => {
   it('WEB-548-01 versão 5.48.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(48|49|5\d)\.\d+$/);
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(48|49|[5-9]\d)\.\d+$/);
   });
   it('WEB-548-02 sem e-mail nem WhatsApp no site', () => {
     const all = src('features/about/AuthorContact.tsx');

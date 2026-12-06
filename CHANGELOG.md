@@ -14,6 +14,19 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.60.0] — 2026-12-06
+
+### Fixed
+- **The OTA panel could spin forever on "Requested".** If the update request was sent while the
+  station was rebooting, the MQTT message was lost and the device never acknowledged it. The
+  backend already released its lock after 5 minutes (`expires_epoch`), but the web app only read
+  `in_progress`, so the panel, the update button and even the valve control stayed blocked. Every
+  OTA phase now has a deadline (request: `expires_epoch`; download and reboot: 15 minutes since
+  the last signal); after it, the panel shows "No response", explains what to do and unlocks.
+
+### Tests
+- 386 web tests (10 new).
+
 ## [fw 5.28.1] — 2026-12-06
 
 ### Fixed

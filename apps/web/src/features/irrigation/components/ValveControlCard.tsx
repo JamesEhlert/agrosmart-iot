@@ -53,6 +53,7 @@ import {
   resolveValveStatusLine,
 } from './valveControlView';
 import { InfoTip } from '../../../shared/ui/InfoTip';
+import { isOtaEffectivelyActive } from '../../firmware-update/model/otaLiveness';
 
 interface ValveControlCardProps {
   device: DeviceModel;
@@ -166,7 +167,8 @@ export function ValveControlCard({
     return base;
   }, [selectedMinutes, isDemoUser]);
 
-  const otaActive = device.otaStatus.inProgress || device.otaStatus.awaitingReboot;
+  // v5.60.0: OTA sem resposta além do prazo não trava mais a válvula na tela
+  const otaActive = isOtaEffectivelyActive(device.otaStatus, Date.now());
   const isLockedBySchedule = isValveOpen && device.state.valveOrigin === 'schedule';
   const selectorInactive = isValveOpen || isValvePending;
 

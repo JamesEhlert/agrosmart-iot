@@ -199,6 +199,6 @@ describe('WEB-557 links do sininho levam ao cartão', () => {
   });
 
   it('WEB-557-15 versão 5.57.0 ou posterior da série 5.5x', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5[7-9]\.\d+$/);
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(5[7-9]|[6-9]\d)\.\d+$/);
   });
 });

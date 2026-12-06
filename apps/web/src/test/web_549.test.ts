@@ -61,6 +61,6 @@ describe('WEB-549 cidades do mundo e fusos', () => {
     expect(fb).toContain('https://geocoding-api.open-meteo.com');
   });
   it('WEB-549-07 versão 5.49.x ou posterior', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(49|5\d)\.\d+$/);
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.(49|[5-9]\d)\.\d+$/);
   });
 });

@@ -9,6 +9,11 @@
  *            exibindo exclusivamente a release publicada no Firestore, com proteção
  *            anti-downgrade, selo de assinatura digital e confirmação prévia obrigatória.
  * CHANGELOG:
+ * - v5.60.0 (2026-12-06 UTC): etapa sem resposta da estação deixa de girar para sempre.
+ *   Usa o prazo do pedido (`expires_epoch`, 5 min) e 15 min por etapa depois disso
+ *   (`model/otaLiveness.ts`): passado o prazo, mostra "Sem resposta", libera o botão e
+ *   explica o que fazer. Enquanto espera, mostra até quando. Diálogo avisa para não
+ *   atualizar logo após reiniciar a estação (o pedido se perde se ela ainda não voltou).
  * - v5.33.0 (Fase 3C item 9, 2026-11-23 UTC): status OTA traduzido (`translateOtaStatus`)
  *   e texto da etapa 4 alinhado ao firmware 5.25.x (90 s contínuos; prazo de 10 min).
  * - v5.32.0:
@@ -40,6 +45,7 @@ import { ApiException } from '../../../shared/api/httpClient';
 import { compareSemver } from '../../../shared/lib/formatters';
 import { DeviceModel } from '../../devices/model/device.types';
 import { computeActiveOtaStep } from '../../devices/model/device.schema';
+import { isOtaEffectivelyActive, isOtaStale, otaDeadlineMs } from '../model/otaLiveness';
 import {
   generateClientCommandId,
   sendOtaUpdateCommand,
@@ -157,11 +163,22 @@ export function OtaExecutivePanel({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isConfirmOpen, isTriggering]);
 
-  const { currentStep, stateTone } = computeActiveOtaStep(device);
-  const isOtaBusy =
-    device.otaStatus.inProgress ||
-    device.otaStatus.awaitingReboot ||
-    isTriggering;
+  // v5.60.0: relógio só enquanto há etapa em andamento (para perceber o prazo vencido)
+  const otaFlagged = device.otaStatus.inProgress || device.otaStatus.awaitingReboot;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!otaFlagged) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, [otaFlagged, device.otaStatus.updatedAt, device.otaStatus.status]);
+
+  const otaStale = isOtaStale(device.otaStatus, nowMs);
+  const otaDeadline = otaDeadlineMs(device.otaStatus);
+  const { currentStep, stateTone } = computeActiveOtaStep(device, nowMs);
+  const isOtaBusy = isOtaEffectivelyActive(device.otaStatus, nowMs) || isTriggering;
+  const fmtTime = (ms: number) =>
+    new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
   const availableVer = device.availableOta.version;
   const upgradeEligible = isPublishedOtaUpgradeEligible(device.currentFw, availableVer);
@@ -327,7 +344,7 @@ export function OtaExecutivePanel({
                   : 'bg-brand text-white'
               }`}
             >
-              {device.otaStatus.awaitingReboot
+              {device.otaStatus.awaitingReboot && !otaStale
                 ? 'Aguardando reinício pós-OTA…'
                 : !upgradeEligible && device.currentFw
                   ? `✓ v${device.currentFw} instalada` // v5.44.0: deixa claro que já está atualizada
@@ -400,13 +417,19 @@ export function OtaExecutivePanel({
           }`}
         >
           <div className="font-bold">
-            Status OTA ({translateOtaStatus(device.otaStatus.status)}):{' '}
+            Status OTA ({otaStale ? 'Sem resposta' : translateOtaStatus(device.otaStatus.status)}):{' '}
             <span className="font-normal text-ink">
-              {device.otaStatus.reason
-                ? translateEventReason(device.otaStatus.reason)
-                : stateTone === 'active'
-                  ? 'Operação OTA em processamento...'
-                  : 'Aguardando próximo evento OTA'}
+              {otaStale
+                ? `A estação não respondeu a esta etapa a tempo${
+                    otaDeadline ? ` (prazo: ${fmtTime(otaDeadline)})` : ''
+                  }. O pedido expirou e nada foi gravado na placa. Confira se a estação está online e tente de novo.`
+                : device.otaStatus.reason
+                  ? translateEventReason(device.otaStatus.reason)
+                  : stateTone === 'active'
+                    ? otaDeadline
+                      ? `Operação OTA em processamento... (aguardando a estação até ${fmtTime(otaDeadline)})`
+                      : 'Operação OTA em processamento...'
+                    : 'Aguardando próximo evento OTA'}
             </span>
           </div>
           {device.otaStatus.targetVersion && (
@@ -494,7 +517,9 @@ export function OtaExecutivePanel({
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-warning" />
                 <span>
                   Atenção: a válvula precisa estar fechada; a estação fica até ~10 min sem
-                  responder durante a atualização.
+                  responder durante a atualização. Se você acabou de reiniciar a estação, espere
+                  ela voltar online (cerca de 30 s) antes de confirmar: um pedido enviado durante
+                  o reinício se perde e só expira depois de 5 min.
                 </span>
               </div>
             </div>

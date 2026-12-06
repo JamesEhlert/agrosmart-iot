@@ -20,6 +20,7 @@ import { subscribeToDeviceSchedules } from '../../schedules/api/scheduleReposito
 import { formatNextRunDay, formatRelative, nextRunOf } from '../../schedules/model/scheduleInsights';
 import type { TelemetryFreshnessInfo } from '../../../shared/lib/formatters';
 import { assessStationNow, NowLevel } from '../model/stationNow';
+import { isOtaEffectivelyActive } from '../../firmware-update/model/otaLiveness';
 
 interface StationNowCardProps {
   device: DeviceModel;
@@ -99,7 +100,7 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
     valveOpen: device.state.valveOpen,
     valvePending: Boolean(device.state.valvePending),
     valveEndsAt: device.state.valveEndsAt,
-    otaInProgress: Boolean(device.otaStatus?.inProgress),
+    otaInProgress: isOtaEffectivelyActive(device.otaStatus, nowMs),  // v5.60.0: com prazo
     enableWeatherControl: device.settings.enableWeatherControl,
     nextRun,
     nowMs,

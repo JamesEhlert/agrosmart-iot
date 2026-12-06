@@ -131,6 +131,6 @@ describe('WEB-550 localização da estação e fuso', () => {
   });
 
   it('WEB-550-09 versão 5.50.x ou posterior', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.5\d\.\d+$/);
+    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toMatch(/^5\.[5-9]\d\.\d+$/);
   });
 });
