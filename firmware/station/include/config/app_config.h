@@ -7,6 +7,9 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-06 (v5.28.0):
+ * - Fallback FW_VERSION "5.28.0". Organização do cartão SD: histórico em /historico/AAAA/MM/
+ *   (regras em core/sd_layout.h); fila /queue e chaves NVS inalteradas.
  * CHANGELOG 2026-11-24 (v5.27.0):
  * - Fallback FW_VERSION "5.27.0".
  * - BTN_* / DISPLAY_* / VALVE_CMD_SECTION_WAIT_MS: botões físicos e energia do display.
@@ -43,7 +46,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.27.0"
+  #define FW_VERSION "5.28.0"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).

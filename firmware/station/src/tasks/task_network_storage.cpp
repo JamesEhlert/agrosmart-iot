@@ -3,9 +3,12 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/tasks/task_network_storage.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
- * REVISÃO: 2026-11-22 UTC
+ * REVISÃO: 2026-12-06 UTC (v5.28.0)
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
+ * CHANGELOG 2026-12-06 (v5.28.0):
+ * - Linha do CSV via sdCsvAppendRow() (histórico em /historico/AAAA/MM/). Falha no CSV não
+ *   chama mais sdMarkErrorAndTriggerReinit(): antes, um CSV que não abria derrubava a fila.
  * CHANGELOG 2026-11-22 (v5.24.0):
  * - Adiciona prazo absoluto de Self-Test OTA (OTA_SELF_TEST_ABSOLUTE_DEADLINE_MS = 10 min
  *   desde o boot, com ou sem Wi-Fi), acionando rollback com motivo "selftest_timeout".
@@ -356,30 +359,10 @@ void taskNetworkStorage(void* pvParameters) {
         g_telemetryDropped++;
       }
 
+      // v5.28.0: histórico CSV em /historico/AAAA/MM/. A falha do CSV só conta em
+      // sys.csv_err; não marca mais o cartão como defeituoso (a fila de envio continua).
       if (g_sdOk) {
-        if (lockSem(sdMutex, 1500)) {
-          String dailyCsv = getDailyCsvFilename();
-          File f = SD.open(dailyCsv.c_str(), FILE_APPEND);
-          if (f) {
-            char tid[80];
-            makeTelemetryId(tid, sizeof(tid), received.timestamp, received.seq);
-            f.printf("%lu,%.2f,%.2f,%d,%d,%d,%d,%d,%.2f,%s,%s,%lu\n",
-                     static_cast<unsigned long>(received.timestamp),
-                     received.air_temp, received.air_hum,
-                     received.soil_moisture, received.light_level,
-                     received.rain_raw, received.rain_pct, received.rain_detected ? 1 : 0,
-                     received.uv_index,
-                     sentCloud ? "SENT" : (queuedOk ? "QUEUED" : "DROP"),
-                     tid,
-                     static_cast<unsigned long>(received.seq));
-            f.close();
-          } else {
-            unlockSem(sdMutex);
-            sdMarkErrorAndTriggerReinit("open_daily_csv");
-            continue;
-          }
-          unlockSem(sdMutex);
-        }
+        sdCsvAppendRow(received, sentCloud ? "SENT" : (queuedOk ? "QUEUED" : "DROP"));
       }
     }
     vTaskDelay(pdMS_TO_TICKS(5));

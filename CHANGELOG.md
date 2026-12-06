@@ -14,6 +14,26 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.28.0] — 2026-12-06
+
+### Fixed
+- **The SD card root directory would have filled up.** The card is FAT16, whose root directory
+  holds at most 512 entries; one CSV per day would have exhausted it in about two months, and a
+  CSV that failed to open used to disable the offline queue. Daily history now lives in
+  `/historico/YYYY/MM/`, existing root CSVs are moved there once at boot (never deleted, never
+  overwritten), and a CSV failure only increments a counter.
+- The offline queue now tells a transient read error from end-of-file, so a failed read can no
+  longer skip a segment; segment deletion is verified and retried; a line torn by a power loss is
+  sealed at boot so it cannot corrupt the next sample; every new CSV gets its header.
+
+### Unchanged
+- Queue format and location, NVS keys and the telemetry contract (only new `sys` counters), so
+  rolling back to 5.27.0 keeps working.
+
+### Tests
+- Firmware: host tests compile the real queue module against an in-memory FAT with injected
+  faults (18 tests, 84 checks).
+
 ## [web 5.59.0] — 2026-12-05
 
 ### Removed

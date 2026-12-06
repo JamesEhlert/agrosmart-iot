@@ -5,6 +5,9 @@
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
  * ÚLTIMA ATUALIZAÇÃO: 2026-11-22 UTC
  * VERSÃO DO FIRMWARE: 5.24.0 (OTA Assinado ECDSA P-256 + Anti-Downgrade + Self-Test Robusto)
+ * CHANGELOG 2026-12-06 (v5.28.0):
+ * - Depois do reconcile da fila, `sdMigrateLegacyCsv()` move os CSV antigos da raiz do
+ *   cartão para /historico/AAAA/MM/ (só move; nada é apagado; até 20 s por boot).
  * CHANGELOG 2026-11-24 (v5.27.0):
  * - `localControlsInit()` (botões GPIO27/GPIO25 + padrão do display) antes das tasks e
  *   task "Buttons" (prioridade 3, ciclo de 20 ms).
@@ -131,6 +134,7 @@ void setup() {
   LOGI("[SD] Iniciando cartão...");
   if (sdInit()) {
     sdReconcilePendingState("boot");
+    sdMigrateLegacyCsv(20000UL);  // v5.28.0: CSV antigos da raiz -> /historico (só move)
   }
 
   WiFi.mode(WIFI_STA);

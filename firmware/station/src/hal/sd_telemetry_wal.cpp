@@ -2,10 +2,23 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/hal/sd_telemetry_wal.cpp
- * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Confiabilidade Offline (v5.23.2)
- * REVISÃO: 2026-11-21 UTC
+ * RESPONSÁVEL PELA ALTERAÇÃO: Organização e robustez do cartão SD (v5.28.0)
+ * REVISÃO: 2026-12-06 UTC
  * PROPÓSITO: Implementação da fila persistente WAL no MicroSD (/queue) protegida por
  *            sdMutex, envio Store-and-Forward e esvaziamento seguro antes de reboot.
+ * CHANGELOG 2026-12-06 (v5.28.0):
+ * - Histórico CSV em /historico/AAAA/MM/telemetria_AAAA-MM-DD.csv (data UTC da amostra),
+ *   cabeçalho em todo arquivo novo; migração única que MOVE os CSV da raiz (FAT16: raiz
+ *   limitada a 512 entradas). Falha no CSV não marca mais o cartão como defeituoso.
+ * - Leitura da fila com resultado explícito (OK/EOF/AUSENTE/ERRO): ERRO interrompe a rodada
+ *   sem pular o segmento (antes o cursor podia passar por cima de dados não enviados).
+ * - Remoção de segmento conferida; falhas são repetidas no reconcile. Segmento antigo abaixo
+ *   do cursor sem origem conhecida é REENVIADO uma vez (a gravação na nuvem é idempotente:
+ *   chave device_id + timestamp).
+ * - Cauda cortada (queda de energia no meio da gravação) é selada com '\n' no boot/reinit.
+ * - Validação de linha completa (JSON balanceado + uma telemetry_id).
+ * - Nome de segmento estrito; falha ao listar /queue não zera mais o cursor.
+ * - Fila cheia conta em g_queueFullRejects; a perda continua contada por quem descarta.
  * CHANGELOG 2026-11-21 (v5.23.2):
  * - Corrige reconciliação em `sdReconcilePendingState()` que revertia `g_pendingSegWrite`
  *   para `maxSeg` após rotação de segmento cheio (causava repetição de `Rotacionado para seg=N`).
@@ -14,6 +27,7 @@
  */
 #include "hal/sd_telemetry_wal.h"
 #include "config/board_pins.h"
+#include "core/sd_layout.h"
 #include "core/time_math.h"
 #include "hal/nvs_store.h"
 #include "hal/rtc_time_service.h"
@@ -40,15 +54,41 @@ std::atomic<bool>     g_queueBytesDirty{true};
 uint32_t              g_appendCounter  = 0;
 uint32_t              g_sdLastReinitMs = 0;
 
-String getDailyCsvFilename() {
-  DateTime now = getSystemTime();
-  char buf[64];
-  if (now.year() >= 2020 && now.year() < 2038) {
-    snprintf(buf, sizeof(buf), "/telemetry_%04d-%02d-%02d.csv", now.year(), now.month(), now.day());
-  } else {
-    snprintf(buf, sizeof(buf), "/telemetry_default.csv");
+std::atomic<uint32_t> g_csvErrors{0};
+std::atomic<uint32_t> g_sdDeleteErrors{0};
+std::atomic<uint32_t> g_sdTornTails{0};
+std::atomic<uint32_t> g_queueFullRejects{0};
+uint32_t              g_histMigrated = 0;
+
+// Segmentos já ENTREGUES cuja remoção falhou nesta execução: o reconcile tenta de novo.
+static uint32_t s_undeletedSegs[8];
+static uint32_t s_undeletedCount = 0;
+// Último segmento antigo reenviado por precaução (evita reenviar em laço se o cartão
+// recusar a remoção sempre).
+static uint32_t s_replayedFromSeg = 0xFFFFFFFFUL;
+
+static const char* baseNameOf(const char* name) {
+  const char* b = strrchr(name, '/');
+  return b ? (b + 1) : name;
+}
+
+/** Remove e confere. Arquivo que já não existe conta como removido. */
+static bool sdRemoveVerifiedLocked(const char* path) {
+  if (SD.remove(path)) return true;
+  if (!SD.exists(path)) return true;
+  g_sdDeleteErrors++;
+  LOGW("[SD][DEL] Falha ao remover %s (total=%lu).", path,
+       static_cast<unsigned long>(g_sdDeleteErrors.load()));
+  return false;
+}
+
+static void rememberUndeleted(uint32_t segId) {
+  for (uint32_t i = 0; i < s_undeletedCount; i++) {
+    if (s_undeletedSegs[i] == segId) return;
   }
-  return String(buf);
+  if (s_undeletedCount < (sizeof(s_undeletedSegs) / sizeof(s_undeletedSegs[0]))) {
+    s_undeletedSegs[s_undeletedCount++] = segId;
+  }
 }
 
 void queueMakeSegPath(uint32_t segId, char* out, size_t outSz) {
@@ -62,30 +102,50 @@ bool sdQueueEnsureDirLocked() {
   return ok;
 }
 
-bool sdQueueFindMinMaxLocked(uint32_t& minSeg, uint32_t& maxSeg, uint32_t& count) {
+/**
+ * v5.28.0: lista /queue com nome estrito (q_ + 8 dígitos + .ndjson).
+ * Retorna -1 se a pasta não pôde ser aberta (erro de mídia), 0 se vazia, 1 se há segmentos.
+ */
+static int sdQueueScanLocked(uint32_t& minSeg, uint32_t& maxSeg, uint32_t& count) {
   minSeg = 0xFFFFFFFFUL;
   maxSeg = 0;
   count = 0;
 
   File dir = SD.open(QUEUE_DIR);
-  if (!dir) return false;
+  if (!dir) return SD.exists(QUEUE_DIR) ? -1 : 0;
 
   for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
-    const char* name = f.name();
-    const char* base = strrchr(name, '/');
-    base = base ? (base + 1) : name;
-
-    unsigned long id = 0;
-    if (sscanf(base, "q_%lu.ndjson", &id) == 1) {
-      if (static_cast<uint32_t>(id) < minSeg) minSeg = static_cast<uint32_t>(id);
-      if (static_cast<uint32_t>(id) > maxSeg) maxSeg = static_cast<uint32_t>(id);
+    uint32_t id = 0;
+    if (!f.isDirectory() && sdlayout::parseSegmentName(baseNameOf(f.name()), id)) {
+      if (id < minSeg) minSeg = id;
+      if (id > maxSeg) maxSeg = id;
       count++;
     }
     f.close();
   }
 
   dir.close();
-  return count > 0;
+  return count > 0 ? 1 : 0;
+}
+
+bool sdQueueFindMinMaxLocked(uint32_t& minSeg, uint32_t& maxSeg, uint32_t& count) {
+  return sdQueueScanLocked(minSeg, maxSeg, count) > 0;
+}
+
+/**
+ * v5.28.0: tamanho do segmento distinguindo ausência de falha de leitura.
+ * Retorna 1 (ok, outSize válido), 0 (não existe) ou -1 (existe mas não abriu).
+ */
+static int sdQueueSegSizeExLocked(uint32_t segId, uint32_t& outSize) {
+  outSize = 0;
+  char path[64];
+  queueMakeSegPath(segId, path, sizeof(path));
+  if (!SD.exists(path)) return 0;
+  File f = SD.open(path, FILE_READ);
+  if (!f) return -1;
+  outSize = static_cast<uint32_t>(f.size());
+  f.close();
+  return 1;
 }
 
 uint32_t sdQueueSegSizeLocked(uint32_t segId) {
@@ -151,11 +211,50 @@ uint32_t sdQueueTotalBytes(bool forceRecalc) {
   return val;
 }
 
+/**
+ * v5.28.0: se o segmento termina sem '\n' (energia caiu no meio da gravação), acrescenta
+ * '\n'. O pedaço cortado vira uma linha própria, recusada na leitura como corrompida, e a
+ * próxima amostra não gruda nele.
+ */
+static void sdSealTornTailLocked(uint32_t segId) {
+  char path[64];
+  queueMakeSegPath(segId, path, sizeof(path));
+  if (!SD.exists(path)) return;
+  File r = SD.open(path, FILE_READ);
+  if (!r) return;
+  size_t sz = r.size();
+  int last = -1;
+  if (sz > 0 && r.seek(sz - 1)) last = r.read();
+  r.close();
+  if (sz == 0 || last == '\n' || last < 0) return;
+  File a = SD.open(path, FILE_APPEND);
+  if (!a) return;
+  size_t w = a.write('\n');
+  a.flush();
+  a.close();
+  if (w == 1) {
+    g_sdTornTails++;
+    g_queueBytesDirty.store(true);
+    LOGW("[SD][WAL] Cauda cortada selada em %s (total=%lu).", path,
+         static_cast<unsigned long>(g_sdTornTails.load()));
+  }
+}
+
 void sdReconcilePendingState(const char* reason) {
   if (!g_sdOk) return;
   if (!lockSem(sdMutex, 3000)) return;
 
   LOGD("[SD][RECONCILE] Iniciando reconciliação WAL (motivo=%s)...", reason ? reason : "-");
+
+  // v5.28.0: se /queue existe mas não pôde ser listada, não mexe no cursor (antes zerava).
+  {
+    uint32_t a = 0, b = 0, n = 0;
+    if (sdQueueScanLocked(a, b, n) < 0) {
+      LOGW("[SD][RECONCILE] /queue ilegível agora (motivo=%s); cursor preservado.", reason ? reason : "-");
+      unlockSem(sdMutex);
+      return;
+    }
+  }
 
   bool hasBak = SD.exists(PENDING_BAK_FILENAME);
   bool hasTmp = SD.exists(PENDING_TMP_FILENAME);
@@ -210,6 +309,49 @@ void sdReconcilePendingState(const char* reason) {
     return;
   }
 
+  // v5.28.0: segmentos já entregues cuja remoção falhou antes: tenta de novo.
+  if (s_undeletedCount > 0) {
+    uint32_t keep = 0;
+    for (uint32_t i = 0; i < s_undeletedCount; i++) {
+      char pth[64];
+      queueMakeSegPath(s_undeletedSegs[i], pth, sizeof(pth));
+      if (!sdRemoveVerifiedLocked(pth)) s_undeletedSegs[keep++] = s_undeletedSegs[i];
+    }
+    s_undeletedCount = keep;
+    hasSegs = sdQueueFindMinMaxLocked(minSeg, maxSeg, segCount);
+    if (!hasSegs) {
+      if (g_pendingSegRead != 0 || g_pendingSegWrite != 0 || g_pendingOffset != 0) {
+        g_pendingSegRead = 0;
+        g_pendingSegWrite = 0;
+        g_pendingOffset = 0;
+        g_offDirty++;
+        persistOffsetIfNeeded(true);
+      }
+      g_cachedQueueBytes.store(0);
+      g_queueBytesDirty.store(false);
+      unlockSem(sdMutex);
+      return;
+    }
+  }
+
+  // v5.28.0: segmento ABAIXO do cursor que não sabemos se foi entregue (ex.: sobra de um
+  // reinício entre enviar e apagar, ou do defeito antigo que pulava segmentos). Na dúvida,
+  // reenvia uma vez: a nuvem grava por device_id + timestamp, então reenviar não duplica.
+  if (minSeg < g_pendingSegRead && minSeg != s_replayedFromSeg) {
+    bool known = false;
+    for (uint32_t i = 0; i < s_undeletedCount; i++) {
+      if (s_undeletedSegs[i] == minSeg) known = true;
+    }
+    if (!known) {
+      LOGW("[SD][RECONCILE] Segmento %lu abaixo do cursor (segR=%lu): reenviando por segurança (idempotente).",
+           static_cast<unsigned long>(minSeg), static_cast<unsigned long>(g_pendingSegRead));
+      s_replayedFromSeg = minSeg;
+      g_pendingSegRead = minSeg;
+      g_pendingOffset = 0;
+      g_offDirty++;
+    }
+  }
+
   if (g_pendingSegRead < minSeg) {
     g_pendingSegRead = minSeg;
     g_pendingOffset = 0;
@@ -233,8 +375,13 @@ void sdReconcilePendingState(const char* reason) {
     g_offDirty++;
   }
 
-  uint32_t rSize = sdQueueSegSizeLocked(g_pendingSegRead);
-  if (rSize == 0) {
+  uint32_t rSize = 0;
+  int rState = sdQueueSegSizeExLocked(g_pendingSegRead, rSize);
+  if (rState < 0) {
+    // v5.28.0: o segmento atual existe mas não abriu agora: NÃO avança (antes pulava dados).
+    LOGW("[SD][RECONCILE] Segmento %lu ilegível agora (motivo=%s); cursor mantido.",
+         static_cast<unsigned long>(g_pendingSegRead), reason ? reason : "-");
+  } else if (rSize == 0) {
     if (g_pendingSegRead < maxSeg) {
       g_pendingSegRead++;
       g_pendingOffset = 0;
@@ -251,7 +398,7 @@ void sdReconcilePendingState(const char* reason) {
   } else if (g_pendingOffset == rSize && rSize > 0) {
     char path[64];
     queueMakeSegPath(g_pendingSegRead, path, sizeof(path));
-    SD.remove(path);
+    if (!sdRemoveVerifiedLocked(path)) rememberUndeleted(g_pendingSegRead);
     if (g_pendingSegRead < maxSeg) {
       g_pendingSegRead++;
       g_pendingOffset = 0;
@@ -261,6 +408,12 @@ void sdReconcilePendingState(const char* reason) {
       g_pendingOffset = 0;
     }
     g_offDirty++;
+  }
+
+  // v5.28.0: no boot/reinit, sela a cauda cortada por queda de energia no meio da gravação.
+  if (reason && (strcmp(reason, "boot") == 0 || strcmp(reason, "reinit") == 0)) {
+    sdSealTornTailLocked(g_pendingSegWrite);
+    if (maxSeg != g_pendingSegWrite) sdSealTornTailLocked(maxSeg);
   }
 
   if (g_offDirty > 0) persistOffsetIfNeeded(true);
@@ -293,19 +446,7 @@ bool sdInit() {
     g_queueBytesDirty.store(true);
     unlockSem(sdMutex);
 
-    if (ok) {
-      String dailyCsv = getDailyCsvFilename();
-      if (lockSem(sdMutex, 2000)) {
-        if (!SD.exists(dailyCsv.c_str())) {
-          File f = SD.open(dailyCsv.c_str(), FILE_WRITE);
-          if (f) {
-            f.println("Timestamp,Temp,Umid,Solo,Luz,ChuvaRaw,ChuvaPct,ChuvaDet,UV,Status_Envio,telemetry_id,seq");
-            f.close();
-          }
-        }
-        unlockSem(sdMutex);
-      }
-    }
+    // v5.28.0: o CSV do dia é criado (com cabeçalho) na primeira linha, em /historico.
   } else {
     LOGW("[SD] Mutex ocupado na init.");
     g_sdOk = false;
@@ -333,12 +474,8 @@ void sdTryReinit() {
 }
 
 bool isValidJsonEnvelope(const char* line, uint32_t len) {
-  if (!line || len < 10) return false;
-  while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\r' || line[len - 1] == '\n')) {
-    len--;
-  }
-  if (len < 10) return false;
-  return (line[0] == '{' && line[len - 1] == '}');
+  // v5.28.0: linha completa (JSON balanceado + exatamente uma telemetry_id)
+  return sdlayout::isCompleteTelemetryLine(line, len);
 }
 
 bool sdAppendPendingLine(const char* line, uint32_t len) {
@@ -367,10 +504,11 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
     : g_cachedQueueBytes.load();
 
   if (currentQueueBytes + len + 1 > QUEUE_MAX_BYTES) {
-    g_telemetryDropped++;
-    LOGE("[SD][QUEUE] Fila excedeu limite (%lu bytes, dropped=%lu).",
+    // v5.28.0: quem descarta de fato (o chamador) conta em telemetry_dropped; aqui só a recusa.
+    g_queueFullRejects++;
+    LOGE("[SD][QUEUE] Fila excedeu limite (%lu bytes, recusas=%lu).",
          static_cast<unsigned long>(QUEUE_MAX_BYTES),
-         static_cast<unsigned long>(g_telemetryDropped.load()));
+         static_cast<unsigned long>(g_queueFullRejects.load()));
     unlockSem(sdMutex);
     return false;
   }
@@ -426,44 +564,52 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
   return true;
 }
 
-bool sdQueueReadLine(uint32_t segId, uint32_t offset, char* outLine, size_t maxLen,
-                     uint32_t& nextOffset, uint32_t& segSize, uint32_t& outLen, bool& truncated) {
+SdReadResult sdQueueReadLineEx(uint32_t segId, uint32_t offset, char* outLine, size_t maxLen,
+                               uint32_t& nextOffset, uint32_t& segSize, uint32_t& outLen,
+                               bool& truncated) {
   outLine[0] = '\0';
   nextOffset = offset;
   segSize = 0;
   outLen = 0;
   truncated = false;
 
-  if (!g_sdOk) return false;
-  if (!lockSem(sdMutex, 2000)) return false;
+  if (!g_sdOk) return SD_READ_ERROR;
+  if (!lockSem(sdMutex, 2000)) return SD_READ_ERROR;  // cartão ocupado: tentar na próxima rodada
 
   char path[64];
   queueMakeSegPath(segId, path, sizeof(path));
 
+  if (!SD.exists(path)) {
+    unlockSem(sdMutex);
+    return SD_READ_MISSING;
+  }
+
   File f = SD.open(path, FILE_READ);
   if (!f) {
     unlockSem(sdMutex);
-    return false;
+    return SD_READ_ERROR;  // existe mas não abriu: falha de mídia, NÃO é fim de arquivo
   }
 
   segSize = static_cast<uint32_t>(f.size());
   if (offset >= segSize) {
     f.close();
     unlockSem(sdMutex);
-    return false;
+    return SD_READ_EOF;
   }
 
   if (!f.seek(offset)) {
     f.close();
     unlockSem(sdMutex);
-    return false;
+    return SD_READ_ERROR;
   }
 
   size_t idx = 0;
   bool foundNewline = false;
 
   while (f.available()) {
-    char c = static_cast<char>(f.read());
+    int rc = f.read();
+    if (rc < 0) break;
+    char c = static_cast<char>(rc);
     if (c == '\n') { foundNewline = true; break; }
     if (c == '\r') continue;
 
@@ -479,7 +625,8 @@ bool sdQueueReadLine(uint32_t segId, uint32_t offset, char* outLine, size_t maxL
 
   if (truncated && !foundNewline) {
     while (f.available()) {
-      if (static_cast<char>(f.read()) == '\n') break;
+      int rc = f.read();
+      if (rc < 0 || static_cast<char>(rc) == '\n') break;
     }
   }
 
@@ -487,7 +634,14 @@ bool sdQueueReadLine(uint32_t segId, uint32_t offset, char* outLine, size_t maxL
   f.close();
   unlockSem(sdMutex);
 
-  return (nextOffset > offset);
+  // offset < tamanho mas nada foi consumido: leitura falhou (não é fim de arquivo)
+  return (nextOffset > offset) ? SD_READ_OK : SD_READ_ERROR;
+}
+
+bool sdQueueReadLine(uint32_t segId, uint32_t offset, char* outLine, size_t maxLen,
+                     uint32_t& nextOffset, uint32_t& segSize, uint32_t& outLen, bool& truncated) {
+  return sdQueueReadLineEx(segId, offset, outLine, maxLen, nextOffset, segSize, outLen, truncated) ==
+         SD_READ_OK;
 }
 
 bool pendingFlushTick(bool force) {
@@ -530,6 +684,8 @@ bool pendingFlushTick(bool force) {
 
   uint32_t segsToDelete[32];
   uint32_t delCount = 0;
+  bool advancedSeg = false;
+  bool readError = false;
 
   while (sent < c.pending_flush_max_items && (msNow() - start) < c.pending_flush_max_ms) {
 #ifdef ESP32
@@ -542,19 +698,32 @@ bool pendingFlushTick(bool force) {
     }
 
     if (workSeg > maxWriteSeg) break;
+    if (delCount >= 32) break;  // nunca avançar além do que a lista de remoção comporta
 
     uint32_t nextOff = workOff;
     uint32_t segSize = 0;
     uint32_t outLen = 0;
     bool truncated = false;
 
-    bool okRead = sdQueueReadLine(workSeg, workOff, g_netSharedJsonBuf, sizeof(g_netSharedJsonBuf),
-                                  nextOff, segSize, outLen, truncated);
+    SdReadResult rr = sdQueueReadLineEx(workSeg, workOff, g_netSharedJsonBuf, sizeof(g_netSharedJsonBuf),
+                                        nextOff, segSize, outLen, truncated);
 
-    if (!okRead) {
+    if (rr == SD_READ_ERROR) {
+      // v5.28.0: falha transitória NÃO é fim de arquivo. Para a rodada aqui: o que já foi
+      // enviado é registrado; o segmento atual será lido de novo na próxima rodada.
+      readError = true;
+      LOGW("[SD][FLUSH] Leitura falhou (seg=%lu off=%lu); rodada interrompida sem pular dados.",
+           static_cast<unsigned long>(workSeg), static_cast<unsigned long>(workOff));
+      break;
+    }
+
+    if (rr == SD_READ_EOF || rr == SD_READ_MISSING) {
       if (workSeg < maxWriteSeg) {
+        // EOF = segmento todo consumido (remover); AUSENTE = já não existe (só avançar)
+        if (rr == SD_READ_EOF) segsToDelete[delCount++] = workSeg;
         workSeg++;
         workOff = 0;
+        advancedSeg = true;
         continue;
       }
       break;
@@ -596,7 +765,7 @@ bool pendingFlushTick(bool force) {
     vTaskDelay(1);
   }
 
-  bool progressed = (sent > 0) || (skipped > 0);
+  bool progressed = (sent > 0) || (skipped > 0) || advancedSeg;
   bool stable = client.connected() && g_mqttConnected && (WiFi.status() == WL_CONNECTED);
 
   if (progressed && failures == 0 && stable) {
@@ -604,7 +773,8 @@ bool pendingFlushTick(bool force) {
       for (uint32_t i = 0; i < delCount; i++) {
         char pth[64];
         queueMakeSegPath(segsToDelete[i], pth, sizeof(pth));
-        SD.remove(pth);
+        // v5.28.0: remoção conferida; se falhar, o reconcile tenta de novo (dados já entregues)
+        if (!sdRemoveVerifiedLocked(pth)) rememberUndeleted(segsToDelete[i]);
       }
 
       g_pendingSegRead = workSeg;
@@ -622,11 +792,11 @@ bool pendingFlushTick(bool force) {
   }
 
   uint32_t totalAfter = sdQueueTotalBytes(false);
-  LOGI("[SD][FLUSH] fim: sent=%lu skipped=%lu fail=%lu pendingBytes=%lu took=%lums",
+  LOGI("[SD][FLUSH] fim: sent=%lu skipped=%lu fail=%lu readErr=%d pendingBytes=%lu took=%lums",
        static_cast<unsigned long>(sent), static_cast<unsigned long>(skipped), static_cast<unsigned long>(failures),
-       static_cast<unsigned long>(totalAfter), static_cast<unsigned long>(msNow() - start));
+       readError ? 1 : 0, static_cast<unsigned long>(totalAfter), static_cast<unsigned long>(msNow() - start));
 
-  return (sent > 0 && failures == 0 && totalAfter == 0);
+  return (sent > 0 && failures == 0 && !readError && totalAfter == 0);
 }
 
 void gracefulDrainBeforeOtaReboot(const char* contextLabel) {
@@ -659,24 +829,8 @@ void gracefulDrainBeforeOtaReboot(const char* contextLabel) {
              static_cast<unsigned long>(item.timestamp));
       }
 
-      if (g_sdOk && lockSem(sdMutex, 1000)) {
-        String dailyCsv = getDailyCsvFilename();
-        File f = SD.open(dailyCsv.c_str(), FILE_APPEND);
-        if (f) {
-          char tid[80];
-          makeTelemetryId(tid, sizeof(tid), item.timestamp, item.seq);
-          f.printf("%lu,%.2f,%.2f,%d,%d,%d,%d,%d,%.2f,%s,%s,%lu\n",
-                   static_cast<unsigned long>(item.timestamp),
-                   item.air_temp, item.air_hum,
-                   item.soil_moisture, item.light_level,
-                   item.rain_raw, item.rain_pct, item.rain_detected ? 1 : 0,
-                   item.uv_index,
-                   queuedOk ? "QUEUED" : "DROP",
-                   tid,
-                   static_cast<unsigned long>(item.seq));
-          f.close();
-        }
-        unlockSem(sdMutex);
+      if (g_sdOk) {
+        sdCsvAppendRow(item, queuedOk ? "QUEUED" : "DROP");  // v5.28.0: /historico
       }
     }
   }
@@ -700,4 +854,158 @@ void gracefulDrainBeforeOtaReboot(const char* contextLabel) {
        static_cast<unsigned long>(drainedCount),
        static_cast<unsigned long>(g_telemetrySeq.load()),
        static_cast<unsigned long>(tsSnap));
+}
+// ======================================================================================
+// v5.28.0: HISTÓRICO CSV EM /historico/AAAA/MM/ (fora da raiz do FAT16)
+// ======================================================================================
+
+static bool sdEnsureDirLocked(const char* path) {
+  if (SD.exists(path)) return true;
+  return SD.mkdir(path);
+}
+
+static bool sdEnsureHistoryDirsLocked(const char* yearDir, const char* monthDir) {
+  if (!sdEnsureDirLocked(sdlayout::HIST_ROOT)) return false;
+  if (!sdEnsureDirLocked(yearDir)) return false;
+  if (strcmp(yearDir, monthDir) != 0 && !sdEnsureDirLocked(monthDir)) return false;
+  return true;
+}
+
+bool sdCsvAppendRow(const TelemetryData& d, const char* status) {
+  if (!g_sdOk) return false;
+
+  char yearDir[32], monthDir[40], path[72];
+  sdlayout::historyPathsForEpoch(d.timestamp, yearDir, sizeof(yearDir), monthDir, sizeof(monthDir),
+                                 path, sizeof(path));
+
+  char tid[80];
+  makeTelemetryId(tid, sizeof(tid), d.timestamp, d.seq);
+  char row[256];
+  int n = snprintf(row, sizeof(row), "%lu,%.2f,%.2f,%d,%d,%d,%d,%d,%.2f,%s,%s,%lu\n",
+                   static_cast<unsigned long>(d.timestamp),
+                   d.air_temp, d.air_hum,
+                   d.soil_moisture, d.light_level,
+                   d.rain_raw, d.rain_pct, d.rain_detected ? 1 : 0,
+                   d.uv_index,
+                   status ? status : "-",
+                   tid,
+                   static_cast<unsigned long>(d.seq));
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof(row)) {
+    g_csvErrors++;
+    return false;
+  }
+
+  if (!lockSem(sdMutex, 1500)) {
+    g_csvErrors++;
+    return false;
+  }
+
+  bool ok = sdEnsureHistoryDirsLocked(yearDir, monthDir);
+  bool needHeader = false;
+  if (ok) {
+    if (!SD.exists(path)) {
+      needHeader = true;
+    } else {
+      File s = SD.open(path, FILE_READ);
+      if (s) { needHeader = (s.size() == 0); s.close(); }
+    }
+    File f = SD.open(path, FILE_APPEND);
+    if (!f) {
+      ok = false;
+    } else {
+      if (needHeader) {
+        size_t hl = strlen(sdlayout::CSV_HEADER);
+        ok = (f.write(reinterpret_cast<const uint8_t*>(sdlayout::CSV_HEADER), hl) == hl) &&
+             (f.write('\n') == 1);
+      }
+      if (ok) {
+        ok = (f.write(reinterpret_cast<const uint8_t*>(row), static_cast<size_t>(n)) ==
+              static_cast<size_t>(n));
+      }
+      f.close();
+    }
+  }
+  unlockSem(sdMutex);
+
+  if (!ok) {
+    // v5.28.0: o CSV é só uma cópia local; a falha NÃO marca o cartão (a fila continua).
+    uint32_t total = ++g_csvErrors;
+    if (total <= 3 || (total % 100) == 0) {
+      LOGW("[SD][CSV] Falha ao gravar %s (total=%lu). A fila de envio não é afetada.",
+           path, static_cast<unsigned long>(total));
+    }
+  }
+  return ok;
+}
+
+uint32_t sdMigrateLegacyCsv(uint32_t budgetMs) {
+  if (!g_sdOk) return 0;
+  const uint32_t t0 = msNow();
+  uint32_t moved = 0;
+  uint32_t failed = 0;
+
+  // Em lotes: junta nomes, fecha a pasta e só então renomeia (renomear durante a
+  // listagem pode pular entradas no FAT).
+  for (int round = 0; round < 64; round++) {
+    if (timeReached(msNow(), t0 + budgetMs)) break;
+    if (!lockSem(sdMutex, 2000)) break;
+
+    char names[16][40];
+    uint8_t kinds[16];
+    int ys[16], ms[16], ds[16];
+    int found = 0;
+
+    File root = SD.open("/");
+    if (!root) { unlockSem(sdMutex); break; }
+    for (File f = root.openNextFile(); f && found < 16; f = root.openNextFile()) {
+      if (!f.isDirectory()) {
+        const char* base = baseNameOf(f.name());
+        int y = 0, m = 0, d = 0;
+        sdlayout::LegacyCsvKind k = sdlayout::classifyRootCsv(base, y, m, d);
+        if (k != sdlayout::NOT_LEGACY && strlen(base) < sizeof(names[0])) {
+          snprintf(names[found], sizeof(names[0]), "%s", base);
+          kinds[found] = static_cast<uint8_t>(k);
+          ys[found] = y; ms[found] = m; ds[found] = d;
+          found++;
+        }
+      }
+      f.close();
+    }
+    root.close();
+
+    uint32_t movedThisRound = 0;
+    for (int i = 0; i < found; i++) {
+      char src[48];
+      snprintf(src, sizeof(src), "/%s", names[i]);
+      bool done = false;
+      for (int attempt = 0; attempt <= 9 && !done; attempt++) {
+        char yDir[32], mDir[40], dst[72];
+        if (!sdlayout::migrationTarget(names[i], static_cast<sdlayout::LegacyCsvKind>(kinds[i]),
+                                       ys[i], ms[i], ds[i], attempt, yDir, sizeof(yDir),
+                                       mDir, sizeof(mDir), dst, sizeof(dst))) {
+          break;
+        }
+        if (!sdEnsureHistoryDirsLocked(yDir, mDir)) break;
+        if (SD.exists(dst)) continue;  // nunca sobrescreve: tenta o próximo sufixo
+        if (SD.rename(src, dst)) {
+          done = true;
+          LOGD("[SD][MIGRA] %s -> %s", src, dst);
+        }
+        break;
+      }
+      if (done) { moved++; movedThisRound++; } else { failed++; }
+    }
+    unlockSem(sdMutex);
+
+    if (found == 0 || movedThisRound == 0) break;  // terminou, ou nada anda: não insiste
+    vTaskDelay(1);  // cede a CPU entre lotes
+  }
+
+  g_histMigrated += moved;
+  if (moved > 0 || failed > 0) {
+    LOGI("[SD][MIGRA] Histórico organizado: %lu CSV movidos da raiz para %s (falhas=%lu, %lums).",
+         static_cast<unsigned long>(moved), sdlayout::HIST_ROOT,
+         static_cast<unsigned long>(failed), static_cast<unsigned long>(msNow() - t0));
+  }
+  return moved;
 }

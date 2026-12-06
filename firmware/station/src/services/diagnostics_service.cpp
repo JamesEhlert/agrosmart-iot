@@ -3,7 +3,7 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/diagnostics_service.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Bloco 2 — F4.2 Tópico ack_receipt)
- * REVISÃO: 2026-11-21 UTC
+ * REVISÃO: 2026-12-06 UTC (v5.28.0: sys.csv_err, sys.sd_del_err, sys.sd_torn, sys.q_full)
  * PROPÓSITO: Implementação das métricas de diagnóstico, identificação de boot,
  *            tópicos MQTT isolados (`command` vs `ack_receipt`) e serialização JSON
  *            de Telemetria (Schema V2) e Presença.
@@ -311,6 +311,11 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["soil_fault"] = d.soil_fault;
   sys["sd_err"] = g_sdWriteErrors.load();
   sys["corrupt_lines"] = g_sdCorruptLines.load();
+  // v5.28.0: saúde do cartão (histórico CSV, remoções, caudas cortadas, fila cheia)
+  sys["csv_err"] = g_csvErrors.load();
+  sys["sd_del_err"] = g_sdDeleteErrors.load();
+  sys["sd_torn"] = g_sdTornTails.load();
+  sys["q_full"] = g_queueFullRejects.load();
 
   sys["valve_state"] = d.sampled_valve_state;
   if (d.sampled_valve_state == 1) {
