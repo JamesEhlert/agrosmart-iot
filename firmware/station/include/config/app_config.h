@@ -7,6 +7,12 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-07 (v5.29.0):
+ * - Fallback FW_VERSION "5.29.0".
+ * - FW-OTA-4: OTA_RESUME_* (download retomável com Range, esperando a rede até o prazo da URL).
+ * - FW-SD-10: SD_APPEND_RETRY_DELAY_MS (3a tentativa de gravação antes de remontar o cartão).
+ * - FW-MEM-1/FW-06/FW-03: MEM_GUARD_*, NET_MQTT_STUCK_REBOOT_MS, RB_GUARD_MAX_PER_24H,
+ *   K_RB_WHY/K_RB_HIST (reinício controlado com motivo salvo e limite de 3 por 24 h).
  * CHANGELOG 2026-12-07 (v5.28.2):
  * - Fallback FW_VERSION "5.28.2".
  * - FW-TEL-1: TEL_CONFIRM_MS / TEL_INFLIGHT_MARKS (confirmação adiada da telemetria: a linha
@@ -59,7 +65,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.28.2"
+  #define FW_VERSION "5.29.0"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -219,6 +225,10 @@ static constexpr uint32_t SD_BOOT_RETRY_BASE_MS        = 250UL;   // espera 250,
 static constexpr uint32_t SD_REINIT_COOLDOWN_EARLY_MS  = 5000UL;  // auto-recuperação a cada 5 s logo após o boot
 static constexpr uint32_t SD_EARLY_WINDOW_MS           = 120000UL;// ...durante os 2 primeiros minutos
 static constexpr uint32_t SD_WAL_VERIFY_RING           = 3;       // últimas linhas da fila mantidas em RAM
+// v5.29.0 (FW-SD-10): a remontagem do cartão custa RAM (07/12: mínimo histórico caiu de 26,7 KB
+// para 15,4 KB numa remontagem com o MQTT ativo). Antes de remontar, uma 3a tentativa depois de
+// uma pausa curta (a queda de tensão que perde a gravação dura milissegundos).
+static constexpr uint32_t SD_APPEND_RETRY_DELAY_MS     = 60UL;
 static constexpr uint32_t SD_SPI_FREQ_PRIMARY          = 4000000UL;
 static constexpr uint32_t SD_SPI_FREQ_FALLBACK         = 1000000UL;
 static constexpr uint32_t RECONCILE_EVERY_APPENDS      = 50UL;
@@ -231,6 +241,13 @@ static constexpr uint32_t PENDING_FLUSH_MAX_MS_DEFAULT    = 8000UL;
 static constexpr uint32_t MQTT_KEEPALIVE_S             = 60UL;
 static constexpr uint32_t TEL_CONFIRM_MS               = (2UL * MQTT_KEEPALIVE_S + 15UL) * 1000UL;  // 135 s
 static constexpr uint32_t TEL_INFLIGHT_MARKS           = 16UL;    // rodadas de envio aguardando confirmação
+// v5.29.0 (FW-MEM-1 / FW-06 / FW-03): reinício controlado, só com a válvula fechada e sem OTA,
+// no máximo RB_GUARD_MAX_PER_24H vezes em 24 h (depois disso vale só a regra antiga de 6 h).
+static constexpr uint32_t MEM_GUARD_BLOCK_MIN          = 16384UL;    // maior bloco livre mínimo
+static constexpr uint32_t MEM_GUARD_HOLD_MS            = 300000UL;   // ...abaixo disso por 5 min
+static constexpr uint32_t MEM_GUARD_CHECK_EVERY_MS     = 10000UL;
+static constexpr uint32_t NET_MQTT_STUCK_REBOOT_MS     = 1800000UL;  // Wi-Fi bom e MQTT caído por 30 min
+static constexpr uint32_t RB_GUARD_MAX_PER_24H         = 3;
 
 static constexpr uint32_t SEQ_PERSIST_EVERY = 10;
 static constexpr uint32_t OFF_PERSIST_EVERY = 20;
@@ -254,9 +271,16 @@ static constexpr uint32_t OTA_MIN_LARGEST_BLOCK_BYTES = 20000UL;  // buffer de e
 static constexpr uint32_t OTA_BOOTJOB_HOLD_MQTT_MS    = 90000UL;  // job do boot: MQTT espera o download por até 90 s
 static constexpr size_t   OTA_CHUNK_SIZE              = 1024;     // Tamanho do bloco de leitura/escrita em streaming (1 KB)
 static constexpr uint32_t OTA_HTTP_TIMEOUT_MS         = 20000UL;  // Timeout de leitura de socket HTTP (20s)
-static constexpr uint32_t OTA_MAX_ATTEMPTS            = 3;        // Máximo de tentativas de download em caso de queda de rede
+static constexpr uint32_t OTA_MAX_ATTEMPTS            = 3;        // (até v5.28.2) substituído por OTA_RESUME_MAX_TRIES na v5.29.0
 static constexpr uint32_t OTA_WIFI_WAIT_MS            = 20000UL;  // Tempo máximo esperando Wi-Fi voltar entre tentativas OTA
 static constexpr uint32_t OTA_MAX_ATTEMPT_TIME_MS     = 180000UL; // Tempo máximo permitido por tentativa de download (3 min)
+// v5.29.0 (FW-OTA-4): download retomável. A URL pré-assinada vale 600 s; o OTA tenta por até
+// 8 min (cobre também o plano B: ~20 s de reboot + até 90 s esperando o Wi-Fi), retomando do
+// byte onde parou. Espera entre tentativas: 4, 8, 16 e depois 30 s.
+static constexpr uint32_t OTA_RESUME_BUDGET_MS        = 480000UL;
+static constexpr uint32_t OTA_RESUME_MAX_TRIES        = 10;
+static constexpr uint32_t OTA_RESUME_BACKOFF_MAX_MS   = 30000UL;
+static constexpr uint32_t OTA_WIFI_WAIT_RESUME_MS     = 60000UL;  // espera do Wi-Fi por tentativa
 static constexpr uint32_t OTA_SELF_TEST_DEADLINE_MS          = 90000UL;  // Prazo máximo (90s com Wi-Fi ativo) para conectar ao MQTT
 static constexpr uint32_t OTA_SELF_TEST_ABSOLUTE_DEADLINE_MS = 600000UL; // Prazo absoluto (10 min desde o boot, com ou sem Wi-Fi)
 static constexpr uint32_t OTA_OBSERVATION_STABLE_MS      = 90000UL; // 90s CONTÍNUOS de MQTT antes de aprovar a partição (reinicia se cair)
@@ -292,4 +316,6 @@ static constexpr const char* K_OTA_SELFTEST = "ota_selftest";
 static constexpr const char* K_OTA_RBWHY    = "ota_rbwhy";
 static constexpr const char* K_OTA_BADVER   = "ota_badver";
 static constexpr const char* K_OTA_BOOTJOB  = "ota_bootjob";  // v5.28.1: job OTA para rodar logo após o reboot
+static constexpr const char* K_RB_WHY       = "rb_why";       // v5.29.0: motivo do último reinício controlado
+static constexpr const char* K_RB_HIST      = "rb_hist";      // v5.29.0: horários (epoch) dos últimos reinícios controlados
 static constexpr const char* K_BO_STREAK    = "bo_streak";

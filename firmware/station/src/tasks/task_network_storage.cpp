@@ -32,6 +32,7 @@
 #include "core/command_parser.h"
 #include "core/time_math.h"
 #include "core/valve_controller.h"
+#include "hal/nvs_store.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sd_telemetry_wal.h"
 #include "services/diagnostics_service.h"
@@ -50,6 +51,35 @@
 #else
   #error "secrets.h não encontrado. Garanta que está em firmware/include/secrets.h"
 #endif
+
+// v5.29.0 (FW-MEM-1 / FW-06 / FW-03): reinício controlado. Só com a válvula fechada e sem OTA,
+// no máximo RB_GUARD_MAX_PER_24H vezes em 24 h; o motivo fica na NVS (sys.rb_why). Antes de
+// reiniciar, drena a RAM para o cartão (o que estava aguardando confirmação é reenviado no boot).
+static bool controlledRebootIfAllowed(const char* why) {
+  bool valveOn = false;
+  uint32_t offAt = 0;
+  valveReadStateAtomic(valveOn, offAt);
+  if (valveOn || g_otaInProgress) {
+    LOGW("[REBOOT-GUARD] %s: reinício adiado (válvula aberta ou OTA em andamento).", why);
+    return false;
+  }
+  uint32_t nowEpoch = getSystemTime().unixtime();
+  if (!rbGuardTryRecord(why, nowEpoch, RB_GUARD_MAX_PER_24H)) {
+    LOGW("[REBOOT-GUARD] %s: limite de %lu reinícios controlados em 24 h atingido; não reinicia agora.",
+         why, static_cast<unsigned long>(RB_GUARD_MAX_PER_24H));
+    return false;
+  }
+  LOGE("====================================================================");
+  LOGE("[REBOOT-GUARD] Reinício controlado: motivo=%s | livre=%lu B | maior bloco=%lu B | mínimo=%lu B",
+       why, static_cast<unsigned long>(esp_get_free_heap_size()),
+       static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
+       static_cast<unsigned long>(esp_get_minimum_free_heap_size()));
+  LOGE("====================================================================");
+  gracefulDrainBeforeOtaReboot(why);
+  delay(300);
+  ESP.restart();
+  return true;
+}
 
 static void closeValveIfActiveByNetSupervisor() {
   bool isOn = false;
@@ -100,6 +130,9 @@ void taskNetworkStorage(void* pvParameters) {
   BackoffState wifiB, mqttB;
   uint32_t lastWifiBeginMs = msNow();
   uint32_t netDisconnectedSinceMs = msNow();
+  uint32_t lastMqttStuckCheckMs = 0;   // v5.29.0 (FW-03)
+  uint32_t memLowSinceMs = 0;          // v5.29.0 (FW-MEM-1)
+  uint32_t lastMemCheckMs = 0;
   uint32_t lastSoftWifiResetMs = netDisconnectedSinceMs;
   bool     valveOfflineFailsafeApplied = false;
   uint32_t lastSupervisorLogMs = 0;
@@ -189,6 +222,25 @@ void taskNetworkStorage(void* pvParameters) {
           backoffReset(mqttB);
         }
 
+        // Camada 2b (30 min, v5.29.0 FW-03): Wi-Fi conectado e a internet responde (DNS do
+        // endpoint resolve), mas a sessão MQTT não volta: reinício controlado. Se o DNS falha,
+        // é a internet que caiu: reiniciar não ajuda, segue a regra de 6 h.
+        if (WiFi.status() == WL_CONNECTED &&
+            timeReached(nowLoopMs, netDisconnectedSinceMs + NET_MQTT_STUCK_REBOOT_MS) &&
+            (lastMqttStuckCheckMs == 0 || timeReached(nowLoopMs, lastMqttStuckCheckMs + NET_WIFI_SOFT_RESET_EVERY_MS))) {
+          lastMqttStuckCheckMs = nowLoopMs;
+          IPAddress probeIp;
+          if (WiFi.hostByName(AWS_IOT_ENDPOINT, probeIp) == 1) {
+            LOGE("[NET][SUPERVISOR] Wi-Fi e DNS ok, mas sem MQTT há %lus: reinício controlado (FW-03).",
+                 static_cast<unsigned long>(offlineElapsedMs / 1000UL));
+            closeValveIfActiveByNetSupervisor();
+            controlledRebootIfAllowed("mqtt_stuck");
+          } else {
+            LOGW("[NET][SUPERVISOR] Sem MQTT há %lus e o DNS não responde: internet fora; aguardando (regra de 6 h).",
+                 static_cast<unsigned long>(offlineElapsedMs / 1000UL));
+          }
+        }
+
         // Camada 3 (6h): Reboot limpo como último recurso para recuperação profunda
         if (timeReached(nowLoopMs, netDisconnectedSinceMs + NET_SUPERVISOR_MAX_OFFLINE_MS)) {
           LOGE("====================================================================");
@@ -257,6 +309,25 @@ void taskNetworkStorage(void* pvParameters) {
     }
 
     sdTryReinit();
+
+    // v5.29.0 (FW-MEM-1): memória fragmentada. Maior bloco livre abaixo de 16 KB por 5 min
+    // seguidos = reinício controlado (o TLS precisa de blocos contíguos; abaixo disso a próxima
+    // reconexão ou OTA pode falhar). Se não puder reiniciar agora, tenta de novo em 5 min.
+    if (timeReached(msNow(), lastMemCheckMs + MEM_GUARD_CHECK_EVERY_MS)) {
+      lastMemCheckMs = msNow();
+      uint32_t blk = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+      if (blk >= MEM_GUARD_BLOCK_MIN) {
+        if (memLowSinceMs != 0) LOGI("[MEM-GUARD] Maior bloco livre voltou a %lu B.", static_cast<unsigned long>(blk));
+        memLowSinceMs = 0;
+      } else if (memLowSinceMs == 0) {
+        memLowSinceMs = msNow();
+        LOGW("[MEM-GUARD] Maior bloco livre %lu B < %lu B: observando por %lus...",
+             static_cast<unsigned long>(blk), static_cast<unsigned long>(MEM_GUARD_BLOCK_MIN),
+             static_cast<unsigned long>(MEM_GUARD_HOLD_MS / 1000UL));
+      } else if (timeReached(msNow(), memLowSinceMs + MEM_GUARD_HOLD_MS)) {
+        if (!controlledRebootIfAllowed("mem_frag")) memLowSinceMs = msNow();
+      }
+    }
 
     // 5. Máquina de Conexão mTLS MQTT com Limpeza de Socket e Heartbeat de Presença
     // v5.28.1: com job OTA retomado do boot, o download vem antes do MQTT (memória limpa).

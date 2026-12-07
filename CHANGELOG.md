@@ -14,6 +14,22 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.29.0] — 2026-12-07
+
+### Fixed
+- **OTA no longer fails when the internet drops mid-download.** The flash partition and the
+  SHA-256 context stay open across attempts; each retry waits for Wi-Fi and requests only the
+  missing bytes (`Range: bytes=N-`), validating `Content-Range`. If the server ignores the range,
+  the download restarts from zero. Up to 10 attempts within 8 minutes (the pre-signed URL lasts
+  10). SHA-256 and ECDSA are still verified at the end.
+- A failed SD write is retried a third time after 60 ms before remounting the card (remounting
+  with MQTT active dropped the minimum free heap to 15 KB).
+
+### Added
+- Controlled reboot, only with the valve closed and no OTA running, at most 3 per 24 h, with the
+  reason stored in NVS (`sys.rb_why`, `sys.rb_24h`): fragmented heap (largest free block below
+  16 KB for 5 minutes) and MQTT down for 30 minutes while Wi-Fi and DNS work.
+
 ## [fw 5.28.2] — 2026-12-07
 
 ### Fixed

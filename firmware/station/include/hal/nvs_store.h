@@ -87,3 +87,11 @@ void persistOffsetIfNeeded(bool force = false);
  * Carrega parâmetros do NVS no boot e verifica marcadores de Crash Recovery (Válvula, OTA e Self-Test).
  */
 void loadFromNVSAndCheckCrashRecovery();
+
+// v5.29.0 (FW-06): reinício controlado com motivo salvo e limite por 24 h.
+extern char     g_rbLastWhy[24];   // motivo do último reinício controlado (sys.rb_why)
+extern uint32_t g_rbCount24h;      // reinícios controlados nas últimas 24 h (sys.rb_24h)
+/** Lê o motivo e o histórico no boot (para a telemetria). */
+void rbGuardLoad(uint32_t nowEpoch);
+/** Se ainda couber no limite de 24 h, grava motivo + horário e devolve true (o chamador reinicia). */
+bool rbGuardTryRecord(const char* why, uint32_t nowEpoch, uint32_t maxPer24h);

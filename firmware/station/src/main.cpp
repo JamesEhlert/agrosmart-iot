@@ -134,6 +134,7 @@ void setup() {
   ackInitAndRecover();
   loadFromNVSAndCheckCrashRecovery();
   otaLoadBootJobIfAny();  // v5.28.1: OTA que pediu reboot para baixar com memória limpa
+  rbGuardLoad(g_rtcOk ? rtc.now().unixtime() : 0);  // v5.29.0: motivo do último reinício controlado
   localControlsInit();  // v5.27.0: depois do boot_id (eventos loc-) e antes das tasks
 
   LOGI("[SD] Iniciando cartão...");

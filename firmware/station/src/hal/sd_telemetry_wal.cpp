@@ -774,14 +774,26 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
            path, static_cast<unsigned long>(sizeReal),
            static_cast<unsigned long>(sizeBefore + addedBytes));
       okWrite = false;
+      uint32_t s2Last = 0;
       if (sizeReal != sizeBefore) {   // gravou pela metade (ou demais): sela a cauda
         sdSealTornTailLocked(seg);
       }
-      uint32_t s2 = walFileSizeLocked(path);
-      if (walWriteLineLocked(path, line, len) && walFileSizeLocked(path) == s2 + addedBytes) {
-        okWrite = true;
-        sizeBefore = s2;
-        g_queueBytesDirty.store(true);
+      // v5.29.0 (FW-SD-10): até 2 novas tentativas (a 2a depois de uma pausa curta) antes de
+      // desistir e remontar o cartão, que custa RAM.
+      for (uint32_t tryN = 0; tryN < 2 && !okWrite; tryN++) {
+        if (tryN > 0) {
+          vTaskDelay(pdMS_TO_TICKS(SD_APPEND_RETRY_DELAY_MS));
+          uint32_t sNow = walFileSizeLocked(path);
+          if (sNow != s2Last) sdSealTornTailLocked(seg);   // a tentativa anterior gravou pela metade
+        }
+        uint32_t s2 = walFileSizeLocked(path);
+        s2Last = s2;
+        if (walWriteLineLocked(path, line, len) && walFileSizeLocked(path) == s2 + addedBytes) {
+          okWrite = true;
+          sizeBefore = s2;
+          g_queueBytesDirty.store(true);
+          if (tryN > 0) LOGW("[SD][WAL-VERIFY] Gravação conferida na 3a tentativa (sem remontar o cartão).");
+        }
       }
     }
   }

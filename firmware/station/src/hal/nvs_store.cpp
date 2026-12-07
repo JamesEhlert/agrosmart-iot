@@ -15,6 +15,7 @@
  *   escrita parcial dentro de `persistRuntimeConfigToNVS`.
  * ===================================================================================
  */
+#include "core/reboot_guard.h"
 #include "hal/nvs_store.h"
 #include "core/ack_outbox.h"
 #include "core/config_validator.h"
@@ -218,6 +219,50 @@ void persistOffsetIfNeeded(bool force) {
   g_offDirty = 0;
   LOGD("[NVS] Ponteiros WAL persistidos: segR=%lu segW=%lu off=%lu",
        static_cast<unsigned long>(g_pendingSegRead), static_cast<unsigned long>(g_pendingSegWrite), static_cast<unsigned long>(g_pendingOffset));
+}
+
+// ======================================================================================
+// v5.29.0 (FW-06): reinício controlado (motivo + horários dos últimos 3 na NVS)
+// ======================================================================================
+char     g_rbLastWhy[24] = "";
+uint32_t g_rbCount24h = 0;
+
+static void rbReadHist(Preferences& p, uint32_t* hist) {
+  for (uint32_t i = 0; i < RB_GUARD_MAX_PER_24H; i++) hist[i] = 0;
+  if (p.getBytesLength(K_RB_HIST) == sizeof(uint32_t) * RB_GUARD_MAX_PER_24H) {
+    p.getBytes(K_RB_HIST, hist, sizeof(uint32_t) * RB_GUARD_MAX_PER_24H);
+  }
+}
+
+void rbGuardLoad(uint32_t nowEpoch) {
+  Preferences p;
+  if (!p.begin(NVS_NS, true)) return;
+  uint32_t hist[RB_GUARD_MAX_PER_24H];
+  rbReadHist(p, hist);
+  String why = p.isKey(K_RB_WHY) ? p.getString(K_RB_WHY, "") : String("");
+  p.end();
+  safeCopy(g_rbLastWhy, sizeof(g_rbLastWhy), why.c_str());
+  g_rbCount24h = rbguard::countRecent(hist, RB_GUARD_MAX_PER_24H, nowEpoch);
+  if (g_rbLastWhy[0]) {
+    LOGI("[REBOOT-GUARD] Último reinício controlado: motivo=%s | nas últimas 24 h: %lu de %lu.",
+         g_rbLastWhy, static_cast<unsigned long>(g_rbCount24h), static_cast<unsigned long>(RB_GUARD_MAX_PER_24H));
+  }
+}
+
+bool rbGuardTryRecord(const char* why, uint32_t nowEpoch, uint32_t maxPer24h) {
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return false;   // sem NVS: não reinicia (não dá para limitar)
+  uint32_t hist[RB_GUARD_MAX_PER_24H];
+  rbReadHist(p, hist);
+  if (!rbguard::allow(hist, RB_GUARD_MAX_PER_24H, nowEpoch, maxPer24h)) {
+    p.end();
+    return false;
+  }
+  rbguard::push(hist, RB_GUARD_MAX_PER_24H, nowEpoch);
+  bool ok = p.putBytes(K_RB_HIST, hist, sizeof(hist)) == sizeof(hist);
+  p.putString(K_RB_WHY, why ? why : "-");
+  p.end();
+  return ok;
 }
 
 void loadFromNVSAndCheckCrashRecovery() {

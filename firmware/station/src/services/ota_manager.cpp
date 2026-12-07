@@ -498,26 +498,73 @@ void executePendingOtaJobIfAny() {
   bool otaSuccess = false;
   uint32_t tGlobalOtaStart = msNow();
 
-  for (uint32_t attempt = 1; attempt <= OTA_MAX_ATTEMPTS; attempt++) {
+  // v5.29.0 (FW-OTA-4): download RETOMÁVEL. Em 07/12 o roteador caiu com 92% baixado; as
+  // tentativas seguintes vieram em 4 s e 6 s, recomeçando do zero, e o OTA falhou. Agora a
+  // partição (Update) e o SHA-256 são abertos UMA vez; se a conexão cair, a próxima tentativa
+  // espera a rede (até o prazo da URL pré-assinada) e pede só o que falta ("Range: bytes=N-").
+  // O hash incremental continua valendo porque os bytes chegam em ordem. Se o servidor ignorar
+  // o Range (200) ou o Content-Range não bater, recomeça do zero (nunca grava fora de ordem).
+  const uint32_t deadlineMs = tGlobalOtaStart + OTA_RESUME_BUDGET_MS;
+  mbedtls_sha256_context shaCtx;
+  mbedtls_sha256_init(&shaCtx);
+  bool updateOpen = false;
+  bool shaOpen = false;
+  size_t totalWritten = 0;
+  size_t totalTarget = expectedSize;
+  static uint8_t chunkBuf[OTA_CHUNK_SIZE];
+  int lastLoggedDecile = -1;
+  bool nonRetryable = false;
+  uint32_t attempt = 0;
+
+  auto restartFromZero = [&](const char* why) {
+    if (updateOpen) { Update.abort(); updateOpen = false; }
+    if (shaOpen) { mbedtls_sha256_free(&shaCtx); mbedtls_sha256_init(&shaCtx); shaOpen = false; }
+    if (totalWritten > 0) {
+      LOGW("[OTA][RESUME] Recomeçando do zero (%s); %lu B descartados.", why, static_cast<unsigned long>(totalWritten));
+    }
+    totalWritten = 0;
+    lastLoggedDecile = -1;
+    g_otaProgressPct = 0;
+  };
+
+  while (!otaSuccess && !nonRetryable && attempt < OTA_RESUME_MAX_TRIES && !timeReached(msNow(), deadlineMs)) {
+    attempt++;
 #ifdef ESP32
     esp_task_wdt_reset();
 #endif
-    g_otaCurrentAttempt = static_cast<uint8_t>(attempt);
-    g_otaProgressPct = 0;
+    g_otaCurrentAttempt = static_cast<uint8_t>(attempt > 255 ? 255 : attempt);
 
     if (attempt > 1) {
-      uint32_t backoffMs = 2000UL * attempt;
-      LOGW("[OTA][RETRY] Aguardando %lu ms antes da tentativa %lu/%lu...",
-           static_cast<unsigned long>(backoffMs),
-           static_cast<unsigned long>(attempt),
-           static_cast<unsigned long>(OTA_MAX_ATTEMPTS));
-      vTaskDelay(pdMS_TO_TICKS(backoffMs));
+      uint32_t backoffMs = 4000UL << ((attempt - 2) > 3 ? 3 : (attempt - 2));   // 4, 8, 16, 30 s
+      if (backoffMs > OTA_RESUME_BACKOFF_MAX_MS) backoffMs = OTA_RESUME_BACKOFF_MAX_MS;
+      LOGW("[OTA][RETRY] Tentativa %lu em %lu ms (recebidos %lu de %lu B; prazo em %lu s)...",
+           static_cast<unsigned long>(attempt), static_cast<unsigned long>(backoffMs),
+           static_cast<unsigned long>(totalWritten), static_cast<unsigned long>(totalTarget),
+           static_cast<unsigned long>((deadlineMs - msNow()) / 1000UL));
+      uint32_t t0 = msNow();
+      while (!timeReached(msNow(), t0 + backoffMs)) {
+#ifdef ESP32
+        esp_task_wdt_reset();
+#endif
+        vTaskDelay(pdMS_TO_TICKS(250));
+      }
+      if (timeReached(msNow(), deadlineMs)) break;
     }
 
-    if (!waitWifiForOtaRetry(OTA_WIFI_WAIT_MS)) {
+    uint32_t remaining = deadlineMs - msNow();
+    if (!waitWifiForOtaRetry(remaining < OTA_WIFI_WAIT_RESUME_MS ? remaining : OTA_WIFI_WAIT_RESUME_MS)) {
       safeCopy(finalFailError, sizeof(finalFailError), "wifi_lost_during_ota");
       finalFailReason = "ota_http_failed";
       continue;
+    }
+
+    valveReadStateAtomic(valveCurrentlyOn, dummyOff);
+    if (valveCurrentlyOn) {
+      LOGE("[OTA][INTERLOCK] Válvula acionada entre tentativas do OTA! Abortando.");
+      finalFailReason = "ota_valve_busy";
+      safeCopy(finalFailError, sizeof(finalFailError), "valve_opened_mid_ota");
+      nonRetryable = true;
+      break;
     }
 
     WiFiClientSecure otaTlsClient;
@@ -528,92 +575,114 @@ void executePendingOtaJobIfAny() {
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     http.setTimeout(OTA_HTTP_TIMEOUT_MS);
     http.setReuse(false);
+    const char* wantedHeaders[] = {"Content-Range"};
+    http.collectHeaders(wantedHeaders, 1);
 
-    LOGI("[OTA][HTTP] Tentativa %lu/%lu: abrindo conexão HTTPS direta com Amazon S3 (url_len=%u chars)...",
-         static_cast<unsigned long>(attempt),
-         static_cast<unsigned long>(OTA_MAX_ATTEMPTS),
-         static_cast<unsigned>(strlen(localOtaUrl)));
+    LOGI("[OTA][HTTP] Tentativa %lu: abrindo conexão HTTPS direta com Amazon S3 (url_len=%u chars, a partir do byte %lu)...",
+         static_cast<unsigned long>(attempt), static_cast<unsigned>(strlen(localOtaUrl)),
+         static_cast<unsigned long>(totalWritten));
 
     uint32_t tHttpStart = msNow();
     if (!http.begin(otaTlsClient, localOtaUrl)) {
-      LOGE("[OTA][HTTP] Falha ao inicializar HTTPClient.begin() na tentativa %lu!",
-           static_cast<unsigned long>(attempt));
+      LOGE("[OTA][HTTP] Falha ao inicializar HTTPClient.begin() na tentativa %lu!", static_cast<unsigned long>(attempt));
       http.end();
       otaTlsClient.stop();
       safeCopy(finalFailError, sizeof(finalFailError), "http_begin_failed");
       finalFailReason = "ota_http_failed";
       continue;
     }
+    if (totalWritten > 0) {
+      char rangeHdr[40];
+      snprintf(rangeHdr, sizeof(rangeHdr), "bytes=%lu-", static_cast<unsigned long>(totalWritten));
+      http.addHeader("Range", rangeHdr);
+    }
 
     int httpCode = http.GET();
-    uint32_t httpConnMs = msNow() - tHttpStart;
     LOGI("[OTA][HTTP] Resposta GET HTTP=%d em %lu ms (heap=%lu B)",
-         httpCode, static_cast<unsigned long>(httpConnMs),
+         httpCode, static_cast<unsigned long>(msNow() - tHttpStart),
          static_cast<unsigned long>(esp_get_free_heap_size()));
 
-    if (httpCode != HTTP_CODE_OK) {
+    bool resumed = false;
+    if (httpCode == 206 && totalWritten > 0) {
+      String cr = http.header("Content-Range");
+      unsigned long a = 0, b = 0, t = 0;
+      bool okRange = sscanf(cr.c_str(), "bytes %lu-%lu/%lu", &a, &b, &t) == 3 &&
+                     a == static_cast<unsigned long>(totalWritten) &&
+                     (expectedSize == 0 || t == static_cast<unsigned long>(expectedSize));
+      if (!okRange) {
+        LOGE("[OTA][RESUME] Content-Range inesperado ('%s') para o byte %lu.", cr.c_str(),
+             static_cast<unsigned long>(totalWritten));
+        http.end();
+        otaTlsClient.stop();
+        restartFromZero("content_range_divergente");
+        safeCopy(finalFailError, sizeof(finalFailError), "content_range_mismatch");
+        finalFailReason = "ota_http_failed";
+        continue;
+      }
+      resumed = true;
+      LOGI("[OTA][RESUME] Retomando do byte %lu (faltam %lu B).", a,
+           static_cast<unsigned long>(t > a ? t - a : 0));
+    } else if (httpCode == HTTP_CODE_OK) {
+      if (totalWritten > 0) restartFromZero("servidor_ignorou_range");
+    } else {
       snprintf(finalFailError, sizeof(finalFailError), "http_status_%d", httpCode);
       LOGE("[OTA][HTTP] Download recusado/falhou: %s", finalFailError);
       http.end();
       otaTlsClient.stop();
       finalFailReason = "ota_http_failed";
-      if (httpCode == 403 || httpCode == 404 || (httpCode >= 300 && httpCode < 400)) break;
+      if (httpCode == 416) { restartFromZero("range_invalido"); continue; }
+      // 403 = URL vencida/negada, 404 = objeto ausente, 3xx = redirecionamento: não adianta repetir.
+      if (httpCode == 403 || httpCode == 404 || (httpCode >= 300 && httpCode < 400)) { nonRetryable = true; break; }
       continue;
     }
 
-    int contentLength = http.getSize();
-    LOGI("[OTA][HTTP] Content-Length reportado pelo S3: %d bytes (esperado=%lu bytes)",
+    int contentLength = http.getSize();   // 200: arquivo inteiro; 206: o que falta
+    LOGI("[OTA][HTTP] Content-Length: %d bytes (esperado no total=%lu bytes)",
          contentLength, static_cast<unsigned long>(expectedSize));
 
-    if (contentLength > 0 && static_cast<uint32_t>(contentLength) > nextPart->size) {
-      LOGE("[OTA][FLASH] Content-Length (%d B) maior que a partição '%s' (%lu B)!",
-           contentLength, nextPart->label, static_cast<unsigned long>(nextPart->size));
-      safeCopy(finalFailError, sizeof(finalFailError), "content_exceeds_partition");
-      finalFailReason = "ota_flash_error";
-      http.end();
-      otaTlsClient.stop();
-      break;
+    if (!resumed) {
+      size_t fullSize = (expectedSize > 0) ? expectedSize
+                        : ((contentLength > 0) ? static_cast<size_t>(contentLength) : 0);
+      if (fullSize > 0 && fullSize > nextPart->size) {
+        LOGE("[OTA][FLASH] Tamanho (%lu B) maior que a partição '%s' (%lu B)!",
+             static_cast<unsigned long>(fullSize), nextPart->label, static_cast<unsigned long>(nextPart->size));
+        safeCopy(finalFailError, sizeof(finalFailError), "content_exceeds_partition");
+        finalFailReason = "ota_flash_error";
+        http.end();
+        otaTlsClient.stop();
+        nonRetryable = true;
+        break;
+      }
+      if (!Update.begin(fullSize > 0 ? fullSize : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+        LOGE("[OTA][FLASH] Update.begin() falhou! err=%u (%s)",
+             static_cast<unsigned>(Update.getError()), Update.errorString());
+        safeCopy(finalFailError, sizeof(finalFailError), Update.errorString());
+        finalFailReason = "ota_flash_error";
+        http.end();
+        otaTlsClient.stop();
+        nonRetryable = true;
+        break;
+      }
+      updateOpen = true;
+      mbedtls_sha256_starts_ret(&shaCtx, 0);
+      shaOpen = true;
+      totalTarget = fullSize;
+      LOGI("[OTA][STREAM] Gravando em blocos de %u bytes na partição Flash secundária ('%s')...",
+           static_cast<unsigned>(OTA_CHUNK_SIZE), nextPart->label);
     }
-
-    size_t updateSize = (contentLength > 0) ? static_cast<size_t>(contentLength) : UPDATE_SIZE_UNKNOWN;
-    if (!Update.begin(updateSize, U_FLASH)) {
-      LOGE("[OTA][FLASH] Update.begin() falhou! err=%u (%s)",
-           static_cast<unsigned>(Update.getError()), Update.errorString());
-      safeCopy(finalFailError, sizeof(finalFailError), Update.errorString());
-      finalFailReason = "ota_flash_error";
-      http.end();
-      otaTlsClient.stop();
-      break;
-    }
-
-    mbedtls_sha256_context shaCtx;
-    mbedtls_sha256_init(&shaCtx);
-    mbedtls_sha256_starts_ret(&shaCtx, 0);
 
     WiFiClient* stream = http.getStreamPtr();
-    static uint8_t chunkBuf[OTA_CHUNK_SIZE];
-    size_t totalWritten = 0;
-    size_t totalTarget = (contentLength > 0) ? static_cast<size_t>(contentLength) : expectedSize;
     uint32_t dlStartMs = msNow();
     uint32_t lastByteMs = dlStartMs;
-    int lastLoggedDecile = -1;
-    bool attemptAborted = false;
-    bool nonRetryableAbort = false;
-
-    LOGI("[OTA][STREAM] Gravando em blocos de %u bytes na partição Flash secundária ('%s')...",
-         static_cast<unsigned>(OTA_CHUNK_SIZE), nextPart->label);
+    size_t gotThisResponse = 0;
 
     while (http.connected() && (contentLength > 0 || contentLength == -1)) {
 #ifdef ESP32
       esp_task_wdt_reset();
 #endif
-
-      uint32_t now = msNow();
-      if (timeReached(now, dlStartMs + OTA_MAX_ATTEMPT_TIME_MS)) {
-        LOGE("[OTA][STREAM] Timeout da tentativa %lu (%lu ms) excedido!",
-             static_cast<unsigned long>(attempt),
-             static_cast<unsigned long>(OTA_MAX_ATTEMPT_TIME_MS));
-        attemptAborted = true;
+      if (timeReached(msNow(), dlStartMs + OTA_MAX_ATTEMPT_TIME_MS)) {
+        LOGE("[OTA][STREAM] Tempo máximo da tentativa %lu (%lu ms) excedido; a próxima retoma deste ponto.",
+             static_cast<unsigned long>(attempt), static_cast<unsigned long>(OTA_MAX_ATTEMPT_TIME_MS));
         finalFailReason = "ota_http_failed";
         safeCopy(finalFailError, sizeof(finalFailError), "ota_attempt_timeout");
         break;
@@ -622,8 +691,7 @@ void executePendingOtaJobIfAny() {
       valveReadStateAtomic(valveCurrentlyOn, dummyOff);
       if (valveCurrentlyOn) {
         LOGE("[OTA][INTERLOCK] Válvula acionada durante o download OTA! Abortando imediatamente.");
-        attemptAborted = true;
-        nonRetryableAbort = true;
+        nonRetryable = true;
         finalFailReason = "ota_valve_busy";
         safeCopy(finalFailError, sizeof(finalFailError), "valve_opened_mid_ota");
         break;
@@ -635,55 +703,51 @@ void executePendingOtaJobIfAny() {
         int bytesRead = stream->readBytes(chunkBuf, toRead);
         if (bytesRead > 0) {
           lastByteMs = msNow();
-
+          if (expectedSize > 0 && totalWritten + static_cast<size_t>(bytesRead) > expectedSize) {
+            LOGE("[OTA][STREAM] Servidor enviou mais bytes que o esperado (%lu B)!", static_cast<unsigned long>(expectedSize));
+            nonRetryable = true;
+            finalFailReason = "ota_http_failed";
+            safeCopy(finalFailError, sizeof(finalFailError), "download_oversize");
+            break;
+          }
           mbedtls_sha256_update_ret(&shaCtx, chunkBuf, static_cast<size_t>(bytesRead));
-
           size_t written = Update.write(chunkBuf, static_cast<size_t>(bytesRead));
           if (written != static_cast<size_t>(bytesRead)) {
             LOGE("[OTA][FLASH] Falha de escrita na Flash! lido=%d escrito=%u err=%s",
                  bytesRead, static_cast<unsigned>(written), Update.errorString());
-            attemptAborted = true;
-            nonRetryableAbort = true;
+            nonRetryable = true;
             finalFailReason = "ota_flash_error";
             safeCopy(finalFailError, sizeof(finalFailError), "flash_write_short");
             break;
           }
-
           totalWritten += written;
-          if (contentLength > 0) {
-            contentLength -= bytesRead;
-          }
+          gotThisResponse += written;
+          if (contentLength > 0) contentLength -= bytesRead;
 
           if (totalTarget > 0) {
             uint8_t pct = static_cast<uint8_t>((totalWritten * 100ULL) / totalTarget);
             if (pct > 100) pct = 100;
             g_otaProgressPct = pct;
-
             int decile = pct / 10;
             if (decile != lastLoggedDecile) {
               lastLoggedDecile = decile;
               uint32_t elapsedDlMs = msNow() - dlStartMs;
               float speedKbps = (elapsedDlMs > 0)
-                ? (static_cast<float>(totalWritten) / 1024.0f) / (static_cast<float>(elapsedDlMs) / 1000.0f)
+                ? (static_cast<float>(gotThisResponse) / 1024.0f) / (static_cast<float>(elapsedDlMs) / 1000.0f)
                 : 0.0f;
               LOGI("[OTA][PROGRESS][T%lu] %3u%% (%lu / %lu bytes) | vel=%.1f KB/s | heap=%lu B",
-                   static_cast<unsigned long>(attempt),
-                   static_cast<unsigned>(pct),
-                   static_cast<unsigned long>(totalWritten),
-                   static_cast<unsigned long>(totalTarget),
-                   speedKbps,
-                   static_cast<unsigned long>(esp_get_free_heap_size()));
+                   static_cast<unsigned long>(attempt), static_cast<unsigned>(pct),
+                   static_cast<unsigned long>(totalWritten), static_cast<unsigned long>(totalTarget),
+                   speedKbps, static_cast<unsigned long>(esp_get_free_heap_size()));
             }
           }
         }
       } else {
         if (contentLength == 0) break;
         if (timeReached(msNow(), lastByteMs + OTA_HTTP_TIMEOUT_MS)) {
-          LOGE("[OTA][STREAM] Timeout sem receber bytes por %lu ms na tentativa %lu (recebidos=%lu B)!",
-               static_cast<unsigned long>(OTA_HTTP_TIMEOUT_MS),
-               static_cast<unsigned long>(attempt),
+          LOGE("[OTA][STREAM] %lu ms sem receber bytes na tentativa %lu (total=%lu B); a próxima retoma deste ponto.",
+               static_cast<unsigned long>(OTA_HTTP_TIMEOUT_MS), static_cast<unsigned long>(attempt),
                static_cast<unsigned long>(totalWritten));
-          attemptAborted = true;
           finalFailReason = "ota_http_failed";
           safeCopy(finalFailError, sizeof(finalFailError), "stream_read_timeout");
           break;
@@ -692,62 +756,47 @@ void executePendingOtaJobIfAny() {
       }
     }
 
-    uint8_t shaResultBytes[32] = {0};
-    mbedtls_sha256_finish_ret(&shaCtx, shaResultBytes);
-    mbedtls_sha256_free(&shaCtx);
-
     http.end();
     otaTlsClient.stop();
+    if (nonRetryable) break;
 
-    if (attemptAborted || totalWritten == 0) {
-      Update.abort();
-      LOGW("[OTA][ATTEMPT-FAIL] Tentativa %lu abortada após %lu bytes (reason=%s error=%s).",
-           static_cast<unsigned long>(attempt),
-           static_cast<unsigned long>(totalWritten),
-           finalFailReason, finalFailError);
-      if (nonRetryableAbort) break;
-      continue;
-    }
-
-    if (expectedSize > 0 && totalWritten != expectedSize) {
-      Update.abort();
-      LOGW("[OTA][ATTEMPT-FAIL] Tamanho baixado (%lu B) difere do esperado (%lu B) na tentativa %lu!",
-           static_cast<unsigned long>(totalWritten),
-           static_cast<unsigned long>(expectedSize),
+    bool complete = (expectedSize > 0) ? (totalWritten == expectedSize) : (contentLength == 0 && totalWritten > 0);
+    if (!complete) {
+      LOGW("[OTA][ATTEMPT-FAIL] Conexão terminou em %lu de %lu B na tentativa %lu: a próxima retoma deste ponto.",
+           static_cast<unsigned long>(totalWritten), static_cast<unsigned long>(totalTarget),
            static_cast<unsigned long>(attempt));
       finalFailReason = "ota_http_failed";
       safeCopy(finalFailError, sizeof(finalFailError), "incomplete_download_size");
       continue;
     }
 
+    uint8_t shaResultBytes[32] = {0};
+    mbedtls_sha256_finish_ret(&shaCtx, shaResultBytes);
+    mbedtls_sha256_free(&shaCtx);
+    shaOpen = false;
+
     char computedSha256[65] = {0};
     bytesToHexLower(shaResultBytes, 32, computedSha256, sizeof(computedSha256));
-
     LOGI("[OTA][HASH] SHA-256 Esperado : %.12s...", expectedSha256);
     LOGI("[OTA][HASH] SHA-256 Calculado: %.12s...", computedSha256);
 
     if (strcasecmp(computedSha256, expectedSha256) != 0) {
-      Update.abort();
       LOGE("[OTA][SECURITY] ALERTA CRÍTICO: Hash SHA-256 divergente! Imagem descartada.");
       finalFailReason = "ota_hash_mismatch";
       safeCopy(finalFailError, sizeof(finalFailError), "sha256_verification_failed");
+      nonRetryable = true;
       break;
     }
 
     // Defesa em profundidade: revalida assinatura ECDSA P-256 com o SHA-256 e
     // o total de bytes realmente gravados na Flash antes de finalizar a partição.
     const char* postSigReason = nullptr;
-    if (!otaVerifyManifestSignature(
-            targetVer,
-            computedSha256,
-            static_cast<uint32_t>(totalWritten),
-            localSigB64,
-            localSigAlg,
-            &postSigReason)) {
-      Update.abort();
+    if (!otaVerifyManifestSignature(targetVer, computedSha256, static_cast<uint32_t>(totalWritten),
+                                    localSigB64, localSigAlg, &postSigReason)) {
       LOGE("[OTA][SECURITY] Revalidação ECDSA P-256 pós-download falhou! Imagem descartada.");
       finalFailReason = "ota_signature_invalid";
       safeCopy(finalFailError, sizeof(finalFailError), "post_download_sig_failed");
+      nonRetryable = true;
       break;
     }
 
@@ -756,19 +805,29 @@ void executePendingOtaJobIfAny() {
            static_cast<unsigned>(Update.getError()), Update.errorString());
       finalFailReason = "ota_flash_error";
       safeCopy(finalFailError, sizeof(finalFailError), Update.errorString());
+      updateOpen = false;
+      nonRetryable = true;
       break;
     }
+    updateOpen = false;
 
     otaSuccess = true;
-    uint32_t totalOtaMs = msNow() - tGlobalOtaStart;
     LOGI("====================================================================");
     LOGI("[OTA][SUCCESS] Firmware v%s (%lu bytes) gravado e verificado em %lu ms (tentativa %lu)!",
-         targetVer,
-         static_cast<unsigned long>(totalWritten),
-         static_cast<unsigned long>(totalOtaMs),
-         static_cast<unsigned long>(attempt));
+         targetVer, static_cast<unsigned long>(totalWritten),
+         static_cast<unsigned long>(msNow() - tGlobalOtaStart), static_cast<unsigned long>(attempt));
     LOGI("====================================================================");
-    break;
+  }
+
+  if (!otaSuccess) {
+    if (updateOpen) Update.abort();
+    if (shaOpen) mbedtls_sha256_free(&shaCtx);
+    if (timeReached(msNow(), deadlineMs) && strcmp(finalFailError, "download_failed") == 0) {
+      safeCopy(finalFailError, sizeof(finalFailError), "ota_deadline");
+    }
+    LOGW("[OTA][RESUME] Encerrado após %lu tentativa(s) e %lu s (%lu de %lu B recebidos).",
+         static_cast<unsigned long>(attempt), static_cast<unsigned long>((msNow() - tGlobalOtaStart) / 1000UL),
+         static_cast<unsigned long>(totalWritten), static_cast<unsigned long>(totalTarget));
   }
 
   persistOtaInProgressNVS(nullptr);

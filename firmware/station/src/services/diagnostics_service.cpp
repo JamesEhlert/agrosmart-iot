@@ -336,6 +336,9 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   uint32_t pendSz = sdQueueUnsentBytes();
   sys["tel_unconf"] = sdTelInflightLines();
   sys["tel_resent"] = g_telResent.load();
+  // v5.29.0 (FW-06): último reinício controlado e quantos nas últimas 24 h
+  if (g_rbLastWhy[0]) sys["rb_why"] = static_cast<const char*>(g_rbLastWhy);
+  sys["rb_24h"] = g_rbCount24h;
   if (lockSem(sdMutex, 20)) {
     sys["pending_bytes"] = pendSz;
     sys["pending_off"] = g_pendingOffset;
