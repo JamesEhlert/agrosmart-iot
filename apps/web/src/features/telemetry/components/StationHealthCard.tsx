@@ -3,11 +3,14 @@
  * ARQUIVO: src/features/telemetry/components/StationHealthCard.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-03T00:45:00-03:00
- * VERSÃO: v5.25.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-07T21:30:00Z (UTC)
+ * VERSÃO: v5.62.0
  * PROPÓSITO: Card "Saúde da Estação (Diagnóstico)" com Banner de Integridade de Hardware,
  *            métricas do bloco `sys` e abertura do Modal de Inspeção FreeRTOS.
  * CHANGELOG:
+ * - v5.62.0: (SD-3a) bloco "Cartão de memória" (uso, histórico, fila, gravações
+ *            corrigidas) e (WEB-51) linha "Autodiagnóstico" (I²C, reinícios em série, campos
+ *            omitidos). Só leitura da telemetria; aparece quando o firmware envia os campos.
  * - v5.25.0: [Auditoria 02]
  *            1. Corrigida cor da fila SD (WAL) e do RSSI quando os campos são `null`
  *               (exibe tom neutro em vez de verde "Sincronizado" ou vermelho de erro);
@@ -26,9 +29,11 @@ import {
   AlertTriangle,
   Search,
   Monitor,
+  Activity,
 } from 'lucide-react';
 import { StationProtections, TelemetryModel } from '../model/telemetry.types';
 import { describeLocalControlsSummary, readingAgeS } from '../model/localControls';
+import { describeRecovery, describeStorage, HealthTone } from '../model/stationStorage';
 import {
   classifyRssiQuality,
   formatPendingBytes,
@@ -61,6 +66,15 @@ export function describeProtections(p: StationProtections): { tone: 'ok' | 'warn
   const tone = p.ackOutboxFault ? 'alert' : p.ackWriteFail > 0 || p.ackAbandoned > 0 ? 'warn' : 'ok';
   if (p.ackOutboxFault) items.unshift('Memória de confirmações em falha: LIGAR bloqueado por segurança');
   return { tone, items };
+}
+
+/** v5.62.0: classes por tom (verde / âmbar / vermelho), iguais às das proteções. */
+function toneClass(tone: HealthTone): string {
+  return tone === 'alert'
+    ? 'bg-red-50 border-red-200 text-danger'
+    : tone === 'warn'
+      ? 'bg-amber-50 border-amber-200 text-warning'
+      : 'bg-emerald-50 border-emerald-200 text-brand';
 }
 
 export function StationHealthCard({
@@ -239,6 +253,58 @@ export function StationHealthCard({
             </ul>
           </div>
         )}
+
+        {/* v5.62.0 (SD-3a): cartão de memória (firmware 5.30.0+) */}
+        {telemetry.storage && (() => {
+          const st = describeStorage(telemetry.storage, telemetry.sdOk);
+          const barColor = st.tone === 'alert' ? 'bg-danger' : st.tone === 'warn' ? 'bg-amber-500' : 'bg-brand';
+          return (
+            <div data-testid="health-storage" className={`mt-3 p-3 rounded-xl border text-xs ${toneClass(st.tone)}`}>
+              <div className="flex items-center gap-2 font-bold mb-1">
+                <HardDrive className="w-4 h-4 shrink-0" />
+                <span>{st.headline}</span>
+                <InfoTip k="cartaoMemoria" align="left" />
+              </div>
+              {st.usedPct !== null && (
+                <div
+                  className="h-1.5 rounded-full bg-white/70 border border-line overflow-hidden mb-1.5"
+                  role="progressbar"
+                  aria-label="Uso do cartão de memória"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={st.usedPct}
+                >
+                  <div className={`h-full ${barColor}`} style={{ width: `${Math.max(2, st.usedPct)}%` }} />
+                </div>
+              )}
+              <ul className="space-y-0.5 text-ink">
+                {st.items.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()}
+
+        {/* v5.62.0 (WEB-51): autodiagnóstico (firmware 5.29.1+), só quando há o que contar */}
+        {(() => {
+          const rec = describeRecovery(telemetry.recovery);
+          if (!rec) return null;
+          return (
+            <div data-testid="health-recovery" className={`mt-3 p-3 rounded-xl border text-xs ${toneClass(rec.tone)}`}>
+              <div className="flex items-center gap-2 font-bold mb-1">
+                <Activity className="w-4 h-4 shrink-0" />
+                <span>Autodiagnóstico</span>
+                <InfoTip k="autodiagnostico" align="left" />
+              </div>
+              <ul className="space-y-0.5 text-ink">
+                {rec.items.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()}
 
         {telemetry.localControls && (() => {
           const lcInfo = describeLocalControlsSummary(telemetry.localControls, readingAgeS(telemetry.timestamp));

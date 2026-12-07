@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T22:30:00Z (UTC)
- * VERSÃO: v5.41.0 (termos do display e dos botões da estação)
+ * VERSÃO: v5.62.0 (cartão de memória e autodiagnóstico); v5.41.0 (display e botões)
  * PROPÓSITO: Dicionário único das explicações curtas do ícone ⓘ (WEB-15). Linguagem para
  *            leigos, 1–2 frases, sem identificadores internos. Usado por `InfoTip`.
  * =====================================================================================
@@ -38,6 +38,8 @@ export const GLOSSARY = {
   sobreposicao: { term: 'Sobreposição', text: 'Duas regas cujo horário e duração se cruzam no mesmo dia: a segunda começaria com a válvula já aberta.' },
   limiteAgendas: { term: 'Limite de agendas', text: 'Até 20 rotinas por estação para o titular e 5 por sessão de convidado, para manter o sistema simples e seguro.' },
   alertaSeguranca: { term: 'Alerta de segurança', text: 'Ação que chegou à estação sem ter sido registrada pelo servidor (possível tentativa de invasão). Fica protegido por 30 dias.' },
+  cartaoMemoria: { term: 'Cartão de memória', text: 'Cartão microSD da estação. Guarda a fila de leituras quando a internet cai e um histórico de 180 dias, que se limpa sozinho para nunca encher.' },
+  autodiagnostico: { term: 'Autodiagnóstico', text: 'Problemas que a própria estação detectou e corrigiu sozinha, como reiniciar a comunicação com os sensores sem desligar a placa.' },
   displayEstacao: { term: 'Display da estação', text: 'Pequena tela OLED na placa. Pode ficar sempre ligada (bancada) ou apagada, acendendo por 5 minutos quando alguém toca no botão.' },
   botaoFisico: { term: 'Botões da estação', text: 'Dois botões na caixa: um acende ou apaga o display; o outro liga a irrigação (segurar 1 segundo) ou desliga (um toque).' },
   eventoLocal: { term: 'Evento da estação', text: 'Registro criado quando alguém aperta um botão na placa. Fica guardado na memória dela até a nuvem confirmar o recebimento, mesmo sem internet.' },

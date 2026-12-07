@@ -8,6 +8,8 @@
  * PROPÓSITO: Modelo e tradutores semânticos para a linha do tempo de auditoria
  *            (`devices/{deviceId}/history`).
  * CHANGELOG:
+ * - v5.62.0: (WEB-51) motivo `station_unstable` (modo seguro por reinícios em série) traduzido
+ *            e tratado como alerta.
  * - v5.51.0 (2026-12-01 UTC): `stationTzOffset` = fuso da estação NO MOMENTO do evento
  *            (`station_tz_offset`, Scheduler_Logic v5.29.0+) e `eventTimezone()`: cada
  *            evento é mostrado no fuso em que aconteceu; sem o campo, usa o fuso atual.
@@ -110,6 +112,8 @@ const ALERT_REASONS = new Set([
   'ota_selftest_timeout',
   'ota_signature_invalid',
   'ota_signature_missing',
+  // v5.62.0 (WEB-51): modo seguro por reinícios anormais em série (firmware 5.29.1+)
+  'station_unstable',
 ]);
 
 /**
@@ -368,6 +372,10 @@ export function translateEventReason(reason?: string | null): string {
       return 'Observando a nova versão: 90 s contínuos conectada à AWS (prazo de 10 min)';
     case 'power_unstable':
       return 'Bloqueado por energia instável (quedas repetidas); válvula mantida fechada';
+    // v5.62.0 (WEB-51): firmware 5.29.1+
+    case 'station_unstable':
+    case 'crash_loop_safe_mode':
+      return 'Bloqueado: estação em modo seguro após reinícios anormais em série (até 30 min); válvula mantida fechada';
     case 'power_loss_rollback':
       return 'Queda de energia: a válvula voltou ao estado seguro (fechada)';
     case 'failsafe_guard_timer':

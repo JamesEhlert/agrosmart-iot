@@ -77,6 +77,7 @@ const SECURITY_PROTECTION_MS = 30 * DAY_MS;
 const PROTECTION_REASONS: ReadonlySet<string> = new Set([
   'rain_interlock',
   'power_unstable',
+  'station_unstable',
   'power_loss_reset',
   'power_loss_rollback',
   'failsafe',

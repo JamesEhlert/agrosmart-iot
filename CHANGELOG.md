@@ -14,6 +14,22 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.62.0] — 2026-12-07
+
+### Added
+- "Memory card" section in the station health card (firmware 5.30.0+): usage bar, free MB,
+  history days kept (max 180) and old days deleted, send queue and unconfirmed readings,
+  write verifications auto-corrected, write errors, queue-full and lost segments, with
+  green/amber/red tones that mirror the firmware cleanup thresholds.
+- "Self-diagnostics" line: automatic I2C bus recoveries, consecutive abnormal resets and
+  trimmed diagnostic fields.
+
+### Fixed
+- Safe mode now shows its cause (unstable power, crash loop or both) instead of a generic
+  alert; a frozen air sensor shows an explained alert; `station_unstable` is translated and
+  treated as a protection alert.
+- Telemetry schema 3 (firmware 5.30.1): missing error counters are read as 0.
+
 ## [fw 5.30.1] — 2026-12-07
 
 ### Changed

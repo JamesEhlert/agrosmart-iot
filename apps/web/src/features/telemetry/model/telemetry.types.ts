@@ -3,11 +3,13 @@
  * ARQUIVO: src/features/telemetry/model/telemetry.types.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-03T00:35:00-03:00
- * VERSÃO: v5.25.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-07T21:30:00Z (UTC)
+ * VERSÃO: v5.62.0
  * PROPÓSITO: Contratos TypeScript do pacote de Telemetria (Schema V2) gerado pelo
  *            ESP32 (v5.22.3) e retornado pela Lambda `AgroSmart_V5_GetTelemetry`.
  * CHANGELOG:
+ * - v5.62.0: (SD-3a, WEB-51) Tipos `StationStorage` (cartão de memória, firmware 5.30.0+) e `StationRecovery`
+ *            (modo seguro, I²C, sensor travado, firmware 5.29.1+).
  * - v5.25.0: [Roadmap 4.5] Adicionados campos opcionais `batteryVoltage` e `batteryPct`
  *            para suportar futura bateria de backup com divisor de tensão no ESP32 sem
  *            quebrar o contrato atual.
@@ -68,6 +70,55 @@ export interface TelemetryModel {
   protections: StationProtections | null;
   /** v5.41.0: display e botões do firmware 5.27.0+ (null quando a versão não envia). */
   localControls: StationLocalControls | null;
+  /** v5.62.0 (SD-3a): cartão de memória do firmware 5.30.0+ (null quando a versão não envia). */
+  storage: StationStorage | null;
+  /** v5.62.0 (WEB-51): modo seguro e autorrecuperação do firmware 5.29.1+. */
+  recovery: StationRecovery;
+}
+
+/**
+ * v5.62.0 (SD-3a): uso do cartão de memória da estação (firmware 5.30.0+).
+ * Contadores de erro ausentes valem 0 (telemetria schema 3, firmware 5.30.1+).
+ */
+export interface StationStorage {
+  /** MB livres no cartão (medido a cada 10 min). */
+  freeMb: number | null;
+  /** Percentual usado (0–100). */
+  usedPct: number | null;
+  /** Dias de histórico CSV guardados no cartão. */
+  histDays: number | null;
+  /** Dias antigos apagados pela limpeza automática desde o boot. */
+  histDeleted: number;
+  /** Bytes da fila ainda não enviados. */
+  pendingBytes: number | null;
+  /** Linhas enviadas aguardando confirmação (sessão viva por 135 s). */
+  unconfirmedLines: number | null;
+  /** Conferências de gravação que falharam (a linha é regravada da RAM). */
+  verifyFails: number;
+  /** Linhas regravadas a partir da RAM. */
+  repairs: number;
+  /** Trechos perdidos sem cópia em RAM. */
+  lost: number;
+  /** Erros de gravação desde o boot. */
+  writeErrors: number;
+  /** Leituras recusadas por fila cheia (ficam na RAM). */
+  queueFull: number;
+}
+
+/** v5.62.0 (WEB-51): estado de autoproteção da estação. */
+export interface StationRecovery {
+  /** Modo seguro ativo: energia instável, reinícios anormais em série ou os dois. */
+  safeMode: 'power' | 'crash' | 'power+crash' | null;
+  /** Reinícios anormais seguidos (pânico/watchdog com menos de 3 min de uso). */
+  crashStreak: number;
+  /** Falhas de leitura no barramento I²C desde o boot. */
+  i2cErrors: number;
+  /** Recuperações automáticas do barramento I²C desde o boot. */
+  i2cRecoveries: number;
+  /** Temperatura e umidade idênticas por 6 h (sensor possivelmente travado). */
+  ahtFrozen: boolean;
+  /** Campos de diagnóstico cortados para a linha caber no cartão. */
+  telemetryTrimmed: number;
 }
 
 /** v5.41.0: estado do display e dos botões físicos (`sys.disp*`, `sys.btn_*`, firmware 5.27.0+). */

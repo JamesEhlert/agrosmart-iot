@@ -3,11 +3,14 @@
  * ARQUIVO: src/features/telemetry/model/telemetry.schema.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-03T00:35:00-03:00
- * VERSÃO: v5.25.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-07T21:30:00Z (UTC)
+ * VERSÃO: v5.62.0
  * PROPÓSITO: Desserialização defensiva e geração automática de alertas de integridade
  *            física dos periféricos do ESP32 (SPI MicroSD, I2C RTC, I2C AHT e ADC Solo).
  * CHANGELOG:
+ * - v5.62.0: (SD-3a, WEB-51) `parseStationStorage` e `parseStationRecovery`; alertas próprios para modo
+ *            seguro, sensor do ar travado e perda na fila do cartão. Contador ausente = 0
+ *            (telemetria schema 3, firmware 5.30.1+).
  * - v5.25.0: [Auditoria 02 + Roadmap 4.5]
  *            1. Filtra registros inválidos (arrays ou itens sem timestamp válido) para
  *               nunca fabricar leituras falsas com relógio do navegador;
@@ -20,6 +23,8 @@
 import {
   StationLocalControls,
   StationProtections,
+  StationRecovery,
+  StationStorage,
   TelemetryHistoryResponse,
   TelemetryModel,
 } from './telemetry.types';
@@ -115,6 +120,23 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     );
   }
 
+  // v5.62.0 (WEB-51): modo seguro e sensor travado com mensagem própria (antes: alerta genérico).
+  const recovery = parseStationRecovery(sys);
+  if (recovery.safeMode) {
+    hardwareAlerts.push(describeSafeMode(recovery.safeMode));
+  }
+  if (recovery.ahtFrozen) {
+    hardwareAlerts.push(
+      'Sensor do ar com temperatura e umidade idênticas há 6 h: possivelmente travado (as leituras continuam sendo enviadas).',
+    );
+  }
+  const storage = parseStationStorage(sys);
+  if (storage && storage.lost > 0) {
+    hardwareAlerts.push(
+      `${storage.lost} trecho(s) da fila do cartão perdidos sem cópia na memória desde o boot.`,
+    );
+  }
+
   const hasHardwareFault =
     !sdOk || !rtcOk || !ahtOk || soilFault || healthStatus === 'alert';
 
@@ -170,6 +192,64 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     hardwareAlerts,
     protections: parseStationProtections(sys),
     localControls: parseStationLocalControls(sys),
+    storage,
+    recovery,
+  };
+}
+
+/** v5.62.0 (WEB-51): texto do modo seguro (firmware 5.29.1+). */
+export function describeSafeMode(mode: 'power' | 'crash' | 'power+crash'): string {
+  if (mode === 'power') {
+    return 'Modo seguro por energia instável: ligar a válvula está bloqueado até a energia estabilizar.';
+  }
+  if (mode === 'crash') {
+    return 'Modo seguro por reinícios anormais em série: ligar a válvula fica bloqueado por até 30 min.';
+  }
+  return 'Modo seguro por energia instável e reinícios anormais: ligar a válvula está bloqueado.';
+}
+
+/** v5.62.0 (WEB-51): modo seguro e autorrecuperação (ausente = 0 / desligado). */
+export function parseStationRecovery(sys: Record<string, unknown>): StationRecovery {
+  const safe = typeof sys.safe === 'string' ? sys.safe.trim().toLowerCase() : '';
+  const safeMode = safe === 'power' || safe === 'crash' || safe === 'power+crash' ? safe : null;
+  const nonNeg = (v: unknown) => Math.max(0, parseOptionalInt(v) ?? 0);
+  return {
+    safeMode,
+    crashStreak: nonNeg(sys.crash_streak),
+    i2cErrors: nonNeg(sys.i2c_err),
+    i2cRecoveries: nonNeg(sys.i2c_rec),
+    ahtFrozen: parseBoolWithDefault(sys.aht_frozen, false),
+    telemetryTrimmed: nonNeg(sys.tel_trim),
+  };
+}
+
+/**
+ * v5.62.0 (SD-3a): cartão de memória (firmware 5.30.0+); versões antigas devolvem null.
+ * Contadores de erro ausentes valem 0 (schema 3, firmware 5.30.1+).
+ */
+export function parseStationStorage(sys: Record<string, unknown>): StationStorage | null {
+  const hasAny = ['sd_used_pct', 'sd_free_mb', 'hist_days', 'hist_del'].some(
+    (k) => sys[k] !== undefined && sys[k] !== null,
+  );
+  if (!hasAny) return null;
+  const nonNeg = (v: unknown) => Math.max(0, parseOptionalInt(v) ?? 0);
+  const optNonNeg = (v: unknown) => {
+    const n = parseOptionalInt(v);
+    return n === null || n < 0 ? null : n;
+  };
+  const used = optNonNeg(sys.sd_used_pct);
+  return {
+    freeMb: optNonNeg(sys.sd_free_mb),
+    usedPct: used === null ? null : Math.min(100, used),
+    histDays: optNonNeg(sys.hist_days),
+    histDeleted: nonNeg(sys.hist_del),
+    pendingBytes: optNonNeg(sys.pending_bytes),
+    unconfirmedLines: optNonNeg(sys.tel_unconf),
+    verifyFails: nonNeg(sys.sd_vfail),
+    repairs: nonNeg(sys.sd_repair),
+    lost: nonNeg(sys.sd_lost),
+    writeErrors: nonNeg(sys.sd_err),
+    queueFull: nonNeg(sys.q_full),
   };
 }
 

@@ -8,6 +8,8 @@
  * VERSÃO: v5.26.1-diag (ACK Web v1)
  * PROPÓSITO: Contratos do ciclo de vida de comandos (`POST /command` + ACK Firestore).
  * CHANGELOG:
+ * - v5.62.0: (WEB-51) recusa por modo seguro (`station_unstable`, `power_unstable`) com
+ *            texto claro.
  * - v5.25.0: [Auditoria 03]
  *            1. Adicionado campo `result` (`success` | `failed`) e status `publish_failed`;
  *            2. Corrigida tradução de `ota_valve_busy` e preservado código técnico
@@ -99,6 +101,13 @@ export function translateValveRejectionReason(reason?: string | null, retryAfter
       return 'Atualização OTA em andamento. Aguarde a conclusão.';
     case 'ota_valve_busy':
       return 'Operação bloqueada por segurança mútua entre válvula e motor OTA.';
+    // v5.62.0 (WEB-51): modos seguros do firmware
+    case 'station_unstable':
+    case 'crash_loop_safe_mode':
+      return 'A estação está em modo seguro após reinícios anormais em série. Ligar fica bloqueado por até 30 min; desligar continua liberado.';
+    case 'power_unstable':
+    case 'brownout_safe_mode':
+      return 'A estação está em modo seguro por energia instável. Ligar fica bloqueado até a energia estabilizar; desligar continua liberado.';
     case 'rate_limited':
     case 'device_rate_limited':
       return `Muitos acionamentos seguidos. Para proteger a válvula e o relé, ${waitText(retryAfterSec)} para ligar de novo. Desligar continua liberado.`;
