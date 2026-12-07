@@ -4,20 +4,19 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/hal/sensor_drivers.h
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-14 UTC
+ * REVISÃO: 2026-12-07 UTC (v5.29.1: o AHT é lido por hal/i2c_bus com prazo; o objeto
+ *          Adafruit_AHTX0 saiu porque seus laços de espera não tinham limite)
  * PROPÓSITO: Aquisição filtrada de sensores (ADC mediana + média aparada, chuva,
  *            AHTX0), último snapshot de telemetria e gatilhos de despertar.
  * ===================================================================================
  */
 #include <Arduino.h>
-#include <Adafruit_AHTX0.h>
 #include <atomic>
 #include <stdint.h>
 #include "config/app_config.h"
 #include "config/board_pins.h"
 #include "config/system_types.h"
 
-extern Adafruit_AHTX0 aht;
 extern volatile bool g_ahtOk;
 
 extern std::atomic<bool>     g_forceImmediateTelemetry;

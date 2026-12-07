@@ -11,7 +11,6 @@
 #include "hal/sensor_drivers.h"
 #include "services/logger.h"
 
-Adafruit_AHTX0 aht;
 volatile bool g_ahtOk = false;
 
 std::atomic<bool>     g_forceImmediateTelemetry{false};

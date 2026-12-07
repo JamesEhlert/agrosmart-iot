@@ -14,6 +14,31 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.29.1] — 2026-12-07
+
+### Fixed
+- **Air sensor read could freeze the station.** The AHT library waits for the sensor with an
+  unbounded `while (status & BUSY)` loop; a failed I2C read returns 0xFF (busy), so the sensor
+  task stayed stuck holding the I2C mutex until the watchdog rebooted the board. The same
+  commands and formula now run with a 250 ms deadline (bit-exact with the library over 20,000
+  samples).
+- The TLS log no longer reports a fake "PADLOCK" error: the stored value was the socket number
+  of the last successful connection (positive); only negative values are real errors.
+
+### Added
+- **I2C bus recovery without rebooting.** Devices found at boot are probed (address only) at most
+  every 2 s; if none answers 5 times in a row (or for 30 s), the firmware clocks SCL up to 9
+  times, issues a STOP, restarts `Wire`, re-initializes the sensor and the display, and backs off
+  (1, 2, 4, 8, up to 10 minutes) if the bus stays dead. `sys.i2c_err`, `sys.i2c_rec`.
+- 100 ms settle time, with the bus reserved, after turning the OLED panel on (SSD1306 charge pump).
+- **Crash-loop safe mode:** 3 consecutive panic/watchdog resets with less than 3 minutes of uptime
+  block valve ON for 30 minutes (remote and button); network, telemetry and OTA keep working.
+  `sys.safe`, `sys.crash_streak`, "MODO SEGURO" on the display.
+- Every new all-time minimum of free heap (1 KB steps) is logged with the code location and
+  station state; `sys.heap_min_up` records when it happened.
+- Telemetry never exceeds the SD queue line limit (1,500 bytes): sensor values with 2 decimals
+  and, if still too long, diagnostic counters are dropped (`sys.tel_trim`) instead of the reading.
+
 ## [web 5.61.0 + SendCommand 5.39.0 + Scheduler 5.30.0] — 2026-12-07
 
 ### Fixed

@@ -5,6 +5,10 @@
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
  * ÚLTIMA ATUALIZAÇÃO: 2026-11-22 UTC
  * VERSÃO DO FIRMWARE: 5.24.0 (OTA Assinado ECDSA P-256 + Anti-Downgrade + Self-Test Robusto)
+ * CHANGELOG 2026-12-07 (v5.29.1):
+ * - FW-04: `initCrashLoopGuard()` logo no início (conta travamentos mesmo que o próximo
+ *   aconteça antes do resto do setup); em modo seguro pula a migração de CSV antigos.
+ * - FW-02: `i2cBusInit()` anota quem respondeu no barramento; AHT iniciado com prazo.
  * CHANGELOG 2026-12-06 (v5.28.1):
  * - Cartão: `sdInitBoot()` (novas tentativas com espera crescente) e migração única
  *   `sdMigrateLegacyCsvOnce()` (se o boot não montar, a auto-recuperação migra depois).
@@ -47,6 +51,7 @@
 #include "hal/nvs_store.h"
 #include "hal/sd_telemetry_wal.h"
 #include "hal/oled_display.h"
+#include "hal/i2c_bus.h"
 #include "services/logger.h"
 #include "services/diagnostics_service.h"
 #include "services/local_controls.h"
@@ -90,6 +95,7 @@ void setup() {
 
   initRtosSyncPrimitives();
   valveGuardInit();
+  initCrashLoopGuard();  // v5.29.1 (FW-04): antes de qualquer periférico
 
   Serial.println();
   Serial.printf("=== AGROSMART V%s (AUTO-HEALING SUPERVISOR + FAST VALVE ACK + WAL SD) INICIANDO ===\n", FW_VERSION);
@@ -103,6 +109,7 @@ void setup() {
   pinMode(PIN_UV, INPUT);
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  i2cBusInit();  // v5.29.1 (FW-02): quem respondeu no boot passa a ser vigiado
 
 #if ENABLE_OLED
   if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
@@ -126,7 +133,10 @@ void setup() {
     }
   }
 
-  g_ahtOk = aht.begin();
+  if (lockSem(i2cMutex, I2C_MUTEX_WAIT_MS)) {  // v5.29.1 (FW-I2C-2): AHT com prazo
+    g_ahtOk = ahtBeginLocked();
+    unlockSem(i2cMutex);
+  }
   if (!g_ahtOk) LOGE("[AHT] Falhou iniciar");
 
   inspectFlashPartitionsOnBoot();
@@ -140,7 +150,9 @@ void setup() {
   LOGI("[SD] Iniciando cartão...");
   if (sdInitBoot()) {  // v5.28.1: com novas tentativas (antes falhava em todo boot)
     sdReconcilePendingState("boot");
-    sdMigrateLegacyCsvOnce(20000UL);  // CSV antigos da raiz -> /historico (só move)
+    if (!crashSafeModeActive()) {  // v5.29.1: em modo seguro, o boot faz o mínimo
+      sdMigrateLegacyCsvOnce(20000UL);  // CSV antigos da raiz -> /historico (só move)
+    }
   }
 
   WiFi.mode(WIFI_STA);

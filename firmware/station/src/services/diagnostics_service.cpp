@@ -3,7 +3,10 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/diagnostics_service.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Bloco 2 — F4.2 Tópico ack_receipt)
- * REVISÃO: 2026-12-06 UTC (v5.28.1: sys.sd_repair, sd_lost, sd_vfail, sd_boot_try, heap_min, heap_blk;
+ * REVISÃO: 2026-12-07 UTC (v5.29.1: modo seguro por reinícios em série (FW-04); sys.i2c_err,
+ *          i2c_rec, heap_min_up, safe, crash_streak; sensores com 2 casas e corte de campos de
+ *          diagnóstico se a linha passar do limite do cartão (FW-JSON-1);
+ *          v5.28.1: sys.sd_repair, sd_lost, sd_vfail, sd_boot_try, heap_min, heap_blk;
  *          v5.28.0: sys.csv_err, sys.sd_del_err, sys.sd_torn, sys.q_full)
  * PROPÓSITO: Implementação das métricas de diagnóstico, identificação de boot,
  *            tópicos MQTT isolados (`command` vs `ack_receipt`) e serialização JSON
@@ -14,10 +17,16 @@
 #include "services/local_controls.h"
 #include "core/ack_outbox.h"
 #include "core/time_math.h"
+#include "core/valve_controller.h"
+#include "core/health_rules.h"
+#include "core/telemetry_json.h"
 #include "hal/nvs_store.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
 #include "hal/sd_telemetry_wal.h"
+#include "hal/i2c_bus.h"
+#include "services/mqtt_link.h"
+#include "services/ota_manager.h"
 #include "services/logger.h"
 #include "tasks/rtos_sync.h"
 #include <ArduinoJson.h>
@@ -84,6 +93,89 @@ static void initBrownoutSafeMode(esp_reset_reason_t rr) {
   }
 }
 
+// v5.29.1 (FW-04): série de reinícios anormais (panic/watchdog) com menos de 3 min de uso.
+uint8_t                  g_crashStreak = 0;
+std::atomic<uint32_t>    g_heapMinUptimeS{0};
+static volatile bool     s_crashSafeModeActive  = false;
+static volatile uint32_t s_crashSafeModeUntilMs = 0;
+static bool              s_crashStreakCleared   = false;
+
+void initCrashLoopGuard() {
+  esp_reset_reason_t rr = esp_reset_reason();
+  bool abnormal = (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT ||
+                   rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT);
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;
+  uint8_t streak = p.isKey(K_CRASH_STREAK) ? p.getUChar(K_CRASH_STREAK, 0) : 0;
+  uint8_t next = crashloop::nextStreak(streak, abnormal);
+  if (next != streak) p.putUChar(K_CRASH_STREAK, next);
+  p.end();
+  g_crashStreak = next;
+  if (crashloop::safeModeOn(next, CRASH_LOOP_THRESHOLD)) {
+    s_crashSafeModeUntilMs = msNow() + CRASH_SAFE_MODE_DURATION_MS;
+    s_crashSafeModeActive = true;
+    LOGE("[CRASH-LOOP][SAFE-MODE] %u reinícios anormais seguidos (último: %s): LIGAR bloqueado por %lu min. "
+         "Wi-Fi, MQTT, telemetria e OTA continuam para diagnóstico.",
+         static_cast<unsigned>(next), resetReasonName(rr),
+         static_cast<unsigned long>(CRASH_SAFE_MODE_DURATION_MS / 60000UL));
+  } else if (next > 0) {
+    LOGW("[CRASH-LOOP] Série de reinícios anormais=%u (limite=%u; zera com %lu min de uso).",
+         static_cast<unsigned>(next), static_cast<unsigned>(CRASH_LOOP_THRESHOLD),
+         static_cast<unsigned long>(CRASH_STREAK_CLEAR_MS / 60000UL));
+  }
+}
+
+bool crashSafeModeActive() {
+  if (!s_crashSafeModeActive) return false;
+  if (timeReached(msNow(), s_crashSafeModeUntilMs)) {
+    s_crashSafeModeActive = false;
+    return false;
+  }
+  return true;
+}
+
+static void crashLoopTick(uint32_t nowMs) {
+  if (s_crashSafeModeActive && timeReached(nowMs, s_crashSafeModeUntilMs)) {
+    s_crashSafeModeActive = false;
+    LOGW("[CRASH-LOOP][SAFE-MODE] Modo seguro expirou (30 min estável); LIGAR liberado.");
+  }
+  if (s_crashStreakCleared || g_crashStreak == 0) return;
+  if (!timeReached(nowMs, CRASH_STREAK_CLEAR_MS)) return;
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;
+  if (p.isKey(K_CRASH_STREAK)) p.remove(K_CRASH_STREAK);
+  p.end();
+  s_crashStreakCleared = true;
+  LOGI("[CRASH-LOOP] Série de reinícios anormais zerada (%lu min de uso sem travar).",
+       static_cast<unsigned long>(CRASH_STREAK_CLEAR_MS / 60000UL));
+  g_crashStreak = 0;
+}
+
+void heapMinWatchTick(const char* where) {
+  static std::atomic<uint32_t> s_logged{0};
+  uint32_t cur = static_cast<uint32_t>(esp_get_minimum_free_heap_size());
+  uint32_t last = s_logged.load();
+  if (!heapwatch::shouldLogNewMin(last, cur, HEAP_MIN_LOG_STEP_BYTES)) return;
+  if (!s_logged.compare_exchange_strong(last, cur)) return;  // outra task acabou de registrar
+  uint32_t up = static_cast<uint32_t>(msNow() / 1000UL);
+  g_heapMinUptimeS.store(up ? up : 1U);
+  bool valveOn = false;
+  uint32_t offAt = 0;
+  valveReadStateAtomic(valveOn, offAt);
+  if (last == 0) {
+    LOGI("[MEM] Mínimo de RAM desde o boot: %lu B (uptime=%lus, em %s).",
+         static_cast<unsigned long>(cur), static_cast<unsigned long>(up), where ? where : "-");
+    return;
+  }
+  LOGW("[MEM] NOVO MÍNIMO de RAM: %lu B (antes %lu B) | uptime=%lus | ponto=%s | livre=%lu B | maior bloco=%lu B "
+       "| wifi=%d mqtt=%d ota=%d sd=%d valvula=%d",
+       static_cast<unsigned long>(cur), static_cast<unsigned long>(last), static_cast<unsigned long>(up),
+       where ? where : "-", static_cast<unsigned long>(esp_get_free_heap_size()),
+       static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
+       g_wifiConnected ? 1 : 0, g_mqttConnected ? 1 : 0, g_otaInProgress ? 1 : 0, g_sdOk ? 1 : 0,
+       valveOn ? 1 : 0);
+}
+
 bool powerSafeModeActive() {
   if (!s_powerSafeModeActive) return false;
   if (timeReached(msNow(), s_powerSafeModeUntilMs)) {
@@ -94,6 +186,7 @@ bool powerSafeModeActive() {
 }
 
 void powerStabilityTick(uint32_t nowMs) {
+  crashLoopTick(nowMs);  // v5.29.1 (FW-04)
   if (s_powerSafeModeActive && timeReached(nowMs, s_powerSafeModeUntilMs)) {
     s_powerSafeModeActive = false;
     LOGW("[POWER][SAFE-MODE] Modo seguro expirou; comandos ON liberados.");
@@ -232,8 +325,8 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   doc["telemetry_id"] = tid;
 
   JsonObject s = doc.createNestedObject("sensors");
-  s["air_temp"] = d.air_temp;
-  s["air_humidity"] = d.air_hum;
+  teljson::setFixed2(s, "air_temp", d.air_temp);       // v5.29.1: "27.31" (era "27.30999947")
+  teljson::setFixed2(s, "air_humidity", d.air_hum);
   s["soil_moisture"] = d.soil_moisture;
   s["soil_raw"] = d.soil_raw;
   s["soil_fault"] = d.soil_fault;
@@ -241,7 +334,7 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   s["rain_raw"] = d.rain_raw;
   s["rain_pct"] = d.rain_pct;
   s["rain_detected"] = d.rain_detected;
-  s["uv_index"] = d.uv_index;
+  teljson::setFixed2(s, "uv_index", d.uv_index);
 
   const char* tsSourceSnapshot = "rtc";
   if (lockSem(tsMutex, 10)) {
@@ -324,6 +417,21 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["sd_boot_try"] = g_sdBootAttempts;
   sys["heap_min"] = static_cast<uint32_t>(esp_get_minimum_free_heap_size());
   sys["heap_blk"] = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  // v5.29.1 (FW-MEM-3): quando (segundos de uso) o mínimo de RAM aconteceu
+  if (g_heapMinUptimeS.load() > 0) sys["heap_min_up"] = g_heapMinUptimeS.load();
+  // v5.29.1 (FW-02): barramento I2C (só quando houve problema, para não gastar a linha)
+  if (g_i2cErrors.load() > 0) sys["i2c_err"] = g_i2cErrors.load();
+  if (g_i2cRecoveries.load() > 0) sys["i2c_rec"] = g_i2cRecoveries.load();
+  // v5.29.1 (FW-04): modo seguro ativo (energia e/ou travamentos) e série de travamentos
+  {
+    bool pw = powerSafeModeActive();
+    bool cr = crashSafeModeActive();
+    if (pw || cr) {
+      sys["safe"] = (pw && cr) ? "power+crash" : (pw ? "power" : "crash");
+      sys["health"] = "alert";
+    }
+    if (g_crashStreak > 0) sys["crash_streak"] = g_crashStreak;
+  }
 
   sys["valve_state"] = d.sampled_valve_state;
   if (d.sampled_valve_state == 1) {
@@ -352,6 +460,21 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   if (doc.overflowed()) {
     LOGE("[JSON] StaticJsonDocument estourou capacidade em buildTelemetryJson!");
     return false;
+  }
+
+  // v5.29.1 (FW-JSON-1): a linha inteira vai para a fila do cartão (máx. PENDING_LINE_MAX).
+  // Se passar, tira contadores de diagnóstico em vez de perder a leitura.
+  {
+    size_t maxLen = (outSz > 0 && outSz - 1 < PENDING_LINE_MAX) ? outSz - 1 : PENDING_LINE_MAX;
+    uint8_t trimmed = teljson::trimToFit(doc, maxLen);
+    if (trimmed > 0) {
+      sys["tel_trim"] = trimmed;
+      static uint32_t s_trimLogs = 0;
+      if (s_trimLogs++ < 5) {
+        LOGW("[JSON] Telemetria passou do limite da linha (%u B): %u campo(s) de diagnóstico omitidos (sys.tel_trim).",
+             static_cast<unsigned>(maxLen), static_cast<unsigned>(trimmed));
+      }
+    }
   }
 
   size_t needed = measureJson(doc) + 1;

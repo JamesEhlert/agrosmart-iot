@@ -5,6 +5,14 @@
  * RESPONSÁVEL: James Rafael Ehlert Reinard
  * REVISÃO: 2026-11-24 UTC (v5.27.0)
  * PROPÓSITO: Implementação da taskDisplay protegida por i2cMutex.
+ * CHANGELOG 2026-12-07 (v5.29.1):
+ * - FW-I2C-3: ao LIGAR o painel, o barramento fica reservado por 100 ms (OLED_ON_SETTLE_MS,
+ *   datasheet do SSD1306) para a bomba de carga estabilizar antes de RTC/AHT/OLED voltarem a
+ *   conversar (06/12: Error 263 6x ao ligar pelo botão).
+ * - FW-02: sondagem do barramento a cada volta (i2cHealthTick, no máximo 1 a cada 2 s) e,
+ *   depois de uma recuperação, reenvia o estado do painel (begin() o deixa aceso).
+ * - Tela 1 mostra "MODO SEGURO" quando o LIGAR está bloqueado (energia ou travamentos).
+ * - FW-01 conferido: a task já está no watchdog desde a v5.27.0 (esp_task_wdt_add + reset).
  * CHANGELOG 2026-11-24 (v5.27.0):
  * - Energia do painel (DISPLAYON/OFF) segue o padrão da NVS, o botão e o app
  *   (services/local_controls). Desligado: nada é desenhado (menos tráfego I2C).
@@ -19,6 +27,7 @@
 #include "config/system_types.h"
 #include "core/valve_controller.h"
 #include "hal/oled_display.h"
+#include "hal/i2c_bus.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sd_telemetry_wal.h"
 #include "hal/sensor_drivers.h"
@@ -48,11 +57,19 @@ void taskDisplay(void* pvParameters) {
 #endif
   int screen = 0;
   bool panelOn = true;  // display.begin() deixa o painel ligado
+  uint32_t i2cGenSeen = g_i2cGeneration.load();  // v5.29.1: recuperação reacende o painel
 
   for (;;) {
 #ifdef ESP32
     esp_task_wdt_reset();
 #endif
+    i2cHealthTick("display");  // v5.29.1 (FW-02)
+    uint32_t gen = g_i2cGeneration.load();
+    if (gen != i2cGenSeen) {  // begin() da recuperação acendeu o painel: sincroniza o estado
+      i2cGenSeen = gen;
+      panelOn = true;
+      screen = 0;
+    }
     // v5.27.0: energia do painel. OTA sempre mostra o progresso.
     bool wantOn = g_otaInProgress || localDisplayShouldBeOn();
     if (wantOn != panelOn && lockSem(i2cMutex, I2C_MUTEX_WAIT_MS)) {
@@ -61,6 +78,7 @@ void taskDisplay(void* pvParameters) {
         display.display();
       }
       display.ssd1306_command(wantOn ? SSD1306_DISPLAYON : SSD1306_DISPLAYOFF);
+      if (wantOn) vTaskDelay(pdMS_TO_TICKS(OLED_ON_SETTLE_MS));  // v5.29.1 (FW-I2C-3)
       unlockSem(i2cMutex);
       panelOn = wantOn;
       if (panelOn) screen = 0;
@@ -121,6 +139,9 @@ void taskDisplay(void* pvParameters) {
             display.printf("SD:   %s\n", g_sdOk ? "OK" : "ERRO");
             display.printf("PEND: %lu B\n", static_cast<unsigned long>(pendingBytesCached));
             display.printf("VALV: %s\n", valveOn ? "ON" : "OFF");
+            if (crashSafeModeActive() || powerSafeModeActive()) {
+              display.print("MODO SEGURO");  // v5.29.1: LIGAR bloqueado
+            }
             break;
           case 1:
             display.setTextSize(2);

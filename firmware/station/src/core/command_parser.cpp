@@ -8,6 +8,9 @@
  *            com isolamento do canal dedicado `ack_receipt`, verificação de assinatura
  *            ECDSA P-256 + anti-downgrade estrito + bloqueio `ota_badver` para OTA,
  *            allowlist S3, tombstone de cancelamento OFF e atomicidade RAM/NVS.
+ * CHANGELOG 2026-12-07 (v5.29.1):
+ * - FW-04: LIGAR recusado no modo seguro por reinícios anormais (station_unstable /
+ *   crash_loop_safe_mode), logo depois da regra do modo seguro de energia.
  * CHANGELOG 2026-11-24 (v5.27.0):
  * - `command_id` com prefixo `loc-` é recusado: o prefixo é exclusivo dos botões físicos.
  * - `config` aceita `display_mode`/`display_minutes`/`btn_irrig_min` (sem misturar com
@@ -511,6 +514,14 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
         LOGW("[INTERLOCK] Comando ON recusado localmente: modo seguro de energia ativo (brownouts=%u)!",
              static_cast<unsigned>(g_brownoutStreak));
         enqueueAck(cmdLocal, "failed", "on", duration, "power_unstable", "brownout_safe_mode");
+        return;
+      }
+
+      // v5.29.1 (FW-04): reinícios anormais em série -> não energiza o relé por 30 min
+      if (crashSafeModeActive()) {
+        LOGW("[INTERLOCK] Comando ON recusado localmente: modo seguro por reinícios anormais (série=%u)!",
+             static_cast<unsigned>(g_crashStreak));
+        enqueueAck(cmdLocal, "failed", "on", duration, "station_unstable", "crash_loop_safe_mode");
         return;
       }
 

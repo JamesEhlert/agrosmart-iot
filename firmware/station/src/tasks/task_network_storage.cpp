@@ -6,6 +6,9 @@
  * REVISÃO: 2026-12-06 UTC (v5.28.0)
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
+ * CHANGELOG 2026-12-07 (v5.29.1):
+ * - FW-MEM-3: heapMinWatchTick() no laço (logo depois de sdTryReinit) e logo depois de
+ *   conectar o MQTT (pico do handshake TLS): cada novo mínimo de RAM vai para o log com o ponto.
  * CHANGELOG 2026-12-06 (v5.28.1):
  * - Amostra só sai da fila de RAM quando há onde guardá-la (cartão montado ou MQTT conectado);
  *   se a gravação falhar e não der para enviar, volta para a frente da fila em vez de descartar
@@ -315,6 +318,7 @@ void taskNetworkStorage(void* pvParameters) {
     // reconexão ou OTA pode falhar). Se não puder reiniciar agora, tenta de novo em 5 min.
     if (timeReached(msNow(), lastMemCheckMs + MEM_GUARD_CHECK_EVERY_MS)) {
       lastMemCheckMs = msNow();
+      heapMinWatchTick("net_loop");  // v5.29.1 (FW-MEM-3); logo depois de sdTryReinit
       uint32_t blk = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
       if (blk >= MEM_GUARD_BLOCK_MIN) {
         if (memLowSinceMs != 0) LOGI("[MEM-GUARD] Maior bloco livre voltou a %lu B.", static_cast<unsigned long>(blk));
@@ -380,6 +384,7 @@ void taskNetworkStorage(void* pvParameters) {
                    static_cast<unsigned>(client.getBufferSize()),
                    static_cast<unsigned long>(esp_get_free_heap_size()));
 
+              heapMinWatchTick("mqtt_connect");  // v5.29.1 (FW-MEM-3): pico do handshake TLS
               otaOnMqttConnected();
               birthConfirmed = publishPresenceOnline("birth");
               lastPresenceHeartbeatMs = msNow();

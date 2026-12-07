@@ -6,6 +6,10 @@
  * REVISÃO: 2026-11-21 UTC
  * PROPÓSITO: Implementação da taskSensors (AHTX0, solo capacitivo, chuva, luz, UV,
  *            preservação de cadência entre reboots e polling de despertar de 250ms).
+ * CHANGELOG 2026-12-07 (v5.29.1):
+ * - FW-I2C-2: AHT lido por hal/i2c_bus com prazo (a biblioteca podia esperar para sempre
+ *   segurando o i2cMutex até o watchdog reiniciar a placa). Mesmos valores e contadores.
+ * - FW-02: sondagem do barramento I2C a cada ciclo (i2cHealthTick).
  * CHANGELOG 2026-11-21 (v5.23.2):
  * - Preserva o tempo restante até a próxima coleta após reboot via `g_lastTelemetryTs`
  *   (evitando coletas extras que anulavam intervalos de 15/30 min em campo).
@@ -22,6 +26,7 @@
 #include "core/time_math.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
+#include "hal/i2c_bus.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
 #include "services/diagnostics_service.h"
@@ -132,22 +137,21 @@ void taskSensors(void* pvParameters) {
     persistSeqIfNeeded(false);
 
     if (lockSem(i2cMutex, I2C_MUTEX_WAIT_MS)) {
-      sensors_event_t h, t;
-      if (g_ahtOk && aht.getEvent(&h, &t)) {
-        data.air_temp = roundf(t.temperature * 100.0f) / 100.0f;
-        data.air_hum = roundf(h.relative_humidity * 100.0f) / 100.0f;
+      // v5.29.1 (FW-I2C-2): mesma lógica de antes, com leitura/reinício do AHT COM PRAZO
+      float tC = 0.0f, rh = 0.0f;
+      if (g_ahtOk && ahtReadLocked(tC, rh)) {
+        data.air_temp = roundf(tC * 100.0f) / 100.0f;
+        data.air_hum = roundf(rh * 100.0f) / 100.0f;
       } else {
-        if (aht.begin()) {
-          g_ahtOk = true;
-        } else {
-          g_ahtOk = false;
-        }
+        g_ahtOk = ahtBeginLocked();
         data.air_temp = 0.0f;
         data.air_hum = 0.0f;
         g_sensorErrAHT++;
       }
       unlockSem(i2cMutex);
     }
+    i2cHealthTick("sensors");  // v5.29.1 (FW-02)
+    heapMinWatchTick("sensors");  // v5.29.1 (FW-MEM-3)
 
     int rawSolo = readAdcFiltered(PIN_SOLO);
     data.soil_raw = rawSolo;

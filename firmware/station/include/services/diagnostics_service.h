@@ -63,6 +63,21 @@ bool powerSafeModeActive();
  */
 void powerStabilityTick(uint32_t nowMs);
 
+// v5.29.1 (FW-04): modo seguro por reinícios anormais em série (panic/watchdog)
+extern uint8_t g_crashStreak;
+/** Logo no início do setup(): conta o reinício anormal e, na 3ª vez seguida, liga o modo seguro. */
+void initCrashLoopGuard();
+/** true enquanto o modo seguro por travamentos estiver ativo (LIGAR recusado). */
+bool crashSafeModeActive();
+
+// v5.29.1 (FW-MEM-3): segundos de uso em que o mínimo histórico de RAM foi visto (0 = ainda não)
+extern std::atomic<uint32_t> g_heapMinUptimeS;
+/**
+ * Registra no log (com o ponto do código e o estado da estação) cada vez que o mínimo
+ * histórico de RAM cai pelo menos HEAP_MIN_LOG_STEP_BYTES. Pode ser chamada de qualquer task.
+ */
+void heapMinWatchTick(const char* where);
+
 /**
  * Constrói os cinco tópicos MQTT exclusivos desta estação usando o THINGNAME.
  */

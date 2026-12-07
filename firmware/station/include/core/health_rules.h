@@ -1,0 +1,120 @@
+#pragma once
+/**
+ * ===================================================================================
+ * PROJETO: AgroSmart Precision IoT V5
+ * ARQUIVO: firmware/include/core/health_rules.h
+ * REVISÃO: 2026-12-07 UTC (v5.29.1)
+ * PROPÓSITO: Regras puras (sem hardware, testadas no PC) do supervisor de saúde:
+ *   - i2chealth : quando recuperar o barramento I2C (FW-02);
+ *   - crashloop : série de reinícios anormais -> modo seguro (FW-04);
+ *   - heapwatch : quando registrar um novo mínimo histórico de RAM (FW-MEM-3);
+ *   - aht       : conversão dos 6 bytes do AHT10/AHT20 (mesma fórmula da Adafruit 2.0.5).
+ * ===================================================================================
+ */
+#include <stdint.h>
+
+namespace i2chealth {
+
+// Uma "sondagem" pergunta a cada aparelho que respondeu no boot (OLED 0x3C, RTC 0x68,
+// AHT 0x38) se ele ainda está no barramento. Falha = NENHUM deles respondeu.
+struct State {
+  uint16_t consecFails = 0;       // sondagens seguidas com falha
+  uint32_t firstFailMs = 0;       // instante da 1ª falha da série atual
+  uint32_t lastRecoveryMs = 0;    // instante da última recuperação
+  uint16_t failedRecoveries = 0;  // recuperações seguidas que não resolveram
+};
+
+// Espera entre recuperações que não resolveram: minGap, 2x, 4x... até maxGap.
+inline uint32_t backoffMs(uint16_t failedRecoveries, uint32_t minGapMs, uint32_t maxGapMs) {
+  uint32_t gap = minGapMs;
+  for (uint16_t i = 1; i < failedRecoveries && gap < maxGapMs; i++) {
+    gap = (gap > maxGapMs / 2U) ? maxGapMs : gap * 2U;
+  }
+  return gap > maxGapMs ? maxGapMs : gap;
+}
+
+// Registra o resultado de uma sondagem. Devolve true se é hora de recuperar o barramento:
+// `failsToRecover` falhas seguidas OU falhando há `stuckMs`, respeitando a espera entre
+// recuperações (evita martelar um barramento que precisa de intervenção física).
+inline bool onProbe(State& s, bool ok, uint32_t nowMs, uint16_t failsToRecover,
+                    uint32_t stuckMs, uint32_t minGapMs, uint32_t maxGapMs) {
+  if (ok) {
+    s.consecFails = 0;
+    s.firstFailMs = 0;
+    s.failedRecoveries = 0;
+    return false;
+  }
+  if (s.consecFails == 0) s.firstFailMs = nowMs;
+  if (s.consecFails < 0xFFFFU) s.consecFails++;
+  bool due = (s.consecFails >= failsToRecover) ||
+             (static_cast<uint32_t>(nowMs - s.firstFailMs) >= stuckMs);
+  if (!due) return false;
+  if (s.lastRecoveryMs != 0 &&
+      static_cast<uint32_t>(nowMs - s.lastRecoveryMs) < backoffMs(s.failedRecoveries, minGapMs, maxGapMs)) {
+    return false;
+  }
+  return true;
+}
+
+inline void onRecovery(State& s, uint32_t nowMs, bool busOkAfter) {
+  s.lastRecoveryMs = (nowMs == 0) ? 1U : nowMs;
+  if (busOkAfter) {
+    s.consecFails = 0;
+    s.firstFailMs = 0;
+    s.failedRecoveries = 0;
+  } else if (s.failedRecoveries < 0xFFFFU) {
+    s.failedRecoveries++;
+  }
+}
+
+}  // namespace i2chealth
+
+namespace crashloop {
+
+// Reinício anormal = travamento (panic) ou cão de guarda (watchdog). Queda de energia
+// (brownout) tem a sua própria série (modo seguro de energia, v5.25.0). Reinício pedido pelo
+// próprio firmware (OTA, reinício controlado) e ligar na tomada não contam.
+inline uint8_t nextStreak(uint8_t streak, bool abnormalReset) {
+  if (!abnormalReset) return streak;  // só o tempo estável (3 min) zera a série
+  return streak < 255U ? static_cast<uint8_t>(streak + 1U) : streak;
+}
+
+inline bool safeModeOn(uint8_t streak, uint8_t threshold) {
+  return threshold > 0 && streak >= threshold;
+}
+
+}  // namespace crashloop
+
+namespace heapwatch {
+
+// Registrar só quando o mínimo cair pelo menos `stepBytes` abaixo do último registrado
+// (o 1º valor do boot sempre é registrado). Evita uma linha de log por byte.
+inline bool shouldLogNewMin(uint32_t lastLogged, uint32_t curMin, uint32_t stepBytes) {
+  if (lastLogged == 0) return true;
+  return curMin + stepBytes <= lastLogged;
+}
+
+}  // namespace heapwatch
+
+namespace aht {
+
+static constexpr uint8_t STATUS_BUSY = 0x80;
+static constexpr uint8_t STATUS_CALIBRATED = 0x08;
+
+// Mesma conversão de Adafruit_AHTX0::getEvent (2.0.5): 20 bits de umidade e 20 de temperatura.
+inline void convert(const uint8_t d[6], float& tempC, float& humPct) {
+  uint32_t h = d[1];
+  h <<= 8;
+  h |= d[2];
+  h <<= 4;
+  h |= static_cast<uint32_t>(d[3] >> 4);
+  humPct = (static_cast<float>(h) * 100) / 0x100000;
+  uint32_t t = d[3] & 0x0FU;
+  t <<= 8;
+  t |= d[4];
+  t <<= 8;
+  t |= d[5];
+  tempC = (static_cast<float>(t) * 200 / 0x100000) - 50;
+}
+
+}  // namespace aht

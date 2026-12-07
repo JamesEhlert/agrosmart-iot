@@ -7,6 +7,13 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-07 (v5.29.1):
+ * - Fallback FW_VERSION "5.29.1".
+ * - FW-02: I2C_HEALTH_*, I2C_RECOVER_* (recuperação do barramento I2C sem reiniciar a placa).
+ * - FW-I2C-2: AHT_WAIT_TIMEOUT_MS (leitura do AHT com prazo; a biblioteca esperava para sempre).
+ * - FW-I2C-3: OLED_ON_SETTLE_MS (bomba de carga do OLED estabiliza com o barramento reservado).
+ * - FW-04: CRASH_LOOP_* e chave NVS K_CRASH_STREAK (3 travamentos seguidos -> modo seguro 30 min).
+ * - FW-MEM-3: HEAP_MIN_LOG_STEP_BYTES (log de cada novo mínimo histórico de RAM).
  * CHANGELOG 2026-12-07 (v5.29.0):
  * - Fallback FW_VERSION "5.29.0".
  * - FW-OTA-4: OTA_RESUME_* (download retomável com Range, esperando a rede até o prazo da URL).
@@ -65,7 +72,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.29.0"
+  #define FW_VERSION "5.29.1"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -141,6 +148,12 @@ static constexpr uint8_t  VALVE_GUARD_TRIP_STALL         = 2;
 static constexpr uint8_t  POWER_SAFE_MODE_BROWNOUT_THRESHOLD = 3;                 // 3 brownouts seguidos ativam o modo seguro
 static constexpr uint32_t POWER_SAFE_MODE_DURATION_MS        = 30UL * 60UL * 1000UL; // ON bloqueado por 30 min
 static constexpr uint32_t POWER_BROWNOUT_STREAK_CLEAR_MS     = 60UL * 60UL * 1000UL; // 60 min estável zera a série
+// v5.29.1 (FW-04): travamento (panic) ou watchdog 3 vezes seguidas, cada boot com menos de
+// 3 min de uso -> modo seguro por 30 min: LIGAR recusado (remoto e botão), válvula fechada;
+// Wi-Fi, MQTT, telemetria e OTA continuam (diagnóstico e correção remota).
+static constexpr uint8_t  CRASH_LOOP_THRESHOLD        = 3;
+static constexpr uint32_t CRASH_STREAK_CLEAR_MS       = 3UL * 60UL * 1000UL;   // 3 min de uso zera a série
+static constexpr uint32_t CRASH_SAFE_MODE_DURATION_MS = 30UL * 60UL * 1000UL;  // 30 min
 
 // ===================================================================================
 // RATE LIMITING E CACHE DE IDEMPOTÊNCIA DE COMANDOS MQTT
@@ -193,6 +206,17 @@ static constexpr float    UV_MIN_NOISE_FLOOR        = 0.2f;
 // ===================================================================================
 static constexpr uint32_t OLED_SWITCH_MS      = 2000UL;
 static constexpr uint32_t I2C_MUTEX_WAIT_MS   = 200UL;
+// v5.29.1 (FW-02): saúde do barramento. Sondagem = só o endereço de cada aparelho do boot.
+static constexpr uint32_t I2C_HEALTH_CHECK_EVERY_MS = 2000UL;    // no máximo 1 sondagem a cada 2 s
+static constexpr uint16_t I2C_RECOVER_AFTER_FAILS   = 5;         // 5 sondagens seguidas sem resposta...
+static constexpr uint32_t I2C_RECOVER_STUCK_MS      = 30000UL;   // ...ou falhando há 30 s
+static constexpr uint32_t I2C_RECOVER_MIN_GAP_MS    = 60000UL;   // se não resolveu: 1 min, 2, 4...
+static constexpr uint32_t I2C_RECOVER_MAX_GAP_MS    = 600000UL;  // ...até 10 min entre tentativas
+// v5.29.1 (FW-I2C-2): o AHT mede em ~80 ms; prazo para "ocupado" sair (antes: sem prazo).
+static constexpr uint32_t AHT_WAIT_TIMEOUT_MS       = 250UL;
+// v5.29.1 (FW-I2C-3): o datasheet do SSD1306 pede 100 ms depois de ligar o painel (bomba de
+// carga). Visto em 06/12: Error 263 (timeout) 6x ao ligar o display pelo botão.
+static constexpr uint32_t OLED_ON_SETTLE_MS         = 100UL;
 
 // v5.27.0: botões físicos (GPIO27 display, GPIO25 irrigação; ligam ao GND, pull-up interno)
 static constexpr uint32_t BTN_POLL_MS                  = 20UL;      // ciclo da task dos botões
@@ -248,6 +272,8 @@ static constexpr uint32_t MEM_GUARD_HOLD_MS            = 300000UL;   // ...abaix
 static constexpr uint32_t MEM_GUARD_CHECK_EVERY_MS     = 10000UL;
 static constexpr uint32_t NET_MQTT_STUCK_REBOOT_MS     = 1800000UL;  // Wi-Fi bom e MQTT caído por 30 min
 static constexpr uint32_t RB_GUARD_MAX_PER_24H         = 3;
+// v5.29.1 (FW-MEM-3): log (e sys.heap_min_up) a cada novo mínimo histórico de RAM >= 1 KB abaixo.
+static constexpr uint32_t HEAP_MIN_LOG_STEP_BYTES      = 1024UL;
 
 static constexpr uint32_t SEQ_PERSIST_EVERY = 10;
 static constexpr uint32_t OFF_PERSIST_EVERY = 20;
@@ -319,3 +345,4 @@ static constexpr const char* K_OTA_BOOTJOB  = "ota_bootjob";  // v5.28.1: job OT
 static constexpr const char* K_RB_WHY       = "rb_why";       // v5.29.0: motivo do último reinício controlado
 static constexpr const char* K_RB_HIST      = "rb_hist";      // v5.29.0: horários (epoch) dos últimos reinícios controlados
 static constexpr const char* K_BO_STREAK    = "bo_streak";
+static constexpr const char* K_CRASH_STREAK = "crash_streak";  // v5.29.1 (FW-04)

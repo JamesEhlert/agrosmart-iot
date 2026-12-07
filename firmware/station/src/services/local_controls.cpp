@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/local_controls.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-24 UTC (v5.27.0)
+ * REVISÃO: 2026-12-07 UTC (v5.29.1: botão de irrigação respeita o modo seguro por
+ *          reinícios anormais, como já respeitava o de energia)
+ * REVISÃO ANTERIOR: 2026-11-24 UTC (v5.27.0)
  * PROPÓSITO: Botões físicos (display GPIO27, irrigação GPIO25), energia do display e
  *            eventos locais rastreáveis (`loc-...`) no outbox durável de ACK.
  *            A lógica de tempo (anti-repique, segurar, travado) e o modelo do display
@@ -135,6 +137,11 @@ static void localValveOn() {
   if (powerSafeModeActive()) {
     LOGW("[LOCAL][IRRIG] LIGAR recusado: modo seguro de energia.");
     enqueueAck(id, "failed", "on", duration, "power_unstable", "brownout_safe_mode");
+    return;
+  }
+  if (crashSafeModeActive()) {  // v5.29.1 (FW-04)
+    LOGW("[LOCAL][IRRIG] LIGAR recusado: modo seguro por reinícios anormais.");
+    enqueueAck(id, "failed", "on", duration, "station_unstable", "crash_loop_safe_mode");
     return;
   }
   if (g_valveGuardTripReason.load() != 0) {

@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/mqtt_link.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-24 UTC (v5.26.0, Fase 4.0-E)
+ * REVISÃO: 2026-12-07 UTC (v5.29.1: FW-14b, log do TLS sem o falso "PADLOCK")
+ * REVISÃO ANTERIOR: 2026-11-24 UTC (v5.26.0, Fase 4.0-E)
  * PROPÓSITO: Implementação do transporte MQTT mTLS, presença com session_seq e
  *            reenvio periódico de ACKs duráveis até confirmação (ack_receipt).
  * v5.26.0: ordem de envio (DESLIGAR primeiro), contabilidade para abandono de ACK
@@ -66,8 +67,15 @@ template <typename ClientT>
 static void logTlsLastError_impl(ClientT& c, std::true_type) {
   char buf[256] = {0};
   int err = c.lastError(buf, sizeof(buf));
-  if (err != 0 || buf[0] != '\0') {
+  // v5.29.1 (FW-14b): erro real do mbedTLS/socket é NEGATIVO. Valor positivo é o número do
+  // socket da última conexão que DEU CERTO (start_ssl_client devolve o fd no sucesso e o
+  // WiFiClientSecure guarda em _lastError; no ESP-IDF 4.4 os sockets começam em 48, que o
+  // mbedtls_strerror traduz como "PADLOCK - Input data should be aligned"). Numa falha de DNS
+  // seguinte esse valor velho aparecia como erro. Agora só o negativo vira aviso.
+  if (err < 0) {
     LOGW("[TLS] lastError=%d msg=%s", err, buf);
+  } else if (err > 0) {
+    LOGD("[TLS] sem erro TLS novo (último socket=%d; a falha foi antes do handshake: DNS/rede)", err);
   }
 }
 
