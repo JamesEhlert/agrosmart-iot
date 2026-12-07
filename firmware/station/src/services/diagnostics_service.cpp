@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/diagnostics_service.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Bloco 2 — F4.2 Tópico ack_receipt)
- * REVISÃO: 2026-12-07 UTC (v5.29.1: modo seguro por reinícios em série (FW-04); sys.i2c_err,
+ * REVISÃO: 2026-12-07 UTC (v5.30.0: sys.sd_free_mb, sd_used_pct, hist_days, hist_del, aht_frozen;
+ *          v5.29.1: modo seguro por reinícios em série (FW-04); sys.i2c_err,
  *          i2c_rec, heap_min_up, safe, crash_streak; sensores com 2 casas e corte de campos de
  *          diagnóstico se a linha passar do limite do cartão (FW-JSON-1);
  *          v5.28.1: sys.sd_repair, sd_lost, sd_vfail, sd_boot_try, heap_min, heap_blk;
@@ -432,6 +433,20 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
     }
     if (g_crashStreak > 0) sys["crash_streak"] = g_crashStreak;
   }
+  // v5.30.0 (SD-6): uso do cartão e histórico guardado
+  if (g_sdSpaceKnown.load()) {
+    sys["sd_free_mb"] = g_sdFreeMb.load();
+    sys["sd_used_pct"] = g_sdUsedPct.load();
+  }
+  {
+    int32_t od = g_histOldestDay.load();
+    if (od >= 0 && isValidEpoch(d.timestamp)) {
+      int32_t today = static_cast<int32_t>(d.timestamp / 86400UL);
+      if (today >= od) sys["hist_days"] = today - od + 1;
+    }
+  }
+  if (g_histDeleted.load() > 0) sys["hist_del"] = g_histDeleted.load();
+  if (g_ahtFrozen.load()) sys["aht_frozen"] = 1;  // v5.30.0 (FW-07)
 
   sys["valve_state"] = d.sampled_valve_state;
   if (d.sampled_valve_state == 1) {

@@ -6,6 +6,21 @@
  * REVISÃO: 2026-12-06 UTC
  * PROPÓSITO: Implementação da fila persistente WAL no MicroSD (/queue) protegida por
  *            sdMutex, envio Store-and-Forward e esvaziamento seguro antes de reboot.
+ * CHANGELOG 2026-12-07 (v5.30.0) - cartão sem surpresa:
+ * - SD-5: o teto da fila deixa de ser fixo em 16 MB (~4 dias sem internet a 1,36 KB/30 s) e
+ *   cresce enquanto sobrar QUEUE_FREE_RESERVE_BYTES livre no cartão, até QUEUE_MAX_BYTES_HARD
+ *   (64 MB, ~16 dias). Sem medida do cartão: o teto antigo (16 MB). Bateu no teto: pede uma
+ *   limpeza urgente do histórico (a fila vale mais que o histórico CSV, que já está na nuvem).
+ * - SD-2: sdHousekeepingRun() apaga dias do /historico mais velhos que HIST_RETENTION_DAYS (180)
+ *   ou, com o cartão abaixo de HIST_MIN_FREE_PCT (20%) livre, os mais antigos primeiro; nunca o
+ *   dia de hoje, nunca sem relógio válido, nunca /queue nem /historico/sem_data; no máximo
+ *   SD_HK_MAX_DELETES_PER_PASS por rodada (continua 15 s depois); pastas vazias saem.
+ * - SD-6: uso do cartão (sys.sd_free_mb, sys.sd_used_pct) a cada 10 min e dias de histórico
+ *   guardados (sys.hist_days), dias apagados (sys.hist_del).
+ * - Pedido urgente com intervalo mínimo (15 s depois de apagar algo, 60 s se nada saiu): com a
+ *   fila cheia e nada para apagar, as recusas não viram um laço de medidas no cartão.
+ * - Relógio inválido: nada é apagado; o aviso sai uma vez por episódio.
+ * - Log [SD][HIST] quando apaga e um resumo ("Verificação") na primeira rodada de cada boot.
  * CHANGELOG 2026-12-06 (v5.28.1):
  * - Montagem no boot com novas tentativas (sdInitBoot) e auto-recuperação a cada 5 s nos 2
  *   primeiros minutos: o cartão falhava sempre na 1a montagem (f_mount (3)) e só voltava aos 30 s.
@@ -38,6 +53,7 @@
 #include "hal/sd_telemetry_wal.h"
 #include "config/board_pins.h"
 #include "core/sd_layout.h"
+#include "core/sd_space.h"
 #include "core/time_math.h"
 #include "hal/nvs_store.h"
 #include "hal/rtc_time_service.h"
@@ -68,6 +84,22 @@ std::atomic<uint32_t> g_csvErrors{0};
 std::atomic<uint32_t> g_sdDeleteErrors{0};
 std::atomic<uint32_t> g_sdTornTails{0};
 std::atomic<uint32_t> g_queueFullRejects{0};
+// v5.30.0 (SD-2/SD-5/SD-6): espaço do cartão e limpeza do histórico
+std::atomic<uint32_t> g_sdFreeMb{0};
+std::atomic<uint32_t> g_sdUsedPct{0};
+std::atomic<bool>     g_sdSpaceKnown{false};
+std::atomic<uint32_t> g_histDeleted{0};
+std::atomic<int32_t>  g_histOldestDay{-1};
+static uint64_t       s_sdTotalBytes = 0;   // protegidos pelo sdMutex
+static uint64_t       s_sdFreeBytes = 0;
+static uint64_t       s_queueAtRefresh = 0;
+static uint32_t       s_hkUrgentNotBeforeMs = 0;  // intervalo mínimo entre limpezas "urgentes"
+static bool           s_hkClockWarned = false;
+static bool           s_hkSummaryLogged = false;  // resumo uma vez por boot  // tamanho da fila no instante da medida do espaço
+static bool           s_sdStatsOk = false;
+static uint32_t       s_spaceNextMs = 0;
+static uint32_t       s_hkNextMs = SD_HK_FIRST_DELAY_MS;
+static std::atomic<bool> s_hkUrgent{false};
 uint32_t              g_histMigrated = 0;
 // v5.28.1
 std::atomic<uint32_t> g_sdAppendRepairs{0};  // linhas da fila regravadas a partir da RAM
@@ -633,6 +665,9 @@ bool sdInit() {
     if (!ok) ok = sdBeginWithFreq(SD_SPI_FREQ_FALLBACK);
     g_sdOk = ok;
     g_queueBytesDirty.store(true);
+    s_sdStatsOk = false;      // v5.30.0: cartão (re)montado: mede o espaço de novo
+    g_sdSpaceKnown.store(false);
+    s_spaceNextMs = 0;
     unlockSem(sdMutex);
 
     // v5.28.0: o CSV do dia é criado (com cabeçalho) na primeira linha, em /historico.
@@ -725,11 +760,18 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
     ? sdQueueComputeTotalBytesLocked()
     : g_cachedQueueBytes.load();
 
-  if (currentQueueBytes + len + 1 > QUEUE_MAX_BYTES) {
+  // v5.30.0 (SD-5): teto que cresce com o espaço livre (antes: 16 MB fixos). A folga é a da
+  // última medida, somada ao tamanho da fila NAQUELE instante (o que a fila cresceu depois já
+  // saiu da folga).
+  const uint64_t queueCap = sdspace::queueCapBytes(s_sdStatsOk, s_sdFreeBytes, s_queueAtRefresh,
+                                                   QUEUE_FREE_RESERVE_BYTES, QUEUE_MAX_BYTES_HARD,
+                                                   QUEUE_MAX_BYTES);
+  if (static_cast<uint64_t>(currentQueueBytes) + len + 1 > queueCap) {
     // v5.28.0: quem descarta de fato (o chamador) conta em telemetry_dropped; aqui só a recusa.
     g_queueFullRejects++;
-    LOGE("[SD][QUEUE] Fila excedeu limite (%lu bytes, recusas=%lu).",
-         static_cast<unsigned long>(QUEUE_MAX_BYTES),
+    s_hkUrgent.store(true);  // v5.30.0: abre espaço apagando o histórico mais antigo
+    LOGE("[SD][QUEUE] Fila no teto (%lu de %lu bytes, recusas=%lu): pedindo limpeza urgente do histórico.",
+         static_cast<unsigned long>(currentQueueBytes), static_cast<unsigned long>(queueCap),
          static_cast<unsigned long>(g_queueFullRejects.load()));
     unlockSem(sdMutex);
     return false;
@@ -1360,4 +1402,187 @@ uint32_t sdMigrateLegacyCsv(uint32_t budgetMs) {
          static_cast<unsigned long>(failed), static_cast<unsigned long>(msNow() - t0));
   }
   return moved;
+}
+
+// ======================================================================================
+// v5.30.0 (SD-2/SD-5/SD-6): ESPAÇO DO CARTÃO E LIMPEZA DO HISTÓRICO
+// ======================================================================================
+
+static bool sdRefreshSpaceLocked() {
+  uint64_t total = SD.totalBytes();
+  uint64_t used = SD.usedBytes();
+  if (total == 0 || used > total) {
+    s_sdStatsOk = false;
+    g_sdSpaceKnown.store(false);
+    return false;
+  }
+  s_sdTotalBytes = total;
+  s_sdFreeBytes = total - used;
+  s_queueAtRefresh = g_queueBytesDirty.load() ? sdQueueComputeTotalBytesLocked() : g_cachedQueueBytes.load();
+  s_sdStatsOk = true;
+  g_sdFreeMb.store(static_cast<uint32_t>(s_sdFreeBytes / sdspace::MB));
+  g_sdUsedPct.store(static_cast<uint32_t>((used * 100ULL) / total));
+  g_sdSpaceKnown.store(true);
+  return true;
+}
+
+// Pedido urgente (fila no teto ou pouco espaço) só vale depois do intervalo mínimo: sem isso, com a
+// fila cheia e nada para apagar, cada gravação recusada faria uma nova rodada no cartão.
+static bool hkUrgentReady(uint32_t now) {
+  return s_hkUrgent.load() && timeReached(now, s_hkUrgentNotBeforeMs);
+}
+bool sdHousekeepingDue() {
+  if (!g_sdOk) return false;
+  uint32_t now = msNow();
+  return hkUrgentReady(now) || timeReached(now, s_hkNextMs) || timeReached(now, s_spaceNextMs);
+}
+
+struct HistEntry { int key; char name[40]; };
+
+// Lista os filhos de `dir` aceitos por `accept` (que devolve a chave de ordenação), em ordem crescente.
+static int histListLocked(const char* dir, bool wantDir, int (*accept)(const char*), HistEntry* out, int maxN) {
+  File d = SD.open(dir);
+  if (!d || !d.isDirectory()) { if (d) d.close(); return -1; }
+  int n = 0;
+  for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+    const char* base = baseNameOf(f.name());
+    bool isDir = f.isDirectory();
+    int key = (isDir == wantDir) ? accept(base) : -1;
+    if (key >= 0 && n < maxN) {
+      out[n].key = key;
+      snprintf(out[n].name, sizeof(out[n].name), "%s", base);
+      n++;
+    }
+    f.close();
+  }
+  d.close();
+  for (int i = 1; i < n; i++) {  // inserção: poucos itens (anos, meses, dias)
+    HistEntry k = out[i];
+    int j = i - 1;
+    while (j >= 0 && out[j].key > k.key) { out[j + 1] = out[j]; j--; }
+    out[j + 1] = k;
+  }
+  return n;
+}
+static int acceptYear(const char* b) { int y; return sdspace::parseYearDir(b, y) ? y : -1; }
+static int acceptMonth(const char* b) { int m; return sdspace::parseMonthDir(b, m) ? m : -1; }
+static int acceptDay(const char* b) {
+  int y, m, d;
+  return sdspace::parseHistoryDayName(b, y, m, d) ? static_cast<int>(sdspace::daysFromCivil(y, m, d)) : -1;
+}
+
+static bool sdDirEmptyLocked(const char* path) {
+  File d = SD.open(path);
+  if (!d) return false;
+  File c = d.openNextFile();
+  bool empty = !c;
+  if (c) c.close();
+  d.close();
+  return empty;
+}
+
+// Uma rodada. Devolve true se ainda há trabalho (parou pelo limite de apagamentos).
+static bool sdHistoryPurgePassLocked(int32_t today, uint32_t& deleted, const char*& why) {
+  static HistEntry years[20], months[12], days[40];
+  int32_t oldestKept = -1;
+  bool more = false, stop = false;
+  int ny = histListLocked(sdlayout::HIST_ROOT, true, acceptYear, years, 20);
+  for (int iy = 0; iy < ny && !stop; iy++) {
+    char ypath[64];
+    snprintf(ypath, sizeof(ypath), "%s/%s", sdlayout::HIST_ROOT, years[iy].name);
+    int nm = histListLocked(ypath, true, acceptMonth, months, 12);
+    for (int im = 0; im < nm && !stop; im++) {
+      char mpath[112];
+      snprintf(mpath, sizeof(mpath), "%s/%s", ypath, months[im].name);
+      int nd = histListLocked(mpath, false, acceptDay, days, 40);
+      for (int id = 0; id < nd; id++) {
+        bool spaceLow = sdspace::lowSpace(s_sdFreeBytes, s_sdTotalBytes, HIST_MIN_FREE_PCT);
+        if (!sdspace::historyDayShouldGo(days[id].key, today, HIST_RETENTION_DAYS, spaceLow)) {
+          oldestKept = days[id].key;  // ordem crescente: os próximos são mais novos
+          stop = true;
+          break;
+        }
+        if (deleted >= SD_HK_MAX_DELETES_PER_PASS) { more = true; stop = true; break; }
+        char fpath[160];
+        snprintf(fpath, sizeof(fpath), "%s/%s", mpath, days[id].name);
+        uint32_t sz = 0;
+        { File f = SD.open(fpath, FILE_READ); if (f) { sz = static_cast<uint32_t>(f.size()); f.close(); } }
+        if (sdRemoveVerifiedLocked(fpath)) {
+          deleted++;
+          g_histDeleted++;
+          s_sdFreeBytes += sz;
+          why = spaceLow ? "espaco" : "idade";
+        } else {
+          g_sdDeleteErrors++;
+          more = true; stop = true;  // tenta de novo na próxima rodada
+          break;
+        }
+      }
+      if (sdDirEmptyLocked(mpath)) SD.rmdir(mpath);
+    }
+    if (sdDirEmptyLocked(ypath)) SD.rmdir(ypath);
+  }
+  if (!more) g_histOldestDay.store(oldestKept);
+  return more;
+}
+
+void sdHousekeepingRun(uint32_t nowEpoch, bool allowWork) {
+  if (!g_sdOk) return;
+  uint32_t now = msNow();
+  bool spaceDue = timeReached(now, s_spaceNextMs);
+  bool hkDue = hkUrgentReady(now) || timeReached(now, s_hkNextMs);
+  if (!spaceDue && !hkDue) return;
+  if (!lockSem(sdMutex, 500)) return;  // cartão ocupado: fica para a próxima volta
+  if (spaceDue || hkDue) {
+    sdRefreshSpaceLocked();
+    s_spaceNextMs = now + SD_SPACE_REFRESH_MS;
+  }
+  if (hkDue && s_sdStatsOk && sdspace::lowSpace(s_sdFreeBytes, s_sdTotalBytes, HIST_MIN_FREE_PCT)) {
+    s_hkUrgent.store(true);
+  }
+  if (!hkDue) { unlockSem(sdMutex); return; }
+  if (!allowWork) {  // válvula aberta ou OTA: o cartão fica livre para o que importa agora
+    unlockSem(sdMutex);
+    s_hkNextMs = now + SD_HK_BUSY_RETRY_MS;
+    s_hkUrgentNotBeforeMs = now + SD_HK_BUSY_RETRY_MS;
+    return;
+  }
+  int32_t today = isValidEpoch(nowEpoch) ? static_cast<int32_t>(nowEpoch / 86400UL) : -1;
+  if (today < 0) {
+    unlockSem(sdMutex);
+    s_hkNextMs = now + SD_HK_BUSY_RETRY_MS;
+    s_hkUrgentNotBeforeMs = now + SD_HK_BUSY_RETRY_MS;
+    if (!s_hkClockWarned) {  // uma vez por episódio, não a cada minuto
+      s_hkClockWarned = true;
+      LOGW("[SD][HIST] Relógio sem hora válida: limpeza do histórico adiada (nada é apagado sem data).");
+    }
+    return;
+  }
+  s_hkClockWarned = false;
+  uint32_t deleted = 0;
+  const char* why = "-";
+  bool more = sdHistoryPurgePassLocked(today, deleted, why);
+  unlockSem(sdMutex);
+  bool stillLow = s_sdStatsOk && sdspace::lowSpace(s_sdFreeBytes, s_sdTotalBytes, HIST_MIN_FREE_PCT);
+  s_hkUrgent.store(more && stillLow);
+  s_hkNextMs = now + (more ? SD_HK_CONTINUE_MS : SD_HK_PERIOD_MS);
+  s_hkUrgentNotBeforeMs = now + (deleted > 0 ? SD_HK_CONTINUE_MS : SD_HK_BUSY_RETRY_MS);
+  if (deleted > 0 && lockSem(sdMutex, 500)) { sdRefreshSpaceLocked(); unlockSem(sdMutex); }
+  // Log quando apaga algo e, uma vez por boot, um resumo mesmo sem nada apagado (prova de que a
+  // rotina rodou e mostra o estado do cartão).
+  if (deleted > 0 || !s_hkSummaryLogged) {
+    s_hkSummaryLogged = true;
+    int32_t od = g_histOldestDay.load();
+    char since[16] = "-";
+    if (od >= 0) {
+      int oy = 0, om = 0, odd = 0;
+      sdlayout::civilFromEpoch(static_cast<uint32_t>(od) * 86400UL, oy, om, odd);
+      snprintf(since, sizeof(since), "%04d-%02d-%02d", oy, om, odd);
+    }
+    LOGI("[SD][HIST] %s: %lu dia(s) apagado(s) (motivo=%s) | livre %lu MB (%lu%% usado) | histórico desde %s | retenção %u dias, mínimo %u%% livre%s",
+         deleted > 0 ? "Limpeza" : "Verificação", static_cast<unsigned long>(deleted), why,
+         static_cast<unsigned long>(g_sdFreeMb.load()), static_cast<unsigned long>(g_sdUsedPct.load()),
+         since, static_cast<unsigned>(HIST_RETENTION_DAYS), static_cast<unsigned>(HIST_MIN_FREE_PCT),
+         more ? " | continua em 15 s" : "");
+  }
 }

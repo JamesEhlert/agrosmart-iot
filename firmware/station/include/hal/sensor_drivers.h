@@ -18,6 +18,7 @@
 #include "config/system_types.h"
 
 extern volatile bool g_ahtOk;
+extern std::atomic<bool> g_ahtFrozen;  // v5.30.0 (FW-07): temperatura e umidade idênticas por 6 h
 
 extern std::atomic<bool>     g_forceImmediateTelemetry;
 extern std::atomic<uint32_t> g_deferredTelemetryWakeAtMs;

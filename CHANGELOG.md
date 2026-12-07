@@ -14,6 +14,29 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.30.0] — 2026-12-07
+
+### Fixed
+- **Offline queue now lasts weeks, not ~4 days.** The microSD queue cap was a fixed 16 MB
+  (~3.9 MB of telemetry per day). It now grows while 8 MB stay free on the card, up to 64 MB
+  (~16 days), using the card usage and the queue size measured at the same instant; if the card
+  cannot be measured, the old 16 MB cap applies. Hitting the cap asks for an urgent history
+  cleanup: the queue matters more than the local CSV, which is already in the cloud.
+- A spurious `nvs_get_blob len fail` line on every clean boot (`isKey()` is now checked first).
+
+### Added
+- **History retention on the microSD card.** Every 6 hours, daily CSV files older than 180 days
+  are deleted; below 20% free space, the oldest days go first until 20% is free again. The current
+  day, the queue, undated files and unknown files are never touched, nothing is deleted without
+  a valid clock, and cleanup waits while the valve is open or an OTA is running. At most 40 files
+  per pass, empty month/year folders are removed, and urgent passes are rate-limited.
+- Card usage in telemetry: `sys.sd_free_mb`, `sys.sd_used_pct`, `sys.hist_days`, `sys.hist_del`
+  (trimmed first if a line would exceed 1,500 bytes).
+- **Frozen air sensor detection.** Identical temperature and humidity for 6 hours sets
+  `sys.aht_frozen=1` (100% humidity alone does not count).
+- Host tests: 46 microSD tests (341 checks) and 26 health tests (108 checks); 13 deliberate
+  mutations were all caught.
+
 ## [PresenceToFirestore 5.29.0] — 2026-12-07
 
 ### Fixed

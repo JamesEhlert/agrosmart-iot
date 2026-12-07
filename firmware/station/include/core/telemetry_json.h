@@ -37,12 +37,13 @@ inline void setFixed2(JsonObject o, const char* key, float v) {
 
 // Do menos útil para o mais útil. Só diagnóstico; a estação continua com tudo na RAM/log.
 static const char* const TRIM_ORDER[] = {
-  "disp_evt_skip", "heap_min_up", "i2c_rec", "i2c_err", "crash_streak",
+  "disp_evt_skip", "hist_del", "hist_days", "heap_min_up", "i2c_rec", "i2c_err", "crash_streak",
   "ack_evicted", "ack_repaired", "ack_write_fail", "ack_besteffort", "ack_abandoned",
   "flood_rejects", "csv_err", "sd_del_err", "sd_torn", "q_full", "sd_repair", "sd_lost",
   "sd_vfail", "sd_boot_try", "corrupt_lines", "rain_interlocks", "ack_drops",
   "cmd_rejected", "nvs_free", "soil_dry", "soil_wet", "tele_int_ms", "btn_min", "btn_fault",
   "disp_left_s", "disp_def", "tel_resent", "pending_seg_r", "pending_seg_w", "pending_off",
+  "sd_used_pct",
 };
 static constexpr size_t TRIM_MARK_BYTES = 16;  // espaço para ,"tel_trim":NN
 

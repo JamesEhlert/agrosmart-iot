@@ -12,6 +12,7 @@
 #include "services/logger.h"
 
 volatile bool g_ahtOk = false;
+std::atomic<bool> g_ahtFrozen{false};  // v5.30.0 (FW-07)
 
 std::atomic<bool>     g_forceImmediateTelemetry{false};
 std::atomic<uint32_t> g_deferredTelemetryWakeAtMs{0};

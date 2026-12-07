@@ -3,12 +3,13 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/health_rules.h
- * REVISÃO: 2026-12-07 UTC (v5.29.1)
+ * REVISÃO: 2026-12-07 UTC (v5.30.0: sensorwatch / FW-07; v5.29.1: demais regras)
  * PROPÓSITO: Regras puras (sem hardware, testadas no PC) do supervisor de saúde:
  *   - i2chealth : quando recuperar o barramento I2C (FW-02);
  *   - crashloop : série de reinícios anormais -> modo seguro (FW-04);
  *   - heapwatch : quando registrar um novo mínimo histórico de RAM (FW-MEM-3);
- *   - aht       : conversão dos 6 bytes do AHT10/AHT20 (mesma fórmula da Adafruit 2.0.5).
+ *   - aht       : conversão dos 6 bytes do AHT10/AHT20 (mesma fórmula da Adafruit 2.0.5);
+ *   - sensorwatch: sensor de ar "congelado" (FW-07).
  * ===================================================================================
  */
 #include <stdint.h>
@@ -118,3 +119,27 @@ inline void convert(const uint8_t d[6], float& tempC, float& humPct) {
 }
 
 }  // namespace aht
+
+namespace sensorwatch {
+
+// FW-07: temperatura E umidade idênticas (já arredondadas a 2 casas) por `holdMs` seguidos =
+// sensor provavelmente travado. Umidade 100% sozinha NÃO conta (condensação, decisão do titular).
+// Leitura que falhou (já contada em aht_err) não mexe no estado.
+struct State {
+  float t = 0.0f, h = 0.0f;
+  uint32_t sinceMs = 0;
+  bool have = false;
+  bool frozen = false;
+};
+
+inline bool update(State& s, bool readOk, float t, float h, uint32_t nowMs, uint32_t holdMs) {
+  if (!readOk) return s.frozen;
+  if (!s.have || t != s.t || h != s.h) {
+    s.t = t; s.h = h; s.sinceMs = nowMs; s.have = true; s.frozen = false;
+    return false;
+  }
+  if (static_cast<uint32_t>(nowMs - s.sinceMs) >= holdMs) s.frozen = true;
+  return s.frozen;
+}
+
+}  // namespace sensorwatch

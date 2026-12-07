@@ -6,6 +6,9 @@
  * REVISÃO: 2026-11-21 UTC
  * PROPÓSITO: Implementação da taskSensors (AHTX0, solo capacitivo, chuva, luz, UV,
  *            preservação de cadência entre reboots e polling de despertar de 250ms).
+ * CHANGELOG 2026-12-07 (v5.30.0):
+ * - FW-07: aviso de sensor de ar travado (temperatura e umidade idênticas por 6 h; 100% de
+ *   umidade sozinho não conta). Só registra (sys.aht_frozen), não muda a leitura.
  * CHANGELOG 2026-12-07 (v5.29.1):
  * - FW-I2C-2: AHT lido por hal/i2c_bus com prazo (a biblioteca podia esperar para sempre
  *   segurando o i2cMutex até o watchdog reiniciar a placa). Mesmos valores e contadores.
@@ -26,6 +29,7 @@
 #include "core/time_math.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
+#include "core/health_rules.h"
 #include "hal/i2c_bus.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
@@ -142,6 +146,17 @@ void taskSensors(void* pvParameters) {
       if (g_ahtOk && ahtReadLocked(tC, rh)) {
         data.air_temp = roundf(tC * 100.0f) / 100.0f;
         data.air_hum = roundf(rh * 100.0f) / 100.0f;
+        // v5.30.0 (FW-07): avisa uma vez quando trava e quando volta
+        static sensorwatch::State s_frozen;
+        bool was = g_ahtFrozen.load();
+        bool now = sensorwatch::update(s_frozen, true, data.air_temp, data.air_hum, msNow(), AHT_FROZEN_HOLD_MS);
+        g_ahtFrozen.store(now);
+        if (now && !was) {
+          LOGW("[AHT] Temperatura e umidade idênticas há %lu h (%.2fC / %.2f%%): sensor possivelmente travado.",
+               static_cast<unsigned long>(AHT_FROZEN_HOLD_MS / 3600000UL), data.air_temp, data.air_hum);
+        } else if (!now && was) {
+          LOGI("[AHT] Sensor voltou a variar.");
+        }
       } else {
         g_ahtOk = ahtBeginLocked();
         data.air_temp = 0.0f;

@@ -52,6 +52,17 @@ extern uint32_t              g_sdBootAttempts;    // sys.sd_boot_try
 extern uint32_t              g_telConfirmMs;      // janela de confirmação (0 = confirma na hora)
 extern std::atomic<uint32_t> g_telResent;         // sys.tel_resent (linhas devolvidas para reenvio)
 extern std::atomic<uint32_t> g_telInflightLines;  // sys.tel_unconf (enviadas, ainda sem confirmação)
+// v5.30.0 (SD-2/SD-5/SD-6): espaço do cartão e limpeza do histórico
+extern std::atomic<uint32_t> g_sdFreeMb;          // sys.sd_free_mb
+extern std::atomic<uint32_t> g_sdUsedPct;         // sys.sd_used_pct
+extern std::atomic<bool>     g_sdSpaceKnown;      // a medida acima vale
+extern std::atomic<uint32_t> g_histDeleted;       // sys.hist_del (dias apagados desde o boot)
+extern std::atomic<int32_t>  g_histOldestDay;     // dia (desde 1970) mais antigo guardado; -1 = não sabe
+/** v5.30.0: true quando há medida de espaço ou limpeza a fazer (barato; chame antes do Run). */
+bool sdHousekeepingDue();
+/** v5.30.0: mede o espaço e, se for a hora, apaga histórico antigo (SD-2). `allowWork` = válvula
+ *  fechada e sem OTA. Nunca toca em /queue. Pega o sdMutex sozinho. */
+void sdHousekeepingRun(uint32_t nowEpoch, bool allowWork);
 
 /** Resultado de uma leitura da fila (v5.28.0): erro nunca é confundido com fim. */
 enum SdReadResult : uint8_t {

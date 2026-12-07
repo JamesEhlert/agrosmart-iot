@@ -6,6 +6,9 @@
  * REVISÃO: 2026-12-06 UTC (v5.28.0)
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
+ * CHANGELOG 2026-12-07 (v5.30.0):
+ * - SD-2/SD-6: sdHousekeepingRun() no laço (espaço do cartão a cada 10 min; limpeza do histórico
+ *   a cada 6 h, só com a válvula fechada e sem OTA).
  * CHANGELOG 2026-12-07 (v5.29.1):
  * - FW-MEM-3: heapMinWatchTick() no laço (logo depois de sdTryReinit) e logo depois de
  *   conectar o MQTT (pico do handshake TLS): cada novo mínimo de RAM vai para o log com o ponto.
@@ -312,6 +315,14 @@ void taskNetworkStorage(void* pvParameters) {
     }
 
     sdTryReinit();
+
+    // v5.30.0 (SD-2/SD-6): espaço do cartão e limpeza do histórico (sdHousekeepingDue é barato)
+    if (sdHousekeepingDue()) {
+      bool hkValveOn = false;
+      uint32_t hkOff = 0;
+      valveReadStateAtomic(hkValveOn, hkOff);
+      sdHousekeepingRun(epochNow(), !hkValveOn && !g_otaInProgress);
+    }
 
     // v5.29.0 (FW-MEM-1): memória fragmentada. Maior bloco livre abaixo de 16 KB por 5 min
     // seguidos = reinício controlado (o TLS precisa de blocos contíguos; abaixo disso a próxima

@@ -7,6 +7,12 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-07 (v5.30.0):
+ * - Fallback FW_VERSION "5.30.0".
+ * - SD-5: QUEUE_MAX_BYTES (16 MB) vira o teto SEM medida do cartão; com medida, a fila cresce até
+ *   QUEUE_MAX_BYTES_HARD (64 MB) mantendo QUEUE_FREE_RESERVE_BYTES (8 MB) livres.
+ * - SD-2/SD-6: HIST_RETENTION_DAYS (180), HIST_MIN_FREE_PCT (20), SD_HK_*, SD_SPACE_REFRESH_MS.
+ * - FW-07: AHT_FROZEN_HOLD_MS (6 h com temperatura e umidade idênticas = sensor travado).
  * CHANGELOG 2026-12-07 (v5.29.1):
  * - Fallback FW_VERSION "5.29.1".
  * - FW-02: I2C_HEALTH_*, I2C_RECOVER_* (recuperação do barramento I2C sem reiniciar a placa).
@@ -72,7 +78,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.29.1"
+  #define FW_VERSION "5.30.0"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -214,6 +220,8 @@ static constexpr uint32_t I2C_RECOVER_MIN_GAP_MS    = 60000UL;   // se não reso
 static constexpr uint32_t I2C_RECOVER_MAX_GAP_MS    = 600000UL;  // ...até 10 min entre tentativas
 // v5.29.1 (FW-I2C-2): o AHT mede em ~80 ms; prazo para "ocupado" sair (antes: sem prazo).
 static constexpr uint32_t AHT_WAIT_TIMEOUT_MS       = 250UL;
+// v5.30.0 (FW-07): temperatura E umidade idênticas por 6 h = sensor de ar provavelmente travado
+static constexpr uint32_t AHT_FROZEN_HOLD_MS        = 6UL * 3600UL * 1000UL;
 // v5.29.1 (FW-I2C-3): o datasheet do SSD1306 pede 100 ms depois de ligar o painel (bomba de
 // carga). Visto em 06/12: Error 263 (timeout) 6x ao ligar o display pelo botão.
 static constexpr uint32_t OLED_ON_SETTLE_MS         = 100UL;
@@ -240,7 +248,20 @@ static constexpr const char* PENDING_TMP_FILENAME      = "/pending_telemetry.tmp
 static constexpr const char* PENDING_BAK_FILENAME      = "/pending_telemetry.bak";
 static constexpr const char* QUEUE_DIR                 = "/queue";
 static constexpr uint32_t QUEUE_SEGMENT_MAX_BYTES      = 256UL * 1024UL;         // 256 KB por segmento
-static constexpr uint32_t QUEUE_MAX_BYTES              = 16UL * 1024UL * 1024UL; // 16 MB cap (protege wear leveling do SD)
+static constexpr uint32_t QUEUE_MAX_BYTES              = 16UL * 1024UL * 1024UL; // teto SEM medida do cartão (v5.30.0)
+// v5.30.0 (SD-5): com o espaço medido, a fila cresce até 64 MB (~16 dias sem internet a 1,36 KB/30 s)
+// deixando sempre 8 MB livres. Antes: 16 MB fixos = ~4 dias, depois disso as leituras novas se perdiam.
+static constexpr uint64_t QUEUE_MAX_BYTES_HARD         = 64ULL * 1024ULL * 1024ULL;
+static constexpr uint64_t QUEUE_FREE_RESERVE_BYTES     = 8ULL * 1024ULL * 1024ULL;
+// v5.30.0 (SD-2/SD-6): histórico CSV (/historico) com prazo e espaço do cartão na telemetria
+static constexpr uint32_t HIST_RETENTION_DAYS          = 180;
+static constexpr uint32_t HIST_MIN_FREE_PCT            = 20;
+static constexpr uint32_t SD_HK_FIRST_DELAY_MS         = 120000UL;   // 1ª limpeza 2 min depois do boot
+static constexpr uint32_t SD_HK_PERIOD_MS              = 21600000UL; // depois, a cada 6 h
+static constexpr uint32_t SD_HK_CONTINUE_MS            = 15000UL;    // rodada incompleta: continua em 15 s
+static constexpr uint32_t SD_HK_BUSY_RETRY_MS          = 60000UL;    // válvula aberta/OTA/sem hora: 1 min
+static constexpr uint32_t SD_HK_MAX_DELETES_PER_PASS   = 40;         // dias apagados por rodada (no máximo)
+static constexpr uint32_t SD_SPACE_REFRESH_MS          = 600000UL;   // mede o espaço a cada 10 min
 static constexpr size_t   PENDING_LINE_MAX             = 1500;
 static constexpr uint32_t SD_REINIT_COOLDOWN_MS        = 30000UL;
 // v5.28.1: o cartão falhava SEMPRE na 1a montagem do boot (f_mount (3)) e só voltava 30 s depois.

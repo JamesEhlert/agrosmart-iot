@@ -229,7 +229,8 @@ uint32_t g_rbCount24h = 0;
 
 static void rbReadHist(Preferences& p, uint32_t* hist) {
   for (uint32_t i = 0; i < RB_GUARD_MAX_PER_24H; i++) hist[i] = 0;
-  if (p.getBytesLength(K_RB_HIST) == sizeof(uint32_t) * RB_GUARD_MAX_PER_24H) {
+  // v5.30.0 (FW-LOG-1): isKey antes; sem ele o core imprime "nvs_get_blob len fail: rb_hist NOT_FOUND"
+  if (p.isKey(K_RB_HIST) && p.getBytesLength(K_RB_HIST) == sizeof(uint32_t) * RB_GUARD_MAX_PER_24H) {
     p.getBytes(K_RB_HIST, hist, sizeof(uint32_t) * RB_GUARD_MAX_PER_24H);
   }
 }
