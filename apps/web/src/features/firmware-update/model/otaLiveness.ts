@@ -1,5 +1,6 @@
 /**
- * ARQUIVO: src/features/firmware-update/model/otaLiveness.ts — v5.60.0 (2026-12-06 UTC)
+ * ARQUIVO: src/features/firmware-update/model/otaLiveness.ts — v5.61.0 (2026-12-07 UTC)
+ * v5.61.0: prontidão da estação para OTA (`otaStationReadiness`) e trava de envio.
  * OTA "em andamento" COM PRAZO. Antes, `ota_status.in_progress` sem resposta da estação deixava
  * o painel girando para sempre na etapa 1 e travava a válvula na tela (caso real de 06/12: o
  * pedido foi enviado enquanto a estação reiniciava; a mensagem MQTT se perdeu e nunca chegou o
@@ -74,3 +75,47 @@ export function isOtaEffectivelyActive(o: OtaLike | null | undefined, nowMs: num
 export function otaPhaseStep(phase: OtaPhase): number {
   return phase === 'request' ? 1 : phase === 'download' ? 2 : phase === 'reboot' ? 3 : 0;
 }
+
+// =====================================================================================
+// v5.61.0 (WEB-49): prontidão da estação para receber um OTA. Mesma regra da SendCommand
+// v5.39.0 (que recusa com 409 `ota_station_offline`/`ota_station_starting`): o site só
+// habilita o botão quando o servidor também aceitaria. Caso real de 06/12: o pedido saiu
+// 26 s depois de a estação voltar de um reinício e se perdeu no reinício seguinte.
+// =====================================================================================
+export const OTA_READY_BIRTH_GRACE_MS = 30_000;
+export const OTA_READY_MIN_UPTIME_MS = 30_000;
+
+export interface OtaReadiness {
+  ready: boolean;
+  reason: 'offline' | 'starting' | null;
+  /** Quando (ms) a estação deve ficar pronta, se o motivo é "acabou de ligar". */
+  readyAtMs: number | null;
+}
+
+interface ReadinessInput {
+  isOnline: boolean;
+  connectionKind?: string | null;
+  connectionUpdatedAt?: Date | null;
+  uptimeMs?: number | null;
+}
+
+export function otaStationReadiness(d: ReadinessInput, nowMs: number): OtaReadiness {
+  if (!d.isOnline) return { ready: false, reason: 'offline', readyAtMs: null };
+  const upd = d.connectionUpdatedAt instanceof Date ? d.connectionUpdatedAt.getTime() : NaN;
+  if (!Number.isFinite(upd)) return { ready: true, reason: null, readyAtMs: null };
+  const age = Math.max(0, nowMs - upd);
+  let readyAt = 0;
+  if ((d.connectionKind ?? '').toLowerCase() === 'birth' && age < OTA_READY_BIRTH_GRACE_MS) {
+    readyAt = Math.max(readyAt, upd + OTA_READY_BIRTH_GRACE_MS);
+  }
+  if (typeof d.uptimeMs === 'number' && d.uptimeMs >= 0 && d.uptimeMs + age < OTA_READY_MIN_UPTIME_MS) {
+    readyAt = Math.max(readyAt, upd + (OTA_READY_MIN_UPTIME_MS - d.uptimeMs));
+  }
+  return readyAt > nowMs
+    ? { ready: false, reason: 'starting', readyAtMs: readyAt }
+    : { ready: true, reason: null, readyAtMs: null };
+}
+
+/** v5.61.0 (WEB-48): depois de um envio aceito, o botão fica travado por este tempo mesmo que o
+ *  Firestore ainda não tenha mostrado o pedido (evita o 2º clique "porque nada mudou"). */
+export const OTA_SEND_LOCK_MS = 20_000;

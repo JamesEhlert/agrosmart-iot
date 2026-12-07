@@ -121,6 +121,12 @@ export interface DeviceModel {
   lastIp: string | null;
   bootCount: number | null;
   resetReason: string | null;
+  /** v5.61.0: último sinal de presença (`connection.kind`: birth/heartbeat/lwt...). */
+  connectionKind?: string | null;
+  /** v5.61.0: quando a presença foi gravada (`connection.updatedAt`). */
+  connectionUpdatedAt?: Date | null;
+  /** v5.61.0: tempo ligado da placa no último sinal (`connection.uptime_ms`). */
+  uptimeMs?: number | null;
   otaStatus: DeviceOtaStatus;
   availableOta: DeviceAvailableOta;
   hasUpdateAvailable: boolean;

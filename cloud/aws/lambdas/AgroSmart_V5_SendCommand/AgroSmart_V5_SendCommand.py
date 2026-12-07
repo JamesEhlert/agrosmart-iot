@@ -4,9 +4,20 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-11-24T23:00:00Z (UTC)
-VERSAO: v5.38.0 — Configuração do display e do botão da estação (firmware 5.27.0)
+ULTIMA ATUALIZACAO: 2026-12-07T18:00:00Z (UTC)
+VERSAO: v5.39.0 — OTA só para estação pronta (online e estável há 30 s)
 =====================================================================================
+CHANGELOG v5.39.0 (2026-12-07, achado ACK-03/WEB-49 de 06/12):
+- Caso real: o 2º pedido de OTA de 06/12 foi publicado às 06:07:05.4Z e a estação caiu 0,6 s
+  depois (LWT 06:07:06.0Z, reset manual). A sessão MQTT da placa é limpa: o pedido se perdeu,
+  nunca houve `received`, e o painel ficou "pedido enviado" até o prazo de 5 min.
+- `action="ota"` agora só é aceita com a estação PRONTA (`_ota_station_not_ready`):
+  `online` = true e `connection.state` != offline; e, se o último sinal foi um `birth`,
+  pelo menos `OTA_READY_BIRTH_GRACE_SEC` (30 s) depois dele; e tempo ligado estimado
+  (`connection.uptime_ms` + idade do sinal) >= `OTA_READY_MIN_UPTIME_SEC` (30 s).
+  Recusa = HTTP 409 `reason=ota_station_offline|ota_station_starting` com `Retry-After`;
+  nada é gravado e nada é publicado. Os dois valores em 0 desligam a regra (sem novo deploy).
+- On/off, config e o resto do fluxo de OTA (anti-downgrade, travas, assinatura) inalterados.
 CHANGELOG v5.38.0 (2026-11-24, firmware 5.27.0):
 - `action="config"` aceita `display_mode` (on|off|default_on|default_off),
   `display_minutes` (1..120, obrigatório só com `on`) e `btn_irrig_min` (1..15).
@@ -204,7 +215,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.38.0",
+        "fw_backend": "v5.39.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -300,6 +311,9 @@ COMMAND_TTL_SECONDS = _env_int("COMMAND_TTL_SECONDS", 120, min_val=10)
 PENDING_RETRY_AFTER_SEC = _env_int("PENDING_RETRY_AFTER_SEC", 30, min_val=1)
 STALE_LOCK_GRACE_SEC = _env_int("STALE_LOCK_GRACE_SEC", 15, min_val=0)
 OTA_LOCK_TTL_SECONDS = _env_int("OTA_LOCK_TTL_SECONDS", 300, min_val=30)
+# v5.39.0: OTA só para estação pronta (pedido publicado durante um reinício se perde: MQTT limpo)
+OTA_READY_BIRTH_GRACE_SEC = _env_int("OTA_READY_BIRTH_GRACE_SEC", 30, min_val=0, max_val=600)
+OTA_READY_MIN_UPTIME_SEC = _env_int("OTA_READY_MIN_UPTIME_SEC", 30, min_val=0, max_val=600)
 CONFLICT_RETRY_AFTER_SEC = _env_int("CONFLICT_RETRY_AFTER_SEC", 30, min_val=1)
 
 # Limites físicos e de cota da sessão Demo (A2 + Fase 1B)
@@ -2494,6 +2508,53 @@ def _is_valve_lock_still_active(state: dict[str, Any], now_utc: datetime.datetim
     return True
 
 
+def _epoch_of(value: Any) -> Optional[float]:
+    """Epoch (s) de um número ou de um timestamp do Firestore; None se não der para saber."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    ts = getattr(value, "timestamp", None)
+    if callable(ts):
+        try:
+            return float(ts())
+        except Exception:
+            return None
+    return None
+
+
+def _ota_station_not_ready(
+    device_data: dict[str, Any], conn_map: dict[str, Any], now_epoch: int
+) -> Optional[Tuple[str, int]]:
+    """
+    v5.39.0: a estação está pronta para receber um OTA? Devolve (motivo, Retry-After em s)
+    se NÃO estiver, ou None. Na dúvida (campo ausente), não bloqueia: a regra só usa o que a
+    PresenceToFirestore já grava em `connection` e o `online` do documento.
+    """
+    if OTA_READY_BIRTH_GRACE_SEC <= 0 and OTA_READY_MIN_UPTIME_SEC <= 0:
+        return None
+    conn = conn_map if isinstance(conn_map, dict) else {}
+    state = str(conn.get("state") or "").strip().lower()
+    if device_data.get("online") is False or state == "offline":
+        return ("ota_station_offline", 60)
+    updated = _epoch_of(conn.get("updatedAt"))
+    age = max(0.0, float(now_epoch) - updated) if updated is not None else None
+    kind = str(conn.get("kind") or "").strip().lower()
+    if OTA_READY_BIRTH_GRACE_SEC > 0 and kind == "birth" and age is not None and age < OTA_READY_BIRTH_GRACE_SEC:
+        return ("ota_station_starting", int(OTA_READY_BIRTH_GRACE_SEC - age) + 1)
+    up_ms = conn.get("uptime_ms")
+    if (
+        OTA_READY_MIN_UPTIME_SEC > 0
+        and isinstance(up_ms, (int, float))
+        and not isinstance(up_ms, bool)
+        and age is not None
+    ):
+        est = float(up_ms) / 1000.0 + age
+        if est < OTA_READY_MIN_UPTIME_SEC:
+            return ("ota_station_starting", int(OTA_READY_MIN_UPTIME_SEC - est) + 1)
+    return None
+
+
 def _is_ota_lock_still_active(ota_status: dict[str, Any], now_epoch: int) -> bool:
     """
     Verifica se `ota_status.in_progress == True` ou `awaiting_reboot == True` ainda
@@ -2776,6 +2837,10 @@ def _execute_atomic_command_reservation(
                 return ("rejected", "ota_same_version", None, effective_issued_at, effective_expires_at, None)
             if target_tuple < current_tuple:
                 return ("rejected", "ota_downgrade_blocked", None, effective_issued_at, effective_expires_at, None)
+            # v5.39.0: estação pronta (online e estável); senão o pedido pode se perder no reinício
+            not_ready = _ota_station_not_ready(device_data, conn_map, now_epoch)
+            if not_ready is not None:
+                return ("rejected", f"{not_ready[0]}:{not_ready[1]}", None, effective_issued_at, effective_expires_at, None)
 
             if valve_locked:
                 locked_origin = str(state.get("valve_origin") or "manual")
@@ -3700,6 +3765,10 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
 
         if outcome == "rejected":
             reject_code = str(detail or "ota_rejected")
+            retry_after_ready = 0
+            if reject_code.startswith(("ota_station_offline:", "ota_station_starting:")):
+                reject_code, _, ra = reject_code.partition(":")
+                retry_after_ready = _safe_nonneg_int(ra, 30) or 30
             _log(
                 "WARN",
                 "ota_command_rejected",
@@ -3713,8 +3782,22 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
                 reject_msg = "A estação já está executando esta versão de firmware."
             elif reject_code == "ota_downgrade_blocked":
                 reject_msg = "Downgrade bloqueado: a versão alvo deve ser superior à versão instalada na estação."
+            elif reject_code == "ota_station_offline":
+                reject_msg = "A estação está offline. A atualização só é enviada com a estação conectada."
+            elif reject_code == "ota_station_starting":
+                reject_msg = (
+                    "A estação acabou de ligar ou reconectar. Aguarde alguns segundos até ela "
+                    "estabilizar e tente de novo."
+                )
             else:
                 reject_msg = "Solicitação OTA recusada pelas regras de segurança de versão."
+            if retry_after_ready > 0:
+                return build_response(
+                    409,
+                    {"message": reject_msg, "reason": reject_code, "retry_after_sec": retry_after_ready},
+                    event,
+                    extra_headers={"Retry-After": str(retry_after_ready)},
+                )
             return build_response(
                 409,
                 {"message": reject_msg, "reason": reject_code},

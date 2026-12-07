@@ -14,6 +14,21 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.61.0 + SendCommand 5.39.0 + Scheduler 5.30.0] — 2026-12-07
+
+### Fixed
+- **OTA requests are only sent to a ready station.** A lost request was traced to a command
+  published 0.6 s before the station rebooted (MQTT clean session). The API now rejects OTA with
+  HTTP 409 (`ota_station_offline` / `ota_station_starting`, with `Retry-After`) unless the station
+  is online, at least 30 s after its last `birth` and with at least 30 s of uptime. The web app
+  applies the same rule to the button and shows when it will be enabled.
+- **OTA requests without a station response no longer stay pending forever.** The scheduler
+  marks `pending` requests older than 120 s as `ota_not_delivered` and stalled ones older than
+  15 min as `ota_no_ack_timeout`, in a re-reading transaction that never overwrites a final
+  status; a late acknowledgement still wins.
+- The OTA button stays locked for 20 s after an accepted request, and an old failed request no
+  longer shows as an error when the target version is already installed (for example over USB).
+
 ## [fw 5.29.0] — 2026-12-07
 
 ### Fixed

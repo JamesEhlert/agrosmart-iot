@@ -118,8 +118,8 @@ describe('WEB-560 OTA com prazo', () => {
     }
   });
 
-  it('WEB-560-10 versão 5.60.0', () => {
+  it('WEB-560-10 versão 5.6x (5.60.0 ou posterior da mesma linha)', () => {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf-8'));
-    expect(pkg.version).toBe('5.60.0');
+    expect(pkg.version).toMatch(/^5\.6\d\.\d+$/);
   });
 });

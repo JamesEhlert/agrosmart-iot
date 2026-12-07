@@ -22,6 +22,7 @@ import type { ActivityLogModel } from '../../events/model/event.types';
 import { findConflicts } from '../../schedules/model/scheduleInsights';
 import { isFailedLog, isSecurityLog, isSkippedWateringLog, isUnconfirmedLog } from '../../events/model/logFilters';
 import { isOtaEffectivelyActive, isOtaStale } from '../../firmware-update/model/otaLiveness';
+import { isOtaSupersededByInstalledFw } from '../../devices/model/device.schema';
 
 export type NotificationSeverity = 'critical' | 'warning' | 'info' | 'success';
 
@@ -132,7 +133,10 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
     });
   }
   // v5.60.0: "em andamento" só dentro do prazo; vencido vira aviso de "sem resposta"
-  if (device.otaStatus && isOtaStale(device.otaStatus, nowMs)) {
+  // v5.61.0 (WEB-50): pedido antigo, mas a versão alvo já está instalada (ex.: cabo USB) -> sem aviso
+  const otaSuperseded =
+    !!device.otaStatus && isOtaSupersededByInstalledFw(device.otaStatus, device.currentFw, nowMs);
+  if (device.otaStatus && !otaSuperseded && isOtaStale(device.otaStatus, nowMs)) {
     out.push({
       id: `state:otastale:${device.otaStatus.lastCommandId ?? device.otaStatus.targetVersion ?? ''}`,
       severity: 'warning',

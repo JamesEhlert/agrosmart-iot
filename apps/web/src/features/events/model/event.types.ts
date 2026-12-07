@@ -348,6 +348,15 @@ export function translateEventReason(reason?: string | null): string {
       return 'Firmware recusado: release sem assinatura digital';
     case 'ota_downgrade_blocked':
       return 'Atualização recusada: versão mais antiga bloqueada (anti-downgrade)';
+    // v5.61.0: pedido OTA que a estação não recebeu ou não respondeu (Scheduler_Logic v5.30.0)
+    case 'ota_not_delivered':
+      return 'Atualização não entregue: a estação não recebeu o pedido (estava reiniciando ou sem conexão). Nada foi gravado.';
+    case 'ota_no_ack_timeout':
+      return 'Atualização sem resposta da estação dentro do prazo (a versão anterior continua instalada)';
+    case 'ota_station_offline':
+      return 'Atualização recusada: a estação estava offline';
+    case 'ota_station_starting':
+      return 'Atualização recusada: a estação tinha acabado de ligar ou reconectar';
     case 'ota_version_blocked':
       return 'Versão bloqueada na estação após falha anterior';
     case 'ota_selftest_timeout':

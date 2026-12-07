@@ -373,6 +373,13 @@ export function parseDeviceFromFirestore(
         ? Math.trunc(rawConn.boot_count)
         : null,
     resetReason: typeof rawConn.reset_reason === 'string' ? rawConn.reset_reason : null,
+    // v5.61.0: prontidão para OTA (mesma regra da SendCommand v5.39.0)
+    connectionKind: typeof rawConn.kind === 'string' ? rawConn.kind : null,
+    connectionUpdatedAt: parseFirestoreDate(rawConn.updatedAt),
+    uptimeMs:
+      typeof rawConn.uptime_ms === 'number' && Number.isFinite(rawConn.uptime_ms) && rawConn.uptime_ms >= 0
+        ? Math.trunc(rawConn.uptime_ms)
+        : null,
     otaStatus,
     availableOta,
     hasUpdateAvailable,
@@ -383,10 +390,18 @@ export function parseDeviceFromFirestore(
  * Calcula a etapa ativa (1..4) e o tom visual do Stepper de Atualização Remota OTA,
  * dando precedência aos estados em andamento sobre motivos de ciclos anteriores (OTA-1).
  */
-export function computeActiveOtaStep(device: Pick<DeviceModel, 'otaStatus'>, nowMs?: number): {
+export function computeActiveOtaStep(
+  device: Pick<DeviceModel, 'otaStatus'> & Partial<Pick<DeviceModel, 'currentFw'>>,
+  nowMs?: number,
+): {
   currentStep: number;
   stateTone: 'idle' | 'active' | 'success' | 'error';
 } {
+  // v5.61.0 (WEB-50): pedido antigo encerrado/sem resposta, mas a estação JÁ está na versão alvo
+  // (ex.: gravada pelo cabo USB) -> concluído, não erro.
+  if (isOtaSupersededByInstalledFw(device.otaStatus, device.currentFw ?? null, nowMs)) {
+    return { currentStep: 4, stateTone: 'success' };
+  }
   // v5.60.0: etapa "em andamento" com o prazo vencido = estação sem resposta (erro, não giro eterno)
   if (typeof nowMs === 'number' && isOtaStale(device.otaStatus, nowMs)) {
     const step = otaPhaseStep(otaPhase(device.otaStatus));
@@ -449,3 +464,22 @@ export function computeActiveOtaStep(device: Pick<DeviceModel, 'otaStatus'>, now
 
   return { currentStep: 0, stateTone: 'idle' };
 }
+
+/**
+ * v5.61.0 (WEB-50): o último pedido OTA terminou sem sucesso (falhou, não foi entregue ou ficou
+ * sem resposta), mas a estação já reporta uma versão igual ou mais nova que o alvo dele.
+ */
+export function isOtaSupersededByInstalledFw(
+  ota: DeviceModel['otaStatus'],
+  currentFw: string | null,
+  nowMs?: number,
+): boolean {
+  const target = (ota.targetVersion ?? '').trim().replace(/^[vV]/, '');
+  const fw = (currentFw ?? '').trim().replace(/^[vV]/, '');
+  if (!target || !fw || compareSemver(fw, target) < 0) return false;
+  const st = (ota.status ?? '').trim().toLowerCase();
+  const ended = st === 'failed' || st === 'error' || st === 'publish_failed' || st === 'unconfirmed';
+  const stale = typeof nowMs === 'number' && isOtaStale(ota, nowMs);
+  return ended || stale;
+}
+

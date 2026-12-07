@@ -9,6 +9,11 @@
  *            exibindo exclusivamente a release publicada no Firestore, com proteção
  *            anti-downgrade, selo de assinatura digital e confirmação prévia obrigatória.
  * CHANGELOG:
+ * - v5.61.0 (2026-12-07 UTC): botão "Atualizar" só com a estação PRONTA (online e estável há
+ *   30 s: mesma regra da SendCommand v5.39.0), com aviso de quando libera; trava de 20 s depois
+ *   de um envio aceito (WEB-48); erros 409 `ota_station_offline`/`ota_station_starting`
+ *   traduzidos; pedido antigo encerrado com a versão já instalada (ex.: cabo USB) aparece como
+ *   concluído, não como erro (WEB-50).
  * - v5.60.0 (2026-12-06 UTC): etapa sem resposta da estação deixa de girar para sempre.
  *   Usa o prazo do pedido (`expires_epoch`, 5 min) e 15 min por etapa depois disso
  *   (`model/otaLiveness.ts`): passado o prazo, mostra "Sem resposta", libera o botão e
@@ -44,8 +49,14 @@ import {
 import { ApiException } from '../../../shared/api/httpClient';
 import { compareSemver } from '../../../shared/lib/formatters';
 import { DeviceModel } from '../../devices/model/device.types';
-import { computeActiveOtaStep } from '../../devices/model/device.schema';
-import { isOtaEffectivelyActive, isOtaStale, otaDeadlineMs } from '../model/otaLiveness';
+import { computeActiveOtaStep, isOtaSupersededByInstalledFw } from '../../devices/model/device.schema';
+import {
+  isOtaEffectivelyActive,
+  isOtaStale,
+  otaDeadlineMs,
+  otaStationReadiness,
+  OTA_SEND_LOCK_MS,
+} from '../model/otaLiveness';
 import {
   generateClientCommandId,
   sendOtaUpdateCommand,
@@ -114,6 +125,12 @@ export function formatFriendlyOtaError(err: unknown): string {
       if (reason === 'ota_same_version') {
         return 'A estação já está executando esta versão de firmware.';
       }
+      if (reason === 'ota_station_offline') {
+        return 'A estação está offline. A atualização só é enviada com a estação conectada.';
+      }
+      if (reason === 'ota_station_starting') {
+        return 'A estação acabou de ligar ou reconectar. Aguarde alguns segundos e tente de novo.';
+      }
       if (reason === 'ota_current_version_unknown') {
         return 'Não foi possível confirmar a versão atual da estação. Aguarde a placa ficar online.';
       }
@@ -164,19 +181,25 @@ export function OtaExecutivePanel({
   }, [isConfirmOpen, isTriggering]);
 
   // v5.60.0: relógio só enquanto há etapa em andamento (para perceber o prazo vencido)
+  // v5.61.0: também enquanto a estação ainda não está pronta ou logo depois de um envio
   const otaFlagged = device.otaStatus.inProgress || device.otaStatus.awaitingReboot;
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [sentAtMs, setSentAtMs] = useState<number | null>(null);
+  const readiness = otaStationReadiness(device, nowMs);
+  const sendLocked = sentAtMs !== null && nowMs - sentAtMs < OTA_SEND_LOCK_MS;
+  const needsClock = otaFlagged || readiness.reason === 'starting' || sendLocked;
   useEffect(() => {
-    if (!otaFlagged) return;
+    if (!needsClock) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    const id = window.setInterval(() => setNowMs(Date.now()), otaFlagged ? 15_000 : 1_000);
     return () => window.clearInterval(id);
-  }, [otaFlagged, device.otaStatus.updatedAt, device.otaStatus.status]);
+  }, [needsClock, otaFlagged, device.otaStatus.updatedAt, device.otaStatus.status]);
 
   const otaStale = isOtaStale(device.otaStatus, nowMs);
   const otaDeadline = otaDeadlineMs(device.otaStatus);
   const { currentStep, stateTone } = computeActiveOtaStep(device, nowMs);
-  const isOtaBusy = isOtaEffectivelyActive(device.otaStatus, nowMs) || isTriggering;
+  const supersededByInstalled = isOtaSupersededByInstalledFw(device.otaStatus, device.currentFw, nowMs);
+  const isOtaBusy = isOtaEffectivelyActive(device.otaStatus, nowMs) || isTriggering || sendLocked;
   const fmtTime = (ms: number) =>
     new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
@@ -187,9 +210,20 @@ export function OtaExecutivePanel({
   const canStartOta =
     !disabled &&
     device.isOnline &&
+    readiness.ready &&
     !device.state.valveOpen &&
     !isOtaBusy &&
     upgradeEligible;
+  const fmtClock = (ms: number) =>
+    new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const readinessHint =
+    !disabled && upgradeEligible && !isOtaBusy && !readiness.ready
+      ? readiness.reason === 'offline'
+        ? 'A estação está offline: o botão libera quando ela voltar a se conectar.'
+        : `A estação acabou de ligar ou reconectar: o botão libera às ${
+            readiness.readyAtMs ? fmtClock(readiness.readyAtMs) : 'em instantes'
+          } (aguarda 30 s de conexão estável para o pedido não se perder).`
+      : null;
 
   const formattedFileSize = device.availableOta.fileSize
     ? `${(device.availableOta.fileSize / 1024).toFixed(1)} KB`
@@ -211,6 +245,7 @@ export function OtaExecutivePanel({
         commandId: cmdId,
       });
       setIsConfirmOpen(false);
+      setSentAtMs(Date.now());  // v5.61.0 (WEB-48): trava o botão até a estação responder
       setFeedback({
         type: 'success',
         message: `Solicitação OTA v${res.version || availableVer} registrada (${res.commandId})! Acompanhe as 4 etapas em tempo real.`,
@@ -323,6 +358,12 @@ export function OtaExecutivePanel({
                   : 'A estação já está nesta versão ou em uma versão mais recente (downgrade bloqueado).'}
               </p>
             )}
+
+            {readinessHint && (
+              <p role="status" className="text-xs font-semibold text-amber-100">
+                {readinessHint}
+              </p>
+            )}
           </div>
 
           {disabled ? (
@@ -417,9 +458,11 @@ export function OtaExecutivePanel({
           }`}
         >
           <div className="font-bold">
-            Status OTA ({otaStale ? 'Sem resposta' : translateOtaStatus(device.otaStatus.status)}):{' '}
+            Status OTA ({supersededByInstalled ? 'Versão já instalada' : otaStale ? 'Sem resposta' : translateOtaStatus(device.otaStatus.status)}):{' '}
             <span className="font-normal text-ink">
-              {otaStale
+              {supersededByInstalled
+                ? `A estação já está na v${device.currentFw} (instalada por outro meio, como o cabo USB). O pedido anterior foi encerrado e não há nada pendente.`
+                : otaStale
                 ? `A estação não respondeu a esta etapa a tempo${
                     otaDeadline ? ` (prazo: ${fmtTime(otaDeadline)})` : ''
                   }. O pedido expirou e nada foi gravado na placa. Confira se a estação está online e tente de novo.`

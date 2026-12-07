@@ -4,9 +4,24 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logi
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Limites das Agendas Demo)
 DATA DE CRIACAO: 2026-02-18 07:00
-ULTIMA ATUALIZACAO: 2026-12-01T04:00:00Z (UTC)
-VERSAO: v5.29.0 — Fuso do evento gravado no histórico + registro "agenda disparada"
+ULTIMA ATUALIZACAO: 2026-12-07T18:00:00Z (UTC)
+VERSAO: v5.30.0 — Pedido de OTA sem resposta da estação deixa de ficar pendente para sempre
 =====================================================================================
+CHANGELOG v5.30.0 (2026-12-07, BE-OTA-1):
+- Caso real de 06/12: um pedido de OTA publicado com a estação reiniciando se perdeu (MQTT
+  limpo) e `devices/{id}.ota_status` ficou `in_progress`/`pending` para sempre (o site já
+  mostrava "Sem resposta" pelo prazo; o Firestore, o histórico e outras telas não).
+- Na mesma varredura de 5 min dos comandos manuais, `ota_status` em andamento sem sinal:
+  `pending` (nenhum `received`) há mais de `OTA_NO_ACK_GRACE_SEC` (120 s) -> motivo
+  `ota_not_delivered`; `received`/`started` sem novo sinal há mais de
+  `OTA_ACTIVE_TIMEOUT_SEC` (900 s; o download retomável do firmware 5.29.0 dura até 8 min)
+  -> `ota_no_ack_timeout`. `awaiting_reboot` (reinício/verificação) fica com a
+  PresenceToFirestore.
+- Marca na mesma transação (relê antes de escrever): `ota_status` -> `failed` (merge: mantém
+  versão, comando e prazos), espelho em `demo_view/current`, `confirmation="timeout"` no
+  comando (o `last_status` NÃO muda: um ACK atrasado da estação ainda corrige tudo) e histórico
+  `cmd-<id>` `status="unconfirmed"`, `event_code="OTA_NO_ACK_TIMEOUT"` (só se ainda não existe).
+- Invocação manual `{"agrosmart_ota_stale_dryrun": true}` só conta (nada é gravado).
 CHANGELOG v5.29.0 (2026-12-01, achados do teste E2E de fuso):
 - O histórico (`history/cmd-*`, inclusive regas puladas) e o comando (`schedule.tz_offset`)
   passam a gravar `station_tz_offset`: o fuso da estação NO MOMENTO da rega. O site 5.51.0
@@ -182,6 +197,9 @@ UNACKED_COMMAND_GRACE_SEC = _env_int("UNACKED_COMMAND_GRACE_SEC", 150, min_val=6
 UNACKED_SWEEP_EVERY_MIN = _env_int("UNACKED_SWEEP_EVERY_MIN", 5, min_val=1, max_val=60)
 UNACKED_MAX_DEVICES = _env_int("UNACKED_MAX_DEVICES", 25, min_val=1, max_val=200)
 UNACKED_MAX_PER_DEVICE = _env_int("UNACKED_MAX_PER_DEVICE", 20, min_val=1, max_val=200)
+# v5.30.0 (BE-OTA-1): pedido de OTA sem resposta da estação
+OTA_NO_ACK_GRACE_SEC = _env_int("OTA_NO_ACK_GRACE_SEC", 120, min_val=60, max_val=3600)
+OTA_ACTIVE_TIMEOUT_SEC = _env_int("OTA_ACTIVE_TIMEOUT_SEC", 900, min_val=300, max_val=7200)
 
 # Limites unificados da sessão Demo (alinhados ao SendCommand)
 DEMO_MAX_ON_DURATION_SEC = _env_int(
@@ -253,7 +271,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SchedulerLogic",
-        "fw_backend": "v5.29.0",
+        "fw_backend": "v5.30.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -1490,6 +1508,155 @@ def _mark_command_unconfirmed(db, cmd_ref, cutoff_epoch: int, now_epoch: int) ->
     return bool(mark(db.transaction()))
 
 
+# =====================================================================================
+# v5.30.0 (BE-OTA-1): OTA "em andamento" sem sinal da estação
+# =====================================================================================
+def _epoch_of(value: Any) -> Optional[float]:
+    """Epoch (s) de um número ou de um timestamp do Firestore; None se não der para saber."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    ts = getattr(value, "timestamp", None)
+    if callable(ts):
+        try:
+            return float(ts())
+        except Exception:
+            return None
+    return None
+
+
+def _ota_stale_reason(ota: Dict[str, Any], now_epoch: int) -> Optional[str]:
+    """Motivo se o OTA em andamento ficou sem sinal da estação além do prazo; senão None."""
+    if not isinstance(ota, dict) or ota.get("in_progress") is not True:
+        return None
+    if ota.get("awaiting_reboot") is True:
+        return None  # reinício/verificação: quem decide é a PresenceToFirestore
+    st = str(ota.get("status") or "").strip().lower()
+    started = _safe_nonneg_int(ota.get("started_epoch"), 0)
+    upd = _epoch_of(ota.get("updated_at"))
+    if st == "pending":
+        base = started or (int(upd) if upd else 0)
+        if base and now_epoch - base > OTA_NO_ACK_GRACE_SEC:
+            return "ota_not_delivered"
+        return None
+    if st in ("received", "started", ""):
+        last = int(upd) if upd else started
+        if last and now_epoch - last > OTA_ACTIVE_TIMEOUT_SEC:
+            return "ota_no_ack_timeout"
+    return None
+
+
+_OTA_STALE_MESSAGES = {
+    "ota_not_delivered": (
+        "Atualização não entregue: a estação não recebeu o pedido (provavelmente estava "
+        "reiniciando ou sem conexão). Nada foi gravado na placa; pode tentar de novo."
+    ),
+    "ota_no_ack_timeout": (
+        "Atualização sem resposta da estação dentro do prazo. A versão anterior continua "
+        "instalada; se a estação ainda responder, este registro será atualizado."
+    ),
+}
+
+
+def _mark_ota_stale(db, dev_ref, now_epoch: int) -> Optional[str]:
+    """Marca o OTA vencido numa transação (relê antes de escrever). Devolve o motivo ou None."""
+
+    @firestore.transactional
+    def mark(transaction) -> Optional[str]:
+        snap = dev_ref.get(transaction=transaction)
+        if not snap.exists:
+            return None
+        ota = (snap.to_dict() or {}).get("ota_status") or {}
+        reason = _ota_stale_reason(ota, now_epoch)
+        if not reason:
+            return None
+        cmd_id = str(ota.get("last_command_id") or "").strip()
+        demo_ref = dev_ref.collection("demo_view").document("current")
+        demo_snap = demo_ref.get(transaction=transaction)
+        cmd_ref = dev_ref.collection("commands").document(cmd_id) if cmd_id else None
+        cmd_snap = cmd_ref.get(transaction=transaction) if cmd_ref is not None else None
+        hist_ref = dev_ref.collection("history").document(f"cmd-{cmd_id}") if cmd_id else None
+        hist_snap = hist_ref.get(transaction=transaction) if hist_ref is not None else None
+
+        ts = firestore.SERVER_TIMESTAMP
+        transaction.set(dev_ref, {"ota_status": {
+            "in_progress": False,
+            "awaiting_reboot": False,
+            "status": "failed",
+            "reason": reason,
+            "error": "no_station_response",
+            "timeout_epoch": now_epoch,
+            "updated_at": ts,
+        }}, merge=True)
+        if demo_snap.exists:
+            transaction.set(demo_ref, {"ota_status": {
+                "in_progress": False,
+                "awaiting_reboot": False,
+                "status": "failed",
+                "reason": reason,
+                "updated_at": ts,
+            }, "updated_at": ts}, merge=True)
+        cmd = (cmd_snap.to_dict() or {}) if (cmd_snap is not None and cmd_snap.exists) else {}
+        cmd_status = str(cmd.get("last_status") or cmd.get("status") or "").strip().lower()
+        if cmd_snap is not None and cmd_snap.exists and cmd_status not in ("done", "failed"):
+            transaction.update(cmd_ref, {
+                "confirmation": "timeout",
+                "confirmation_timeout_epoch": now_epoch,
+                "updated_at": ts,
+            })
+        if hist_ref is not None and (hist_snap is None or not hist_snap.exists):
+            transaction.set(hist_ref, {
+                "device_id": dev_ref.id,
+                "command_id": cmd_id,
+                "type": "command_execution",
+                "source": str(cmd.get("origin") or "manual"),
+                "status": "unconfirmed",
+                "reason": reason,
+                "message": _OTA_STALE_MESSAGES.get(reason, _OTA_STALE_MESSAGES["ota_no_ack_timeout"]),
+                "details": {
+                    "requested": {"action": "ota", "target_version": ota.get("target_version")},
+                    "confirmation": "timeout",
+                },
+                "schema_version": 2,
+                "event_code": "OTA_NO_ACK_TIMEOUT",
+                "ui_hint": {"kind": "command", "severity": "warning"},
+                "timestamp": cmd.get("created_at") or ts,
+                "updated_at": ts,
+            }, merge=True)
+        return reason
+
+    return mark(db.transaction())
+
+
+def _expire_stale_ota(db, now_epoch: int, dry_run: bool = False) -> Tuple[int, int]:
+    """Varre `ota_status` das estações. Retorna (marcados, falhas); dry_run só conta."""
+    marked = 0
+    failures = 0
+    ids: List[str] = []
+    for dev_snap in db.collection("devices").select(["ota_status"]).limit(UNACKED_MAX_DEVICES).stream():
+        ota = (dev_snap.to_dict() or {}).get("ota_status") or {}
+        if not _ota_stale_reason(ota, now_epoch):
+            continue
+        cmd_id = str(ota.get("last_command_id") or "")
+        if dry_run:
+            marked += 1
+            ids.append(cmd_id)
+            continue
+        try:
+            reason = _mark_ota_stale(db, dev_snap.reference, now_epoch)
+            if reason:
+                marked += 1
+                ids.append(f"{cmd_id}:{reason}")
+        except Exception as item_exc:
+            failures += 1
+            _log("WARN", "ota_stale_mark_failed", device_path=dev_snap.reference.path,
+                 error=str(item_exc)[:200])
+    if (marked or failures) and not dry_run:
+        _log("INFO", "ota_stale_sweep", marked=marked, failures=failures, command_ids=ids[:10])
+    return marked, failures
+
+
 _LAST_DRYRUN_IDS: List[str] = []
 
 
@@ -1583,6 +1750,11 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
 
     # v5.27.0 (E4): contagem sem gravar, só por invocação manual com IAM (o EventBridge
     # nunca envia esta chave; não há rota de API para esta Lambda).
+    if isinstance(event, dict) and event.get("agrosmart_ota_stale_dryrun") is True:
+        found, _ = _expire_stale_ota(get_firestore_client(), now_epoch, dry_run=True)
+        _log("INFO", "ota_stale_dryrun", candidates=found)
+        return {"dry_run": True, "ota_stale_candidates": found,
+                "grace_sec": OTA_NO_ACK_GRACE_SEC, "active_timeout_sec": OTA_ACTIVE_TIMEOUT_SEC}
     if isinstance(event, dict) and event.get("agrosmart_unacked_dryrun") is True:
         found, _ = _expire_unacked_manual_commands(get_firestore_client(), now_epoch, dry_run=True)
         _log("INFO", "unacked_command_dryrun", candidates=found)
@@ -1667,6 +1839,11 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                 _expire_unacked_manual_commands(db, now_epoch)
             except Exception as exc:
                 _log("WARN", "unacked_command_sweep_failed", error=str(exc)[:200])
+            # v5.30.0 (BE-OTA-1): OTA em andamento sem sinal da estação
+            try:
+                _expire_stale_ota(db, now_epoch)
+            except Exception as exc:
+                _log("WARN", "ota_stale_sweep_failed", error=str(exc)[:200])
 
         for slot, doc in work_items:
             # v5.28.0: horário local do grupo de fuso desta agenda
