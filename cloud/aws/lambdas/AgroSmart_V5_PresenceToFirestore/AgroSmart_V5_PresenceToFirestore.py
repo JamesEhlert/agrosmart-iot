@@ -4,12 +4,25 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_PresenceToFirestore/AgroSmart_V5_Pres
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 & 3 — F1.2, F3.1, F3.3)
 DATA DE CRIACAO: 2026-02-18 06:30
-ULTIMA ATT: 2026-11-23T05:00:00Z (UTC)
-VERSAO: v5.28.0 (Fase 3C: verificacao OTA so apos aprovacao real da particao)
+ULTIMA ATT: 2026-12-07T19:00:00Z (UTC)
+VERSAO: v5.29.0 (PRES-01: nova tentativa da transacao em disputa do Firestore)
 =====================================================================================
 PROPÓSITO ARQUITETURAL:
 Função AWS Lambda acionada pela IoT Rule `AgroSmart_V5_PresenceToFirestore` sempre que
 uma estação ESP32 publica no tópico MQTT `agrosmart/v5/+/presence`.
+
+CHANGELOG v5.29.0 (2026-12-07) - PRES-01:
+- Caso real: 4 erros em 7 dias (01/12, 05/12, 06/12, 07/12 15:40:50Z), todos
+  `409 Aborted due to cross-transaction contention`: a presenca chega junto com um ACK ou com
+  o Scheduler mexendo no mesmo `devices/{id}` (ex.: OTA = ACK received/started + presenca no
+  mesmo segundo). A AWS repetia a chamada sozinha ~1 min depois (presenca atrasada) e o
+  alarme `AgroSmart-Erros-AgroSmart_V5_PresenceToFirestore` mandava e-mail.
+- `_apply_presence_with_contention_retry`: repete a transacao INTEIRA so em disputa
+  (Aborted/Conflict/409), ate `PRES_TX_CONTENTION_RETRIES` (3) vezes com espera curta e
+  aleatoria (120/240/480 ms, +-50%), log WARN `presence_tx_contention_retry`. Mesma estrategia
+  da AckToFirestore v5.32.0 (ACK-01: 0 erros desde 24/11). Seguro repetir: a transacao rele o
+  documento a cada tentativa e a regra de presenca velha (`_is_incoming_presence_stale`) continua
+  valendo. Outros erros sobem como antes. `PRES_TX_CONTENTION_RETRIES=0` desliga.
 
 CHANGELOG v5.28.0 (2026-11-23) - Fase 3C, item 2:
 - Le o campo `ota_pending_verify` da presenca (firmware >= 5.25.1).
@@ -41,6 +54,7 @@ import contextvars
 import datetime
 import json
 import os
+import random
 import re
 import time
 from typing import Any, Dict, Optional, Tuple
@@ -127,7 +141,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "PresenceToFirestore",
-        "fw_backend": "v5.28.0",
+        "fw_backend": "v5.29.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -770,6 +784,43 @@ def _apply_presence_and_ota_audit_transactional(
     return _tx_presence(tx)
 
 
+def _env_int(name: str, default: int, min_value: int = 0) -> int:
+    try:
+        return max(min_value, int(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+# v5.29.0 (PRES-01): novas tentativas da transacao em disputa (0 desliga)
+PRES_TX_CONTENTION_RETRIES = _env_int("PRES_TX_CONTENTION_RETRIES", 3, min_value=0)
+
+
+def _is_contention_error(exc: BaseException) -> bool:
+    """PRES-01: erro de disputa de transacao do Firestore (Aborted/Conflict, HTTP 409)."""
+    if type(exc).__name__ in ("Aborted", "Conflict"):
+        return True
+    code = getattr(exc, "code", None)
+    if getattr(code, "value", code) == 409:
+        return True
+    return "contention" in str(exc).lower()
+
+
+def _apply_presence_with_contention_retry(**kwargs: Any) -> Tuple[Optional[str], bool]:
+    """PRES-01: repete a transacao inteira so em disputa (409), com espera curta e aleatoria."""
+    attempt = 0
+    while True:
+        try:
+            return _apply_presence_and_ota_audit_transactional(**kwargs)
+        except Exception as exc:
+            if not _is_contention_error(exc) or attempt >= PRES_TX_CONTENTION_RETRIES:
+                raise
+            delay = min(1.0, 0.12 * (2 ** attempt)) * (0.5 + random.random())
+            attempt += 1
+            _log("WARN", "presence_tx_contention_retry", attempt=attempt,
+                 delay_ms=int(delay * 1000), error_type=type(exc).__name__)
+            time.sleep(delay)
+
+
 def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
     request_id = getattr(context, "aws_request_id", "n/a")
     _current_request_id.set(request_id)
@@ -802,7 +853,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
 
         db = _get_firestore_client()
         t0_tx = time.perf_counter()
-        ota_post_boot_status, stale_ignored = _apply_presence_and_ota_audit_transactional(
+        ota_post_boot_status, stale_ignored = _apply_presence_with_contention_retry(
             db=db,
             device_id=device_id,
             connection=connection,

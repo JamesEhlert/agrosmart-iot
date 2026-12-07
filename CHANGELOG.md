@@ -14,6 +14,14 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [PresenceToFirestore 5.29.0] — 2026-12-07
+
+### Fixed
+- The presence Lambda now retries the whole Firestore transaction (up to 3 times, 120/240/480 ms
+  with jitter) when it loses a write contention (`409 Aborted`) to an ACK or the scheduler on the
+  same device document. Before, AWS retried the invocation a minute later and the error alarm
+  fired (4 times in 7 days). Same strategy as the ACK Lambda, which has had zero errors since.
+
 ## [fw 5.29.1] — 2026-12-07
 
 ### Fixed
