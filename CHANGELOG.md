@@ -14,6 +14,20 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.28.2] — 2026-12-07
+
+### Fixed
+- **One reading lost at the exact moment the internet dropped** (found in a 32-hour offline test:
+  3,921 of 3,922 readings delivered, 0 duplicates, 0 corrupted). Telemetry uses MQTT QoS 0, so a
+  successful `publish()` only means the bytes left the board. The queue now advances a RAM-only send
+  cursor; the persisted cursor (which allows segments to be deleted) only moves after the same MQTT
+  session has stayed alive for 2 × keepalive + 15 s (135 s). If the session drops before that, the
+  lines are sent again; the cloud stores by `device_id` + `timestamp`, so resending never duplicates.
+
+### Added
+- `sys.tel_unconf` (sent, awaiting confirmation) and `sys.tel_resent` (lines returned for resend).
+  `sys.pending_bytes` now counts only data never sent.
+
 ## [web 5.60.0] — 2026-12-06
 
 ### Fixed

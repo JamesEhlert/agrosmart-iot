@@ -7,6 +7,10 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-07 (v5.28.2):
+ * - Fallback FW_VERSION "5.28.2".
+ * - FW-TEL-1: TEL_CONFIRM_MS / TEL_INFLIGHT_MARKS (confirmação adiada da telemetria: a linha
+ *   só sai do cartão depois de a sessão MQTT continuar viva por 2 x keepalive + folga).
  * CHANGELOG 2026-12-06 (v5.28.1):
  * - Fallback FW_VERSION "5.28.1".
  * - OTA: OTA_MIN_FREE_HEAP_BYTES (55 KB medido ANTES de liberar o MQTT) foi substituído por
@@ -55,7 +59,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.28.1"
+  #define FW_VERSION "5.28.2"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -221,6 +225,12 @@ static constexpr uint32_t RECONCILE_EVERY_APPENDS      = 50UL;
 static constexpr uint32_t PENDING_FLUSH_EVERY_MS_DEFAULT  = 15000UL;
 static constexpr uint32_t PENDING_FLUSH_MAX_ITEMS_DEFAULT = 30UL;
 static constexpr uint32_t PENDING_FLUSH_MAX_MS_DEFAULT    = 8000UL;
+// v5.28.2 (FW-TEL-1): QoS 0 não confirma entrega. Uma linha enviada só sai do cartão depois que
+// a MESMA sessão MQTT continua viva por esse tempo (keepalive 60 s: o PubSubClient derruba uma
+// conexão morta em no máximo 2 x 60 s por falta de PINGRESP). Queda antes disso = reenvio.
+static constexpr uint32_t MQTT_KEEPALIVE_S             = 60UL;
+static constexpr uint32_t TEL_CONFIRM_MS               = (2UL * MQTT_KEEPALIVE_S + 15UL) * 1000UL;  // 135 s
+static constexpr uint32_t TEL_INFLIGHT_MARKS           = 16UL;    // rodadas de envio aguardando confirmação
 
 static constexpr uint32_t SEQ_PERSIST_EVERY = 10;
 static constexpr uint32_t OFF_PERSIST_EVERY = 20;

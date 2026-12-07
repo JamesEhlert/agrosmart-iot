@@ -135,6 +135,70 @@ static uint32_t s_undeletedCount = 0;
 // recusar a remoção sempre).
 static uint32_t s_replayedFromSeg = 0xFFFFFFFFUL;
 
+// ======================================================================================
+// v5.28.2 (FW-TEL-1): CONFIRMACAO ADIADA DA TELEMETRIA
+// A telemetria vai em QoS 0: publish() OK so quer dizer que os bytes sairam da placa. No teste
+// de 06-07/12 a seq 241004 foi "enviada" no segundo em que o roteador desligou e se perdeu.
+// Agora o envio avanca um cursor SO EM RAM (marcas); o cursor gravado na NVS (g_pendingSegRead/
+// g_pendingOffset, que manda apagar segmentos) so avanca quando a mesma sessao MQTT continua
+// viva por g_telConfirmMs depois do envio (2 x keepalive + folga: se a conexao tivesse morrido,
+// o PubSubClient ja teria derrubado a sessao por falta de PINGRESP). Se a sessao cair antes,
+// as linhas voltam a ser enviadas (a nuvem grava por device_id + timestamp: reenvio nao duplica).
+// ======================================================================================
+uint32_t g_telConfirmMs = TEL_CONFIRM_MS;          // 0 = confirma na hora (comportamento antigo)
+std::atomic<uint32_t> g_telResent{0};              // sys.tel_resent
+std::atomic<uint32_t> g_telInflightBytes{0};
+std::atomic<uint32_t> g_telInflightLines{0};       // sys.tel_unconf
+
+struct TelMark { uint32_t seg; uint32_t off; uint32_t sentMs; uint32_t bytes; uint32_t lines; };
+static TelMark  s_telMarks[TEL_INFLIGHT_MARKS];
+static uint32_t s_telMarkCount = 0;
+static uint32_t s_telBaseSeg = 0, s_telBaseOff = 0;   // cursor gravado quando as marcas valem
+static uint32_t s_telSession = 0;                      // sessao MQTT das marcas
+
+static bool posLE(uint32_t aSeg, uint32_t aOff, uint32_t bSeg, uint32_t bOff) {
+  return (aSeg < bSeg) || (aSeg == bSeg && aOff <= bOff);
+}
+
+/** Descarta as marcas: as linhas enviadas sem confirmacao voltam a ser enviadas. */
+static void telInflightReset(const char* why) {
+  uint32_t lines = g_telInflightLines.load();
+  if (lines > 0) {
+    g_telResent += lines;
+    LOGW("[SD][TEL] %lu leitura(s) enviada(s) sem confirmacao voltam para a fila (%s): serao reenviadas (idempotente).",
+         static_cast<unsigned long>(lines), why ? why : "-");
+  }
+  s_telMarkCount = 0;
+  g_telInflightBytes.store(0);
+  g_telInflightLines.store(0);
+}
+
+/** As marcas ainda valem para o cursor gravado atual? (chamar com o sdMutex ou na task de rede) */
+static void telRevalidate(const char* why) {
+  if (s_telMarkCount == 0) {
+    s_telBaseSeg = g_pendingSegRead; s_telBaseOff = g_pendingOffset;
+    return;
+  }
+  if (s_telBaseSeg == g_pendingSegRead && s_telBaseOff == g_pendingOffset) return;
+  // O reconcile pode ter normalizado (seg, fim) -> (seg+1, 0) ao apagar um segmento consumido:
+  // ainda vale se o cursor so andou para frente e nao passou da primeira marca.
+  if (posLE(s_telBaseSeg, s_telBaseOff, g_pendingSegRead, g_pendingOffset) &&
+      posLE(g_pendingSegRead, g_pendingOffset, s_telMarks[0].seg, s_telMarks[0].off)) {
+    s_telBaseSeg = g_pendingSegRead; s_telBaseOff = g_pendingOffset;
+    return;
+  }
+  telInflightReset(why);
+  s_telBaseSeg = g_pendingSegRead; s_telBaseOff = g_pendingOffset;
+}
+
+uint32_t sdTelInflightLines() { return g_telInflightLines.load(); }
+
+uint32_t sdQueueUnsentBytes() {
+  uint32_t t = sdQueueTotalBytes(false);
+  uint32_t f = g_telInflightBytes.load();
+  return t > f ? t - f : 0;
+}
+
 static const char* baseNameOf(const char* name) {
   const char* b = strrchr(name, '/');
   return b ? (b + 1) : name;
@@ -316,6 +380,7 @@ static void sdSealTornTailLocked(uint32_t segId) {
  * pela chave device_id+timestamp); perda não.
  */
 static uint32_t walRepairLocked(const char* path, uint32_t seg, uint32_t sizeNow) {
+  telInflightReset("wal_repair");  // v5.28.2: as posicoes das marcas deixam de valer
   sdSealTornTailLocked(seg);
   uint32_t repaired = 0;
   bool firstLost = true;
@@ -562,6 +627,7 @@ bool sdBeginWithFreq(uint32_t freqHz) {
 bool sdInit() {
   if (lockSem(sdMutex, 2000)) {
     walTrackInvalidate();  // v5.28.1: remontagem: o tamanho em cache não vale mais
+    telInflightReset("sd_init");  // v5.28.2
     SD.end();
     bool ok = sdBeginWithFreq(SD_SPI_FREQ_PRIMARY);
     if (!ok) ok = sdBeginWithFreq(SD_SPI_FREQ_FALLBACK);
@@ -831,16 +897,75 @@ bool sdQueueReadLine(uint32_t segId, uint32_t offset, char* outLine, size_t maxL
          SD_READ_OK;
 }
 
+/**
+ * v5.28.2: confirma (grava na NVS e apaga segmentos consumidos) as marcas que ja passaram
+ * g_telConfirmMs com a mesma sessao MQTT viva. Devolve true se confirmou alguma.
+ */
+static bool telConfirmDue(uint32_t now) {
+  if (s_telMarkCount == 0) return false;
+  int last = -1;
+  for (uint32_t i = 0; i < s_telMarkCount; i++) {
+    if (now - s_telMarks[i].sentMs >= g_telConfirmMs) last = static_cast<int>(i);
+    else break;
+  }
+  if (last < 0) return false;
+  if (!lockSem(sdMutex, 3000)) return false;
+
+  telRevalidate("cursor_mudou");
+  if (s_telMarkCount == 0 || static_cast<uint32_t>(last) >= s_telMarkCount) { unlockSem(sdMutex); return false; }
+
+  const TelMark m = s_telMarks[last];
+  bool deleted = false;
+  for (uint32_t sg = g_pendingSegRead; sg < m.seg; sg++) {
+    char pth[64];
+    queueMakeSegPath(sg, pth, sizeof(pth));
+    // remoção conferida; se falhar, o reconcile tenta de novo (dados já confirmados)
+    if (!sdRemoveVerifiedLocked(pth)) rememberUndeleted(sg);
+    deleted = true;
+  }
+  g_pendingSegRead = m.seg;
+  g_pendingOffset = m.off;
+  if (g_pendingSegWrite < g_pendingSegRead) g_pendingSegWrite = g_pendingSegRead;
+  g_offDirty++;
+  persistOffsetIfNeeded(deleted);
+
+  uint32_t cb = 0, cl = 0;
+  for (int k = 0; k <= last; k++) { cb += s_telMarks[k].bytes; cl += s_telMarks[k].lines; }
+  uint32_t keep = s_telMarkCount - static_cast<uint32_t>(last + 1);
+  for (uint32_t k = 0; k < keep; k++) s_telMarks[k] = s_telMarks[k + static_cast<uint32_t>(last + 1)];
+  s_telMarkCount = keep;
+  uint32_t fb = g_telInflightBytes.load(), fl = g_telInflightLines.load();
+  g_telInflightBytes.store(fb > cb ? fb - cb : 0);
+  g_telInflightLines.store(fl > cl ? fl - cl : 0);
+  if (keep == 0) { g_telInflightBytes.store(0); g_telInflightLines.store(0); }
+  s_telBaseSeg = g_pendingSegRead;
+  s_telBaseOff = g_pendingOffset;
+  sdQueueComputeTotalBytesLocked();
+  unlockSem(sdMutex);
+
+  sdReconcilePendingState("post_flush");
+  if (lockSem(sdMutex, 3000)) { telRevalidate("reconcile"); unlockSem(sdMutex); }
+  return true;
+}
+
 bool pendingFlushTick(bool force) {
   RuntimeConfig c = cfgGet();
   static uint32_t lastFlushMs = 0;
   uint32_t now = msNow();
 
   if (!g_sdOk) return false;
-  if (!g_mqttConnected || !client.connected()) return false;
+  if (!g_mqttConnected || !client.connected()) {
+    if (s_telMarkCount > 0) telInflightReset("mqtt_caiu");  // v5.28.2
+    return false;
+  }
+  // v5.28.2: sessão nova = o que foi enviado na anterior pode não ter chegado.
+  const uint32_t session = g_mqttSessionSeq.load();
+  if (s_telMarkCount > 0 && s_telSession != session) telInflightReset("nova_sessao_mqtt");
 
   if (!force && !timeReached(now, lastFlushMs + c.pending_flush_every_ms)) return false;
   lastFlushMs = now;
+
+  telConfirmDue(now);  // v5.28.2
 
   uint32_t totalBytes = sdQueueTotalBytes(false);
   if (totalBytes == 0 && !force) return true;
@@ -848,33 +973,43 @@ bool pendingFlushTick(bool force) {
   if (force || g_queueBytesDirty.load()) {
     sdReconcilePendingState(force ? "force_flush" : "pre_flush");
     totalBytes = sdQueueTotalBytes(false);
-    if (totalBytes == 0) return true;
+    if (totalBytes == 0) { if (lockSem(sdMutex, 500)) { telRevalidate("vazia"); unlockSem(sdMutex); } return true; }
   }
 
   uint32_t start = msNow();
   uint32_t sent = 0;
   uint32_t failures = 0;
   uint32_t skipped = 0;
+  uint32_t roundBytes = 0;
 
   uint32_t workSeg = 0;
   uint32_t workOff = 0;
   uint32_t maxWriteSeg = 0;
 
   if (lockSem(sdMutex, 500)) {
-    workSeg = g_pendingSegRead;
-    workOff = g_pendingOffset;
+    telRevalidate("cursor_mudou");
+    if (s_telMarkCount > 0) {            // continua de onde o último envio parou
+      workSeg = s_telMarks[s_telMarkCount - 1].seg;
+      workOff = s_telMarks[s_telMarkCount - 1].off;
+    } else {
+      workSeg = g_pendingSegRead;
+      workOff = g_pendingOffset;
+    }
     maxWriteSeg = g_pendingSegWrite;
     unlockSem(sdMutex);
   } else {
     return false;
   }
 
-  uint32_t segsToDelete[32];
-  uint32_t delCount = 0;
-  bool advancedSeg = false;
+  const uint32_t startSeg = workSeg, startOff = workOff;
   bool readError = false;
+  bool full = s_telMarkCount >= TEL_INFLIGHT_MARKS;   // espera confirmar antes de mandar mais
+  if (full) {
+    LOGW("[SD][TEL] %lu marcas aguardando confirmação: envio pausado até confirmar.",
+         static_cast<unsigned long>(s_telMarkCount));
+  }
 
-  while (sent < c.pending_flush_max_items && (msNow() - start) < c.pending_flush_max_ms) {
+  while (!full && sent < c.pending_flush_max_items && (msNow() - start) < c.pending_flush_max_ms) {
 #ifdef ESP32
     esp_task_wdt_reset();
 #endif
@@ -885,7 +1020,6 @@ bool pendingFlushTick(bool force) {
     }
 
     if (workSeg > maxWriteSeg) break;
-    if (delCount >= 32) break;  // nunca avançar além do que a lista de remoção comporta
 
     uint32_t nextOff = workOff;
     uint32_t segSize = 0;
@@ -905,12 +1039,16 @@ bool pendingFlushTick(bool force) {
     }
 
     if (rr == SD_READ_EOF || rr == SD_READ_MISSING) {
+      if (rr == SD_READ_EOF && segSize < workOff) {
+        // v5.28.2: o segmento ficou menor que a posição de envio (cartão perdeu dados):
+        // descarta as marcas e recomeça do cursor confirmado (reenvio é idempotente).
+        telInflightReset("segmento_encolheu");
+        break;
+      }
       if (workSeg < maxWriteSeg) {
-        // EOF = segmento todo consumido (remover); AUSENTE = já não existe (só avançar)
-        if (rr == SD_READ_EOF) segsToDelete[delCount++] = workSeg;
+        // segmento todo enviado (ou já ausente): segue; a remoção só acontece na confirmação
         workSeg++;
         workOff = 0;
-        advancedSeg = true;
         continue;
       }
       break;
@@ -923,10 +1061,9 @@ bool pendingFlushTick(bool force) {
              static_cast<unsigned long>(workSeg), static_cast<unsigned long>(workOff), static_cast<unsigned long>(outLen));
       }
       skipped++;
+      roundBytes += nextOff - workOff;
       workOff = nextOff;
-
-      if (segSize > 0 && workOff >= segSize) {
-        if (delCount < 32) segsToDelete[delCount++] = workSeg;
+      if (segSize > 0 && workOff >= segSize && workSeg < maxWriteSeg) {
         workSeg++;
         workOff = 0;
       }
@@ -941,10 +1078,12 @@ bool pendingFlushTick(bool force) {
     }
 
     sent++;
+    roundBytes += nextOff - workOff;
     workOff = nextOff;
 
-    if (segSize > 0 && workOff >= segSize) {
-      if (delCount < 32) segsToDelete[delCount++] = workSeg;
+    // v5.28.2: só passa para o próximo segmento se ele já existe; no segmento de escrita a
+    // posição fica no fim (novas linhas chegam ali e serão lidas na próxima rodada).
+    if (segSize > 0 && workOff >= segSize && workSeg < maxWriteSeg) {
       workSeg++;
       workOff = 0;
     }
@@ -952,38 +1091,31 @@ bool pendingFlushTick(bool force) {
     vTaskDelay(1);
   }
 
-  bool progressed = (sent > 0) || (skipped > 0) || advancedSeg;
+  bool progressed = (workSeg != startSeg) || (workOff != startOff);
   bool stable = client.connected() && g_mqttConnected && (WiFi.status() == WL_CONNECTED);
 
   if (progressed && failures == 0 && stable) {
-    if (lockSem(sdMutex, 3000)) {
-      for (uint32_t i = 0; i < delCount; i++) {
-        char pth[64];
-        queueMakeSegPath(segsToDelete[i], pth, sizeof(pth));
-        // v5.28.0: remoção conferida; se falhar, o reconcile tenta de novo (dados já entregues)
-        if (!sdRemoveVerifiedLocked(pth)) rememberUndeleted(segsToDelete[i]);
-      }
-
-      g_pendingSegRead = workSeg;
-      g_pendingOffset = workOff;
-      if (g_pendingSegWrite < g_pendingSegRead) {
-        g_pendingSegWrite = g_pendingSegRead;
-      }
-
-      g_offDirty++;
-      persistOffsetIfNeeded(delCount > 0);
-      sdQueueComputeTotalBytesLocked();
-      unlockSem(sdMutex);
+    // v5.28.2: registra a marca; o cursor gravado só avança na confirmação
+    if (s_telMarkCount == 0) {
+      s_telSession = session;
+      s_telBaseSeg = g_pendingSegRead;
+      s_telBaseOff = g_pendingOffset;
     }
-    sdReconcilePendingState("post_flush");
+    s_telMarks[s_telMarkCount++] = TelMark{workSeg, workOff, msNow(), roundBytes, sent + skipped};
+    g_telInflightBytes += roundBytes;
+    g_telInflightLines += sent + skipped;
+    telConfirmDue(msNow());
+  } else if (!stable && s_telMarkCount > 0) {
+    telInflightReset("conexao_instavel");
   }
 
-  uint32_t totalAfter = sdQueueTotalBytes(false);
-  LOGI("[SD][FLUSH] fim: sent=%lu skipped=%lu fail=%lu readErr=%d pendingBytes=%lu took=%lums",
+  uint32_t unsentAfter = sdQueueUnsentBytes();
+  LOGI("[SD][FLUSH] fim: sent=%lu skipped=%lu fail=%lu readErr=%d pendingBytes=%lu unconf=%lu took=%lums",
        static_cast<unsigned long>(sent), static_cast<unsigned long>(skipped), static_cast<unsigned long>(failures),
-       readError ? 1 : 0, static_cast<unsigned long>(totalAfter), static_cast<unsigned long>(msNow() - start));
+       readError ? 1 : 0, static_cast<unsigned long>(unsentAfter),
+       static_cast<unsigned long>(g_telInflightLines.load()), static_cast<unsigned long>(msNow() - start));
 
-  return (sent > 0 && failures == 0 && !readError && totalAfter == 0);
+  return (sent > 0 && failures == 0 && !readError && unsentAfter == 0);
 }
 
 void gracefulDrainBeforeOtaReboot(const char* contextLabel) {

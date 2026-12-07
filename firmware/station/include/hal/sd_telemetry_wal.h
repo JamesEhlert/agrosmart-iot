@@ -4,10 +4,13 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/hal/sd_telemetry_wal.h
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-06 UTC (v5.28.0)
+ * REVISÃO: 2026-12-07 UTC (v5.28.2)
  * PROPÓSITO: Fila Write-Ahead Log (WAL) segmentada no cartão MicroSD (/queue),
  *            reconciliação de segmentos, cache atômico O(1) de bytes pendentes,
  *            flush resiliente para nuvem, histórico CSV diário e drain pré-reboot.
+ * CHANGELOG v5.28.2 (FW-TEL-1):
+ * - O envio da fila avança um cursor só em RAM; o cursor da NVS (que apaga segmentos) só avança
+ *   depois de g_telConfirmMs com a mesma sessão MQTT viva. Queda antes disso = reenvio.
  * CHANGELOG v5.28.0:
  * - Histórico CSV em /historico/AAAA/MM/ (a raiz FAT16 tem só 512 entradas) e migração
  *   única que MOVE os CSV antigos da raiz (nada é apagado).
@@ -45,6 +48,10 @@ extern std::atomic<uint32_t> g_sdAppendRepairs;   // sys.sd_repair (linhas regra
 extern std::atomic<uint32_t> g_sdAppendLost;      // sys.sd_lost   (trechos perdidos sem cópia)
 extern std::atomic<uint32_t> g_sdVerifyFails;     // sys.sd_vfail  (conferência pós-gravação falhou)
 extern uint32_t              g_sdBootAttempts;    // sys.sd_boot_try
+// v5.28.2 (FW-TEL-1): confirmação adiada da telemetria
+extern uint32_t              g_telConfirmMs;      // janela de confirmação (0 = confirma na hora)
+extern std::atomic<uint32_t> g_telResent;         // sys.tel_resent (linhas devolvidas para reenvio)
+extern std::atomic<uint32_t> g_telInflightLines;  // sys.tel_unconf (enviadas, ainda sem confirmação)
 
 /** Resultado de uma leitura da fila (v5.28.0): erro nunca é confundido com fim. */
 enum SdReadResult : uint8_t {
@@ -82,3 +89,7 @@ bool     sdCsvAppendRow(const TelemetryData& d, const char* status);
 uint32_t sdMigrateLegacyCsv(uint32_t budgetMs);
 bool     pendingFlushTick(bool force = false);
 void     gracefulDrainBeforeOtaReboot(const char* contextLabel);
+/** v5.28.2: bytes da fila que ainda não foram enviados nenhuma vez (o resto aguarda confirmação). */
+uint32_t sdQueueUnsentBytes();
+/** v5.28.2: linhas enviadas que ainda aguardam a confirmação (sessão MQTT viva por g_telConfirmMs). */
+uint32_t sdTelInflightLines();

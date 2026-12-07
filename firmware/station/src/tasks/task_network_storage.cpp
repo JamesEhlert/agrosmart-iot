@@ -94,7 +94,7 @@ void taskNetworkStorage(void* pvParameters) {
   client.setServer(AWS_IOT_ENDPOINT, MQTT_PORT);
   client.setCallback(mqttCallback);
   client.setBufferSize(MQTT_BUFFER_SIZE);
-  client.setKeepAlive(60);
+  client.setKeepAlive(static_cast<uint16_t>(MQTT_KEEPALIVE_S));  // v5.28.2: mesma base de TEL_CONFIRM_MS
   client.setSocketTimeout(10);
 
   BackoffState wifiB, mqttB;

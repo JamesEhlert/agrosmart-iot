@@ -76,7 +76,7 @@ void taskDisplay(void* pvParameters) {
     uint32_t dummyOff = 0;
     valveReadStateAtomic(valveOn, dummyOff);
 
-    uint32_t pendingBytesCached = sdQueueTotalBytes(false);
+    uint32_t pendingBytesCached = sdQueueUnsentBytes();  // v5.28.2: só o que falta enviar
     DateTime nowUTC = getSystemTime();
 
     if (lockSem(i2cMutex, I2C_MUTEX_WAIT_MS)) {

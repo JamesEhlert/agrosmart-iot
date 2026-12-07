@@ -332,7 +332,10 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["battery_present"] = false;
   localControlsFillSys(sys);  // v5.27.0: display e botões (disp, disp_def, disp_left_s, btn_min, btn_fault)
 
-  uint32_t pendSz = sdQueueTotalBytes(false);
+  // v5.28.2: pending_bytes = ainda não enviado; tel_unconf = enviado aguardando confirmação
+  uint32_t pendSz = sdQueueUnsentBytes();
+  sys["tel_unconf"] = sdTelInflightLines();
+  sys["tel_resent"] = g_telResent.load();
   if (lockSem(sdMutex, 20)) {
     sys["pending_bytes"] = pendSz;
     sys["pending_off"] = g_pendingOffset;
