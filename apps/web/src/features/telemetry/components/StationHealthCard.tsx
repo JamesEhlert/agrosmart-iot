@@ -8,6 +8,8 @@
  * PROPÓSITO: Card "Saúde da Estação (Diagnóstico)" com Banner de Integridade de Hardware,
  *            métricas do bloco `sys` e abertura do Modal de Inspeção FreeRTOS.
  * CHANGELOG:
+ * - v5.64.0: vagas de confirmação pelo `ack_outbox_free` (firmware 5.30.3+); antes mostrava
+ *            "0 de 8 vagas livres" com as entregues contadas como ocupadas.
  * - v5.62.0: (SD-3a) bloco "Cartão de memória" (uso, histórico, fila, gravações
  *            corrigidas) e (WEB-51) linha "Autodiagnóstico" (I²C, reinícios em série, campos
  *            omitidos). Só leitura da telemetria; aparece quando o firmware envia os campos.
@@ -55,15 +57,25 @@ const ACK_OUTBOX_CAPACITY = 8;
 /** AGRO_E1: linha "Proteções da estação" (só aparece com firmware 5.26.0+). */
 export function describeProtections(p: StationProtections): { tone: 'ok' | 'warn' | 'alert'; items: string[] } {
   const items: string[] = [];
-  if (p.ackOutboxUsed !== null) {
-    items.push(`Confirmações: ${Math.max(0, ACK_OUTBOX_CAPACITY - p.ackOutboxUsed)} de ${ACK_OUTBOX_CAPACITY} vagas livres`);
+  // v5.64.0 (FW-ACK-7): o firmware 5.30.3+ envia as vagas realmente livres. `ack_outbox_used`
+  // conta como ocupadas as confirmações já entregues (reaproveitáveis) e mostrava "0 de 8".
+  if (p.ackOutboxFree !== null) {
+    const free = Math.min(ACK_OUTBOX_CAPACITY, Math.max(0, p.ackOutboxFree));
+    items.push(`Confirmações: ${free} de ${ACK_OUTBOX_CAPACITY} vagas livres`);
+  } else if (p.ackOutboxUsed !== null) {
+    // Firmware até 5.30.2: só há o total guardado (as já entregues entram na conta e são reaproveitadas).
+    const used = Math.min(ACK_OUTBOX_CAPACITY, Math.max(0, p.ackOutboxUsed));
+    items.push(`Confirmações: ${used} de ${ACK_OUTBOX_CAPACITY} registros guardados (os já entregues são reaproveitados)`);
   }
   items.push(p.floodRejects > 0 ? `Anti-rajada: ${p.floodRejects} LIGAR recusado(s) desde o boot` : 'Anti-rajada: nenhuma recusa desde o boot');
   if (p.ackWriteFail > 0 || p.ackAbandoned > 0) {
     items.push(`Memória de ACK: ${p.ackWriteFail} falha(s) de gravação, ${p.ackAbandoned} abandonada(s)`);
   }
   if (p.nvsFree !== null) items.push(`NVS: ${p.nvsFree} entradas livres`);
-  const tone = p.ackOutboxFault ? 'alert' : p.ackWriteFail > 0 || p.ackAbandoned > 0 ? 'warn' : 'ok';
+  // v5.64.0: sem nenhuma vaga reaproveitável o próximo LIGAR pode ser recusado -> atenção.
+  const outboxFull = p.ackOutboxFree === 0;
+  if (outboxFull) items.push('Sem vaga livre para confirmação: o próximo LIGAR pode ser recusado até a nuvem receber as pendentes');
+  const tone = p.ackOutboxFault ? 'alert' : p.ackWriteFail > 0 || p.ackAbandoned > 0 || outboxFull ? 'warn' : 'ok';
   if (p.ackOutboxFault) items.unshift('Memória de confirmações em falha: LIGAR bloqueado por segurança');
   return { tone, items };
 }

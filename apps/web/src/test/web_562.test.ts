@@ -76,7 +76,8 @@ describe('Web v5.62.0 — telemetria schema 3 (firmware 5.30.1)', () => {
     const t = item(sys5301());
     const p = describeProtections(t.protections!);
     expect(p.tone).toBe('ok');
-    expect(p.items.join(' | ')).toContain('7 de 8 vagas livres');
+    // v5.64.0: sem ack_outbox_free (fw <= 5.30.2) mostra registros guardados, não "vagas livres".
+    expect(p.items.join(' | ')).toContain('1 de 8 registros guardados');
   });
 });
 

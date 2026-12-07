@@ -136,7 +136,8 @@ describe('Fase 4.0-E E1 — cartão de proteções', () => {
     expect(p).not.toBeNull();
     const d = describeProtections(p!);
     expect(d.tone).toBe('ok');
-    expect(d.items).toContain('Confirmações: 6 de 8 vagas livres');
+    // v5.64.0: fw antigo só tem `used` (inclui entregues): texto honesto, sem "vagas livres".
+    expect(d.items).toContain('Confirmações: 2 de 8 registros guardados (os já entregues são reaproveitados)');
     expect(d.items).toContain('Anti-rajada: 7 LIGAR recusado(s) desde o boot');
     expect(d.items).toContain('NVS: 412 entradas livres');
   });

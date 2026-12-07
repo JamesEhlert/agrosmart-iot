@@ -7,6 +7,8 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-07 (v5.30.3):
+ * - Fallback FW_VERSION "5.30.3" (FW-ACK-6 e FW-ACK-7, sem constantes novas).
  * CHANGELOG 2026-12-07 (v5.30.2):
  * - Fallback FW_VERSION "5.30.2". FW-SCHEMA-1: TELEMETRY_SCHEMA_VERSION 3 também no
  *   platformio.ini (o -D vence o #ifndef daqui; test_host/config/verificar_flags.py confere).
@@ -88,7 +90,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.30.2"
+  #define FW_VERSION "5.30.3"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).

@@ -8,6 +8,7 @@
  * PROPÓSITO: Contratos TypeScript do pacote de Telemetria (Schema V2) gerado pelo
  *            ESP32 (v5.22.3) e retornado pela Lambda `AgroSmart_V5_GetTelemetry`.
  * CHANGELOG:
+ * - v5.64.0: `StationProtections.ackOutboxFree` (vagas reaproveitáveis do outbox, firmware 5.30.3+).
  * - v5.62.0: (SD-3a, WEB-51) Tipos `StationStorage` (cartão de memória, firmware 5.30.0+) e `StationRecovery`
  *            (modo seguro, I²C, sensor travado, firmware 5.29.1+).
  * - v5.25.0: [Roadmap 4.5] Adicionados campos opcionais `batteryVoltage` e `batteryPct`
@@ -139,6 +140,8 @@ export interface StationLocalControls {
 /** AGRO_E1: contadores de proteção publicados em `sys` pelo firmware 5.26.0+. */
 export interface StationProtections {
   ackOutboxUsed: number | null;
+  /** v5.64.0: vagas realmente livres (vazias + entregues), firmware 5.30.3+; null nas antigas. */
+  ackOutboxFree: number | null;
   ackOutboxPending: number | null;
   ackOutboxFault: boolean;
   floodRejects: number;

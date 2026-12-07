@@ -14,6 +14,19 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.30.3 + web 5.64.0] — 2026-12-07
+
+### Fixed
+- Firmware: a display button event that had to wait for the acknowledgement outbox was dropped
+  as "too old" in the same millisecond it was queued (unsigned age of an event stamped after the
+  loop's clock). The age is now signed and the queue reads its own clock.
+- Web: the station health card no longer reports "0 of 8 free slots" for a healthy outbox. With
+  firmware 5.30.3+ it shows the real free slots (and warns when none are left); with older
+  firmware it shows stored records instead of claiming free slots.
+
+### Added
+- Firmware: telemetry field `sys.ack_outbox_free` (reusable acknowledgement slots).
+
 ## [fw 5.30.2 + web 5.63.0] — 2026-12-07
 
 ### Fixed

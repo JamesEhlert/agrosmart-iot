@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/local_controls.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-07 UTC (v5.30.1 FW-ACK-5: evento do display com o outbox OCUPADO espera numa
+ * REVISÃO: 2026-12-07 UTC (v5.30.3 FW-ACK-6: evento do display não é mais descartado como "velho"
+ *          no mesmo instante em que entra na fila; v5.30.1 FW-ACK-5: evento do display com o outbox OCUPADO espera numa
  *          fila em RAM em vez de ser descartado como "0 vagas"; btn_fault só quando > 0)
  *          (v5.29.1: botão de irrigação respeita o modo seguro por
  *          reinícios anormais, como já respeitava o de energia)
@@ -251,8 +252,10 @@ static void recordDisplayEvent(bool on, int32_t durationS) {
 }
 
 // v5.30.1 (FW-ACK-5): grava os eventos que esperaram o outbox, em ordem, um por volta.
-static void drainDisplayEvents(uint32_t now) {
+// v5.30.3 (FW-ACK-6): relógio lido aqui (o `now` do laço é anterior ao aperto tratado na mesma volta).
+static void drainDisplayEvents() {
   if (s_dispPending.empty()) return;
+  const uint32_t now = msNow();
   if (static_cast<uint32_t>(now - s_dispPendingLastTryMs) < DISP_EVT_RETRY_MS) return;
   s_dispPendingLastTryMs = now;
   unsigned expired = s_dispPending.expire(now, DISP_EVT_PENDING_MAX_AGE_MS);
@@ -410,7 +413,7 @@ void taskLocalControls(void* pvParameters) {
         break;
     }
 
-    drainDisplayEvents(now);  // v5.30.1 (FW-ACK-5)
+    drainDisplayEvents();  // v5.30.1 (FW-ACK-5); v5.30.3: relógio próprio
 
     // Fim de um "ligar por X min": acorda a taskDisplay para apagar na hora.
     if (static_cast<uint32_t>(now - lastDispCheckMs) >= 500UL) {

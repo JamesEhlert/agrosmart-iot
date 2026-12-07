@@ -8,6 +8,7 @@
  * PROPÓSITO: Desserialização defensiva e geração automática de alertas de integridade
  *            física dos periféricos do ESP32 (SPI MicroSD, I2C RTC, I2C AHT e ADC Solo).
  * CHANGELOG:
+ * - v5.64.0: lê `sys.ack_outbox_free` (firmware 5.30.3+).
  * - v5.62.0: (SD-3a, WEB-51) `parseStationStorage` e `parseStationRecovery`; alertas próprios para modo
  *            seguro, sensor do ar travado e perda na fila do cartão. Contador ausente = 0
  *            (telemetria schema 3, firmware 5.30.1+).
@@ -276,6 +277,7 @@ export function parseStationProtections(sys: Record<string, unknown>): StationPr
   if (!hasAny) return null;
   return {
     ackOutboxUsed: parseOptionalInt(sys.ack_outbox_used),
+    ackOutboxFree: parseOptionalInt(sys.ack_outbox_free),
     ackOutboxPending: parseOptionalInt(sys.ack_outbox_pending),
     ackOutboxFault: parseBoolWithDefault(sys.ack_outbox_fault, false),
     floodRejects: parseOptionalInt(sys.flood_rejects) ?? 0,

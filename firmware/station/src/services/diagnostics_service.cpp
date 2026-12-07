@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/diagnostics_service.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Bloco 2 — F4.2 Tópico ack_receipt)
- * REVISÃO: 2026-12-07 UTC (v5.30.1: schema 3, contadores de erro só quando > 0 (FW-JSON-2);
+ * REVISÃO: 2026-12-07 UTC (v5.30.3: sys.ack_outbox_free;
+ *          v5.30.1: schema 3, contadores de erro só quando > 0 (FW-JSON-2);
  *          v5.30.0: sys.sd_free_mb, sd_used_pct, hist_days, hist_del, aht_frozen;
  *          v5.29.1: modo seguro por reinícios em série (FW-04); sys.i2c_err,
  *          i2c_rec, heap_min_up, safe, crash_streak; sensores com 2 casas e corte de campos de
@@ -383,6 +384,9 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
     }
     sys["ack_outbox_pending"] = pendingAcks;
     sys["ack_outbox_used"] = usedAcks;
+    // v5.30.3 (FW-ACK-7): vagas realmente livres (vazias + entregues, que são reaproveitáveis).
+    // `ack_outbox_used` conta as entregues como ocupadas e o site mostrava "0 de 8 livres".
+    sys["ack_outbox_free"] = g_durableAcks.freeSlots();
     sys["ack_outbox_fault"] = g_durableAcks.fault;
     // v5.26.0 (Fase 4.0-E): saúde do outbox v2
     teljson::setCounter(sys, "ack_evicted", g_durableAcks.evicted);
