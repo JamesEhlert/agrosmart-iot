@@ -8,6 +8,10 @@
  *            Rollback de emergência com motivo persistido (`ota_rbwhy`), bloqueio
  *            de versão problemática (`ota_badver`) e download OTA HTTPS S3 com
  *            revalidação ECDSA P-256 + SHA-256 e CA bundle dedicado.
+ * CHANGELOG 2026-12-07 (v5.30.1):
+ * - FW-OTA-5: depois que o Wi-Fi volta, confere se o DNS já responde (até OTA_DNS_WAIT_MS)
+ *   antes de abrir o download. Em 07/12 a tentativa 4 gastou 7 s e um backoff de 30 s com
+ *   "DNS Failed" porque o roteador ainda estava subindo. O nome do servidor nunca vai ao log.
  * CHANGELOG 2026-12-06 (v5.28.1):
  * - Memória do OTA medida DEPOIS de liberar a sessão TLS do MQTT (livre >= 70 KB e maior bloco
  *   contíguo >= 20 KB). A 5.28.0 media ANTES (55 KB) e recusou um OTA que teria ~93 KB.
@@ -38,6 +42,7 @@
 #include "core/ack_outbox.h"
 #include "services/ota_signature.h"
 #include "core/time_math.h"
+#include "core/url_parts.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
 #include "hal/sd_telemetry_wal.h"
@@ -371,6 +376,44 @@ bool waitWifiForOtaRetry(uint32_t maxWaitMs) {
   return (WiFi.status() == WL_CONNECTED);
 }
 
+// v5.30.1 (FW-OTA-5): DNS pronto antes de gastar uma tentativa. Devolve false só se o tempo
+// acabar sem resposta (o download é tentado assim mesmo, como antes).
+static bool waitDnsForOta(const char* url, uint32_t maxWaitMs) {
+  char host[128];
+  if (!urlparts::host(url, host, sizeof(host))) return true;  // URL fora do padrão: o HTTP decide
+  uint32_t start = msNow();
+  uint32_t tries = 0;
+  for (;;) {
+#ifdef ESP32
+    esp_task_wdt_reset();
+#endif
+    IPAddress ip;
+    tries++;
+    if (WiFi.hostByName(host, ip) == 1) {
+      if (tries > 1) {
+        LOGI("[OTA][DNS] DNS respondeu na consulta %lu (%lu ms).", static_cast<unsigned long>(tries),
+             static_cast<unsigned long>(msNow() - start));
+      }
+      return true;
+    }
+    if (WiFi.status() != WL_CONNECTED) return false;
+    if (timeReached(msNow(), start + maxWaitMs)) {
+      LOGW("[OTA][DNS] DNS sem resposta por %lu s (%lu consultas); tentando o download assim mesmo.",
+           static_cast<unsigned long>((msNow() - start) / 1000UL), static_cast<unsigned long>(tries));
+      return false;
+    }
+    if (tries == 1) LOGW("[OTA][DNS] DNS ainda sem resposta (roteador ligando?); aguardando até %lu s...",
+                         static_cast<unsigned long>(maxWaitMs / 1000UL));
+    uint32_t t0 = msNow();
+    while (!timeReached(msNow(), t0 + OTA_DNS_RETRY_MS)) {
+#ifdef ESP32
+      esp_task_wdt_reset();
+#endif
+      vTaskDelay(pdMS_TO_TICKS(100));
+    }
+  }
+}
+
 void executePendingOtaJobIfAny() {
   // v5.28.1: job do boot espera o Wi-Fi conectar (a task Net cuida disso) por até 90 s.
   if (s_otaJobFromBoot && g_otaJob.pending && WiFi.status() != WL_CONNECTED &&
@@ -556,6 +599,11 @@ void executePendingOtaJobIfAny() {
       safeCopy(finalFailError, sizeof(finalFailError), "wifi_lost_during_ota");
       finalFailReason = "ota_http_failed";
       continue;
+    }
+
+    {  // v5.30.1 (FW-OTA-5)
+      uint32_t left = timeReached(msNow(), deadlineMs) ? 0 : (deadlineMs - msNow());
+      waitDnsForOta(localOtaUrl, left < OTA_DNS_WAIT_MS ? left : OTA_DNS_WAIT_MS);
     }
 
     valveReadStateAtomic(valveCurrentlyOn, dummyOff);

@@ -14,6 +14,22 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.30.1] — 2026-12-07
+
+### Changed
+- Telemetry schema 3: twenty error counters that are almost always zero are sent only when
+  greater than zero (absent = 0). The typical line drops from ~1,450 to ~1,130 bytes, leaving
+  room under the 1,500-byte microSD line limit for diagnostics on bad days, and the offline
+  queue lasts longer (~20 days in 64 MB). State fields are always present.
+
+### Fixed
+- A display-button event is no longer dropped when the durable ACK outbox is only busy (lock
+  timeout was read as "zero free slots"); it waits in a small RAM queue and is recorded in order.
+- OTA download retries now wait (up to 20 s) for DNS to answer after Wi-Fi comes back, instead
+  of spending an attempt while the router is still booting.
+- Logs: the oldest history day is reported during partial cleanup passes; no "no MQTT session
+  for 0s" warning at boot.
+
 ## [fw 5.30.0] — 2026-12-07
 
 ### Fixed

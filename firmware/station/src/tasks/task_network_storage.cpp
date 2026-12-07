@@ -6,6 +6,8 @@
  * REVISÃO: 2026-12-06 UTC (v5.28.0)
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
+ * CHANGELOG 2026-12-07 (v5.30.1):
+ * - FW-LOG-2: o aviso "[NET][SUPERVISOR] Sem sessão MQTT" só depois de 30 s sem sessão.
  * CHANGELOG 2026-12-07 (v5.30.0):
  * - SD-2/SD-6: sdHousekeepingRun() no laço (espaço do cartão a cada 10 min; limpeza do histórico
  *   a cada 6 h, só com a válvula fechada e sem OTA).
@@ -188,7 +190,10 @@ void taskNetworkStorage(void* pvParameters) {
         valveOfflineFailsafeApplied = false;
       } else {
         uint32_t offlineElapsedMs = nowLoopMs - netDisconnectedSinceMs;
-        if (lastSupervisorLogMs == 0 || timeReached(nowLoopMs, lastSupervisorLogMs + NET_SUPERVISOR_LOG_EVERY_MS)) {
+        // v5.30.1 (FW-LOG-2): o 1º aviso só depois de NET_SUPERVISOR_FIRST_LOG_MS (o boot
+        // e o OTA reconectam em poucos segundos; "sem sessão há 0s" era ruído).
+        if (offlineElapsedMs >= NET_SUPERVISOR_FIRST_LOG_MS &&
+            (lastSupervisorLogMs == 0 || timeReached(nowLoopMs, lastSupervisorLogMs + NET_SUPERVISOR_LOG_EVERY_MS))) {
           lastSupervisorLogMs = nowLoopMs;
           LOGW("[NET][SUPERVISOR] Sem sessão MQTT há %lus (softReset=%lus | rebootFinal=%lus) | wifiStatus=%d freeHeap=%lu B maxBlock=%lu B",
                static_cast<unsigned long>(offlineElapsedMs / 1000UL),

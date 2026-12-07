@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/diagnostics_service.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Bloco 2 — F4.2 Tópico ack_receipt)
- * REVISÃO: 2026-12-07 UTC (v5.30.0: sys.sd_free_mb, sd_used_pct, hist_days, hist_del, aht_frozen;
+ * REVISÃO: 2026-12-07 UTC (v5.30.1: schema 3, contadores de erro só quando > 0 (FW-JSON-2);
+ *          v5.30.0: sys.sd_free_mb, sd_used_pct, hist_days, hist_del, aht_frozen;
  *          v5.29.1: modo seguro por reinícios em série (FW-04); sys.i2c_err,
  *          i2c_rec, heap_min_up, safe, crash_streak; sensores com 2 casas e corte de campos de
  *          diagnóstico se a linha passar do limite do cartão (FW-JSON-1);
@@ -11,7 +12,7 @@
  *          v5.28.0: sys.csv_err, sys.sd_del_err, sys.sd_torn, sys.q_full)
  * PROPÓSITO: Implementação das métricas de diagnóstico, identificação de boot,
  *            tópicos MQTT isolados (`command` vs `ack_receipt`) e serialização JSON
- *            de Telemetria (Schema V2) e Presença.
+ *            de Telemetria (Schema V3 desde a v5.30.1: contadores de erro só quando > 0) e Presença.
  * ===================================================================================
  */
 #include "services/diagnostics_service.h"
@@ -346,6 +347,8 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   bool anyHardwareAlert = (!g_sdOk || !g_rtcOk || !g_ahtOk || d.soil_fault);
 
   JsonObject sys = doc.createNestedObject("sys");
+  // v5.30.1 (FW-JSON-2, schema 3): contadores de ERRO via teljson::setCounter -> só entram
+  // quando > 0 (ausente = 0). Estado e identificação continuam sempre presentes.
   sys["fw"] = FW_VERSION;
   sys["part"] = g_runningPartition;
   sys["schema"] = TELEMETRY_SCHEMA_VERSION;
@@ -369,9 +372,9 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["wifi_disc"] = g_wifiDisconnects.load();
   sys["mqtt_reconn"] = g_mqttReconnects.load();
   sys["aht_err"] = g_sensorErrAHT.load();
-  sys["rain_interlocks"] = g_rainInterlocks.load();
-  sys["ack_drops"] = g_ackDrops.load();
-  sys["cmd_rejected"] = g_cmdRejected.load();  // v5.25.2 (Fase 3C)
+  teljson::setCounter(sys, "rain_interlocks", g_rainInterlocks.load());
+  teljson::setCounter(sys, "ack_drops", g_ackDrops.load());
+  teljson::setCounter(sys, "cmd_rejected", g_cmdRejected.load());  // v5.25.2 (Fase 3C)
   if (lockSem(durableAckMutex, 10)) {
     unsigned pendingAcks = 0, usedAcks = 0;
     for (unsigned i = 0; i < agroack::CAPACITY; ++i) {
@@ -382,39 +385,39 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
     sys["ack_outbox_used"] = usedAcks;
     sys["ack_outbox_fault"] = g_durableAcks.fault;
     // v5.26.0 (Fase 4.0-E): saúde do outbox v2
-    sys["ack_evicted"] = g_durableAcks.evicted;
-    sys["ack_repaired"] = g_durableAcks.repaired;
-    sys["ack_write_fail"] = g_durableAcks.writeFailures;
+    teljson::setCounter(sys, "ack_evicted", g_durableAcks.evicted);
+    teljson::setCounter(sys, "ack_repaired", g_durableAcks.repaired);
+    teljson::setCounter(sys, "ack_write_fail", g_durableAcks.writeFailures);
     if (g_durableAcks.fault) sys["health"] = "alert";
     unlockSem(durableAckMutex);
   } else {
     sys["ack_outbox_pending"] = nullptr;
     sys["ack_outbox_fault"] = nullptr;
   }
-  sys["ack_besteffort"] = g_ackBestEffort.load();
-  sys["ack_abandoned"] = g_ackAbandoned.load();
+  teljson::setCounter(sys, "ack_besteffort", g_ackBestEffort.load());
+  teljson::setCounter(sys, "ack_abandoned", g_ackAbandoned.load());
   sys["flood_rejects"] = g_floodRejects.load();
   {
     int32_t nvsFree = g_nvsFreeEntries.load();
     if (nvsFree >= 0) sys["nvs_free"] = nvsFree; else sys["nvs_free"] = nullptr;
   }
-  sys["telemetry_dropped"] = g_telemetryDropped.load();
+  teljson::setCounter(sys, "telemetry_dropped", g_telemetryDropped.load());
 
   sys["sd_ok"] = g_sdOk;
   sys["rtc_ok"] = g_rtcOk;
   sys["aht_ok"] = g_ahtOk;
   sys["soil_fault"] = d.soil_fault;
-  sys["sd_err"] = g_sdWriteErrors.load();
-  sys["corrupt_lines"] = g_sdCorruptLines.load();
+  teljson::setCounter(sys, "sd_err", g_sdWriteErrors.load());
+  teljson::setCounter(sys, "corrupt_lines", g_sdCorruptLines.load());
   // v5.28.0: saúde do cartão (histórico CSV, remoções, caudas cortadas, fila cheia)
-  sys["csv_err"] = g_csvErrors.load();
-  sys["sd_del_err"] = g_sdDeleteErrors.load();
-  sys["sd_torn"] = g_sdTornTails.load();
-  sys["q_full"] = g_queueFullRejects.load();
+  teljson::setCounter(sys, "csv_err", g_csvErrors.load());
+  teljson::setCounter(sys, "sd_del_err", g_sdDeleteErrors.load());
+  teljson::setCounter(sys, "sd_torn", g_sdTornTails.load());
+  teljson::setCounter(sys, "q_full", g_queueFullRejects.load());
   // v5.28.1: conferência da fila, montagem do boot e saúde da memória (OTA)
-  sys["sd_repair"] = g_sdAppendRepairs.load();
-  sys["sd_lost"] = g_sdAppendLost.load();
-  sys["sd_vfail"] = g_sdVerifyFails.load();
+  teljson::setCounter(sys, "sd_repair", g_sdAppendRepairs.load());
+  teljson::setCounter(sys, "sd_lost", g_sdAppendLost.load());
+  teljson::setCounter(sys, "sd_vfail", g_sdVerifyFails.load());
   sys["sd_boot_try"] = g_sdBootAttempts;
   sys["heap_min"] = static_cast<uint32_t>(esp_get_minimum_free_heap_size());
   sys["heap_blk"] = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
@@ -461,7 +464,7 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["tel_resent"] = g_telResent.load();
   // v5.29.0 (FW-06): último reinício controlado e quantos nas últimas 24 h
   if (g_rbLastWhy[0]) sys["rb_why"] = static_cast<const char*>(g_rbLastWhy);
-  sys["rb_24h"] = g_rbCount24h;
+  teljson::setCounter(sys, "rb_24h", g_rbCount24h);
   if (lockSem(sdMutex, 20)) {
     sys["pending_bytes"] = pendSz;
     sys["pending_off"] = g_pendingOffset;

@@ -3,7 +3,7 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/telemetry_json.h
- * REVISÃO: 2026-12-07 UTC (v5.29.1, FW-JSON-1)
+ * REVISÃO: 2026-12-07 UTC (v5.30.1 FW-JSON-2: setCounter; v5.29.1 FW-JSON-1)
  * PROPÓSITO: Regras do JSON da telemetria, testadas no PC com o ArduinoJson real:
  *   - setFixed2: número com 2 casas ("27.31" em vez de "27.30999947"): é o valor que a
  *     estação já arredondava, sem os dígitos falsos do float; menos bytes por linha.
@@ -33,6 +33,16 @@ inline void setFixed2(JsonObject o, const char* key, float v) {
     return;
   }
   o[key] = serialized(static_cast<char*>(b), static_cast<size_t>(n));  // char*: copiado
+}
+
+// v5.30.1 (FW-JSON-2): contador de ERRO só entra na linha quando é maior que zero
+// (schema 3: ausente = 0). Em 07/12 a linha típica tinha 1.447 B e chegava a 1.472 B com a
+// válvula ligada, de 1.500 B possíveis; ~20 contadores quase sempre zerados ocupavam ~310 B.
+// O site já lê esses campos com "?? 0". Contadores de estado (wifi_disc, mqtt_reconn,
+// aht_err, flood_rejects etc.) continuam sempre presentes.
+template <typename T>
+inline void setCounter(JsonObject o, const char* key, T v) {
+  if (v != 0) o[key] = v;
 }
 
 // Do menos útil para o mais útil. Só diagnóstico; a estação continua com tudo na RAM/log.

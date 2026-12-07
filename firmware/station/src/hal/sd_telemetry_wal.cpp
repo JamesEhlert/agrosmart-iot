@@ -21,6 +21,8 @@
  *   fila cheia e nada para apagar, as recusas não viram um laço de medidas no cartão.
  * - Relógio inválido: nada é apagado; o aviso sai uma vez por episódio.
  * - Log [SD][HIST] quando apaga e um resumo ("Verificação") na primeira rodada de cada boot.
+ * CHANGELOG 2026-12-07 (v5.30.1):
+ * - "histórico desde" correto também na rodada parcial (antes: "-" até a limpeza terminar).
  * CHANGELOG 2026-12-06 (v5.28.1):
  * - Montagem no boot com novas tentativas (sdInitBoot) e auto-recuperação a cada 5 s nos 2
  *   primeiros minutos: o cartão falhava sempre na 1a montagem (f_mount (3)) e só voltava aos 30 s.
@@ -1502,7 +1504,9 @@ static bool sdHistoryPurgePassLocked(int32_t today, uint32_t& deleted, const cha
           stop = true;
           break;
         }
-        if (deleted >= SD_HK_MAX_DELETES_PER_PASS) { more = true; stop = true; break; }
+        // v5.30.1 (FW-LOG-2): ao parar, este dia (ainda no cartão) é o mais antigo que sobrou:
+        // os anteriores já saíram, em ordem crescente.
+        if (deleted >= SD_HK_MAX_DELETES_PER_PASS) { oldestKept = days[id].key; more = true; stop = true; break; }
         char fpath[160];
         snprintf(fpath, sizeof(fpath), "%s/%s", mpath, days[id].name);
         uint32_t sz = 0;
@@ -1514,6 +1518,7 @@ static bool sdHistoryPurgePassLocked(int32_t today, uint32_t& deleted, const cha
           why = spaceLow ? "espaco" : "idade";
         } else {
           g_sdDeleteErrors++;
+          oldestKept = days[id].key;  // não saiu: continua sendo o mais antigo
           more = true; stop = true;  // tenta de novo na próxima rodada
           break;
         }
@@ -1522,7 +1527,7 @@ static bool sdHistoryPurgePassLocked(int32_t today, uint32_t& deleted, const cha
     }
     if (sdDirEmptyLocked(ypath)) SD.rmdir(ypath);
   }
-  if (!more) g_histOldestDay.store(oldestKept);
+  g_histOldestDay.store(oldestKept);  // v5.30.1: também na rodada parcial
   return more;
 }
 

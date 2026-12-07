@@ -7,6 +7,11 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-07 (v5.30.1) - achados da bancada da 5.30.0:
+ * - Fallback FW_VERSION "5.30.1"; TELEMETRY_SCHEMA_VERSION 3 (contadores de erro só quando > 0).
+ * - FW-ACK-5: DISP_EVT_PENDING_MAX, DISP_EVT_PENDING_MAX_AGE_MS, DISP_EVT_RETRY_MS.
+ * - FW-OTA-5: OTA_DNS_WAIT_MS, OTA_DNS_RETRY_MS (DNS pronto antes de gastar a tentativa).
+ * - FW-LOG-2: NET_SUPERVISOR_FIRST_LOG_MS (aviso de "sem MQTT" só depois de 30 s).
  * CHANGELOG 2026-12-07 (v5.30.0):
  * - Fallback FW_VERSION "5.30.0".
  * - SD-5: QUEUE_MAX_BYTES (16 MB) vira o teto SEM medida do cartão; com medida, a fila cresce até
@@ -78,7 +83,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.30.0"
+  #define FW_VERSION "5.30.1"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -110,7 +115,7 @@
 #endif
 
 #ifndef TELEMETRY_SCHEMA_VERSION
-  #define TELEMETRY_SCHEMA_VERSION 2
+  #define TELEMETRY_SCHEMA_VERSION 3  // v5.30.1: 3 = contadores de erro omitidos quando zero (ausente = 0)
 #endif
 
 #ifndef AGROSMART_TOPIC_PREFIX
@@ -187,6 +192,7 @@ static constexpr uint32_t WIFI_ASSOC_GRACE_MS           = 10000UL;              
 static constexpr uint32_t VALVE_OFFLINE_FAILSAFE_MS     = 180000UL;              // 3 min sem MQTT fecha válvula aberta (sem reiniciar MCU)
 static constexpr uint32_t NET_WIFI_SOFT_RESET_EVERY_MS  = 300000UL;              // 5 min sem MQTT recicla apenas o rádio Wi-Fi/TLS (sem reboot)
 static constexpr uint32_t NET_SUPERVISOR_MAX_OFFLINE_MS = 6UL * 3600UL * 1000UL; // 6h sem MQTT força reboot limpo como último recurso
+static constexpr uint32_t NET_SUPERVISOR_FIRST_LOG_MS   = 30000UL;               // v5.30.1 (FW-LOG-2): nada de "sem MQTT há 0s" no boot
 static constexpr uint32_t NET_SUPERVISOR_LOG_EVERY_MS   = 30000UL;               // Loga diagnóstico do supervisor a cada 30s quando desconectado
 static constexpr uint32_t PRESENCE_HEARTBEAT_EVERY_MS   = 300000UL;              // Reenvia presença online a cada 5 min (cura perda de Birth)
 static constexpr uint8_t  PRESENCE_QOS                  = 1;
@@ -236,6 +242,9 @@ static constexpr uint32_t BTN_IRRIG_DEFAULT_MIN        = 5UL;       // duração
 static constexpr uint32_t DISPLAY_TAP_ON_MS            = 5UL * 60UL * 1000UL;  // toque acende 5 min
 static constexpr uint32_t DISPLAY_BOOT_SHOW_MS         = 60UL * 1000UL;        // boot aceso 60 s
 static constexpr uint32_t VALVE_CMD_SECTION_WAIT_MS    = 500UL;     // seção crítica LIGAR/DESLIGAR
+static constexpr unsigned DISP_EVT_PENDING_MAX         = 4;         // v5.30.1 (FW-ACK-5): eventos do display esperando o outbox
+static constexpr uint32_t DISP_EVT_PENDING_MAX_AGE_MS  = 60000UL;   // espera máxima de um evento do display
+static constexpr uint32_t DISP_EVT_RETRY_MS            = 250UL;     // nova tentativa de gravar o evento
 static constexpr unsigned LOCAL_DISPLAY_EVENT_MIN_FREE = 4;         // evento do display só com folga no outbox
 static constexpr const char* NTP_SERVER       = "pool.ntp.org";
 static constexpr uint32_t NTP_RESYNC_EVERY_MS = 6UL * 3600UL * 1000UL; // Ressincroniza RTC via NTP a cada 6 horas
@@ -327,6 +336,8 @@ static constexpr uint32_t OTA_MAX_ATTEMPT_TIME_MS     = 180000UL; // Tempo máxi
 static constexpr uint32_t OTA_RESUME_BUDGET_MS        = 480000UL;
 static constexpr uint32_t OTA_RESUME_MAX_TRIES        = 10;
 static constexpr uint32_t OTA_RESUME_BACKOFF_MAX_MS   = 30000UL;
+static constexpr uint32_t OTA_DNS_WAIT_MS             = 20000UL;  // v5.30.1 (FW-OTA-5): espera o DNS responder depois do Wi-Fi
+static constexpr uint32_t OTA_DNS_RETRY_MS            = 1000UL;
 static constexpr uint32_t OTA_WIFI_WAIT_RESUME_MS     = 60000UL;  // espera do Wi-Fi por tentativa
 static constexpr uint32_t OTA_SELF_TEST_DEADLINE_MS          = 90000UL;  // Prazo máximo (90s com Wi-Fi ativo) para conectar ao MQTT
 static constexpr uint32_t OTA_SELF_TEST_ABSOLUTE_DEADLINE_MS = 600000UL; // Prazo absoluto (10 min desde o boot, com ou sem Wi-Fi)

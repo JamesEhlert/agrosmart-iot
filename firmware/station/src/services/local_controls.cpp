@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/local_controls.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-07 UTC (v5.29.1: botão de irrigação respeita o modo seguro por
+ * REVISÃO: 2026-12-07 UTC (v5.30.1 FW-ACK-5: evento do display com o outbox OCUPADO espera numa
+ *          fila em RAM em vez de ser descartado como "0 vagas"; btn_fault só quando > 0)
+ *          (v5.29.1: botão de irrigação respeita o modo seguro por
  *          reinícios anormais, como já respeitava o de energia)
  * REVISÃO ANTERIOR: 2026-11-24 UTC (v5.27.0)
  * PROPÓSITO: Botões físicos (display GPIO27, irrigação GPIO25), energia do display e
@@ -17,6 +19,8 @@
 #include "config/board_pins.h"
 #include "core/ack_outbox.h"
 #include "core/local_input.h"
+#include "core/display_event_queue.h"
+#include "core/telemetry_json.h"
 #include "core/time_math.h"
 #include "core/valve_controller.h"
 #include "hal/rtc_time_service.h"
@@ -41,6 +45,9 @@ static std::atomic<uint8_t>  s_btnMin{static_cast<uint8_t>(BTN_IRRIG_DEFAULT_MIN
 static std::atomic<uint8_t>  s_btnFault{0};      // bit0 = display travado, bit1 = irrigação travado
 static std::atomic<uint32_t> s_localSeq{0};
 static std::atomic<uint32_t> s_dispEvtSkipped{0};
+// v5.30.1 (FW-ACK-5): eventos do display esperando o outbox (só a task dos botões mexe).
+static dispevt::Queue<DISP_EVT_PENDING_MAX> s_dispPending;
+static uint32_t s_dispPendingLastTryMs = 0;
 
 static agrobtn::Button s_btnDisplay(agrobtn::Config{BTN_DEBOUNCE_MS, 0, BTN_STUCK_MS, BTN_REARM_MS});
 static agrobtn::Button s_btnIrrig(agrobtn::Config{BTN_DEBOUNCE_MS, BTN_IRRIG_HOLD_MS, BTN_STUCK_MS, BTN_REARM_MS});
@@ -200,23 +207,75 @@ static void localValveOn() {
 // ---------------------------------------------------------------------------------
 // Display pelo botão
 // ---------------------------------------------------------------------------------
-static void recordDisplayEvent(bool on, int32_t durationS) {
-  // O display é conveniência: o evento só entra no outbox se sobrar folga, para nunca
-  // tomar a vaga de que um LIGAR (remoto ou pelo botão) precisaria.
-  unsigned freeSlots = 0;
-  if (lockSem(durableAckMutex, 50)) {
-    freeSlots = g_durableAcks.freeSlots();
-    unlockSem(durableAckMutex);
-  }
-  if (freeSlots < LOCAL_DISPLAY_EVENT_MIN_FREE) {
-    s_dispEvtSkipped++;
-    LOGW("[LOCAL][DISPLAY] Evento nao registrado na nuvem (vagas livres=%u).", freeSlots);
-    return;
-  }
+static void enqueueDisplayEvent(bool on, int32_t durationS) {
   char id[48];
   nextLocalId(id, sizeof(id), "disp");
   if (id[0] == '\0') return;
   enqueueAck(id, "done", "display", durationS, on ? "display_on" : "display_off", nullptr);
+}
+
+static void recordDisplayEvent(bool on, int32_t durationS) {
+  // O display é conveniência: o evento só entra no outbox se sobrar folga, para nunca
+  // tomar a vaga de que um LIGAR (remoto ou pelo botão) precisaria.
+  // v5.30.1 (FW-ACK-5): lock que não saiu = outbox OCUPADO (não "0 vagas"): o evento espera.
+  unsigned freeSlots = 0;
+  bool lockOk = false;
+  if (s_dispPending.empty() && lockSem(durableAckMutex, 50)) {
+    lockOk = true;
+    freeSlots = g_durableAcks.freeSlots();
+    unlockSem(durableAckMutex);
+  }
+  switch (dispevt::decide(lockOk, freeSlots, LOCAL_DISPLAY_EVENT_MIN_FREE, s_dispPending.empty())) {
+    case dispevt::Record:
+      enqueueDisplayEvent(on, durationS);
+      return;
+    case dispevt::DropFull:
+      s_dispEvtSkipped++;
+      LOGW("[LOCAL][DISPLAY] Evento nao registrado na nuvem: outbox sem folga (vagas livres=%u, minimo=%u).",
+           freeSlots, static_cast<unsigned>(LOCAL_DISPLAY_EVENT_MIN_FREE));
+      return;
+    case dispevt::Defer:
+    default: {
+      dispevt::Event e;
+      e.on = on;
+      e.durationS = durationS;
+      e.atMs = msNow();
+      if (s_dispPending.push(e)) {
+        s_dispEvtSkipped++;
+        LOGW("[LOCAL][DISPLAY] Fila de eventos do display cheia: o mais antigo foi descartado.");
+      }
+      LOGD("[LOCAL][DISPLAY] Outbox ocupado: evento aguardando (%u na fila).", s_dispPending.count);
+      return;
+    }
+  }
+}
+
+// v5.30.1 (FW-ACK-5): grava os eventos que esperaram o outbox, em ordem, um por volta.
+static void drainDisplayEvents(uint32_t now) {
+  if (s_dispPending.empty()) return;
+  if (static_cast<uint32_t>(now - s_dispPendingLastTryMs) < DISP_EVT_RETRY_MS) return;
+  s_dispPendingLastTryMs = now;
+  unsigned expired = s_dispPending.expire(now, DISP_EVT_PENDING_MAX_AGE_MS);
+  if (expired > 0) {
+    s_dispEvtSkipped += expired;
+    LOGW("[LOCAL][DISPLAY] %u evento(s) do display esperaram mais de %lus pelo outbox e foram descartados.",
+         expired, static_cast<unsigned long>(DISP_EVT_PENDING_MAX_AGE_MS / 1000UL));
+  }
+  if (s_dispPending.empty()) return;
+  if (!lockSem(durableAckMutex, 10)) return;  // ainda ocupado: tenta na próxima volta
+  unsigned freeSlots = g_durableAcks.freeSlots();
+  unlockSem(durableAckMutex);
+  dispevt::Event e = s_dispPending.front();
+  s_dispPending.pop();
+  if (freeSlots < LOCAL_DISPLAY_EVENT_MIN_FREE) {
+    s_dispEvtSkipped++;
+    LOGW("[LOCAL][DISPLAY] Evento nao registrado na nuvem: outbox sem folga (vagas livres=%u, minimo=%u).",
+         freeSlots, static_cast<unsigned>(LOCAL_DISPLAY_EVENT_MIN_FREE));
+    return;
+  }
+  LOGI("[LOCAL][DISPLAY] Evento que aguardava o outbox registrado (%lu ms depois do aperto).",
+       static_cast<unsigned long>(now - e.atMs));
+  enqueueDisplayEvent(e.on, e.durationS);
 }
 
 static void handleDisplayTap() {
@@ -351,6 +410,8 @@ void taskLocalControls(void* pvParameters) {
         break;
     }
 
+    drainDisplayEvents(now);  // v5.30.1 (FW-ACK-5)
+
     // Fim de um "ligar por X min": acorda a taskDisplay para apagar na hora.
     if (static_cast<uint32_t>(now - lastDispCheckMs) >= 500UL) {
       lastDispCheckMs = now;
@@ -459,7 +520,7 @@ void localControlsFillSys(JsonObject sys) {
   sys["disp_def"] = def ? 1 : 0;
   sys["disp_left_s"] = left;
   sys["btn_min"] = static_cast<unsigned>(s_btnMin.load());
-  sys["btn_fault"] = static_cast<unsigned>(s_btnFault.load());
+  teljson::setCounter(sys, "btn_fault", static_cast<unsigned>(s_btnFault.load()));  // v5.30.1: só quando > 0
   uint32_t skipped = s_dispEvtSkipped.load();
   if (skipped) sys["disp_evt_skip"] = skipped;
 }
