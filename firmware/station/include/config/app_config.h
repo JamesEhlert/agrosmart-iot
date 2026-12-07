@@ -7,6 +7,11 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-07 (v5.30.2):
+ * - Fallback FW_VERSION "5.30.2". FW-SCHEMA-1: TELEMETRY_SCHEMA_VERSION 3 também no
+ *   platformio.ini (o -D vence o #ifndef daqui; test_host/config/verificar_flags.py confere).
+ * - FW-MEM-4: OTA_WIFI_LIGHT_RECONNECT_MS, OTA_WIFI_FULL_RESTART_MS (rádio reiniciado no
+ *   máximo 1 vez por OTA, em vez de a cada tentativa).
  * CHANGELOG 2026-12-07 (v5.30.1) - achados da bancada da 5.30.0:
  * - Fallback FW_VERSION "5.30.1"; TELEMETRY_SCHEMA_VERSION 3 (contadores de erro só quando > 0).
  * - FW-ACK-5: DISP_EVT_PENDING_MAX, DISP_EVT_PENDING_MAX_AGE_MS, DISP_EVT_RETRY_MS.
@@ -83,7 +88,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.30.1"
+  #define FW_VERSION "5.30.2"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -338,6 +343,8 @@ static constexpr uint32_t OTA_RESUME_MAX_TRIES        = 10;
 static constexpr uint32_t OTA_RESUME_BACKOFF_MAX_MS   = 30000UL;
 static constexpr uint32_t OTA_DNS_WAIT_MS             = 20000UL;  // v5.30.1 (FW-OTA-5): espera o DNS responder depois do Wi-Fi
 static constexpr uint32_t OTA_DNS_RETRY_MS            = 1000UL;
+static constexpr uint32_t OTA_WIFI_LIGHT_RECONNECT_MS = 20000UL;  // v5.30.2 (FW-MEM-4): pede nova associação (sem desligar o rádio)
+static constexpr uint32_t OTA_WIFI_FULL_RESTART_MS    = 45000UL;  // reinício completo do rádio: no máximo 1 vez por OTA
 static constexpr uint32_t OTA_WIFI_WAIT_RESUME_MS     = 60000UL;  // espera do Wi-Fi por tentativa
 static constexpr uint32_t OTA_SELF_TEST_DEADLINE_MS          = 90000UL;  // Prazo máximo (90s com Wi-Fi ativo) para conectar ao MQTT
 static constexpr uint32_t OTA_SELF_TEST_ABSOLUTE_DEADLINE_MS = 600000UL; // Prazo absoluto (10 min desde o boot, com ou sem Wi-Fi)

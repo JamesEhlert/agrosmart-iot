@@ -14,6 +14,22 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.30.2 + web 5.63.0] — 2026-12-07
+
+### Fixed
+- Firmware: telemetry is now really tagged schema 3 (5.30.1 sent 2 because a `-D` build flag
+  overrides the header default); a new check (`test_host/config/verificar_flags.py`) compares
+  every `-D` flag with its header default on each release.
+- Firmware: while an OTA waits for Wi-Fi, the radio is no longer switched off and on before
+  every attempt (heap minimum dropped from 22.6 to 16.4 KB over two OTAs). It now waits for the
+  core's auto-reconnect, re-associates once per wait and restarts the radio at most once per
+  OTA; each attempt logs free heap and largest block.
+- Firmware: a microSD write verification that is corrected right away is logged as a warning.
+
+### Added
+- Web: OTA progress and outcome are recorded in the exportable diagnostics log (one line per
+  real change of `ota_status` or installed firmware, warnings for failures).
+
 ## [web 5.62.0] — 2026-12-07
 
 ### Added

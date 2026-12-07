@@ -8,6 +8,12 @@
  *            Rollback de emergência com motivo persistido (`ota_rbwhy`), bloqueio
  *            de versão problemática (`ota_badver`) e download OTA HTTPS S3 com
  *            revalidação ECDSA P-256 + SHA-256 e CA bundle dedicado.
+ * CHANGELOG 2026-12-07 (v5.30.2):
+ * - FW-MEM-4: a espera do Wi-Fi entre tentativas não desliga mais o rádio toda vez
+ *   (`WiFi.disconnect(true)` + `begin` realocava os buffers do Wi-Fi a cada tentativa; em 07/12
+ *   o mínimo de RAM caiu 22,6 -> 19,5 -> 16,4 KB ao longo de dois OTAs). Agora espera a
+ *   reconexão automática do core, pede nova associação aos 20 s (`WiFi.reconnect()`) e só
+ *   reinicia o rádio aos 45 s, no máximo 1 vez por OTA. Cada tentativa loga a memória.
  * CHANGELOG 2026-12-07 (v5.30.1):
  * - FW-OTA-5: depois que o Wi-Fi volta, confere se o DNS já responde (até OTA_DNS_WAIT_MS)
  *   antes de abrir o download. Em 07/12 a tentativa 4 gastou 7 s e um backoff de 30 s com
@@ -43,6 +49,7 @@
 #include "services/ota_signature.h"
 #include "core/time_math.h"
 #include "core/url_parts.h"
+#include "core/ota_wifi_policy.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
 #include "hal/sd_telemetry_wal.h"
@@ -353,23 +360,46 @@ bool scheduleOtaJob(const char* cmdId, const char* version, const char* sha256,
   return true;
 }
 
+// v5.30.2 (FW-MEM-4): reinício completo do rádio no máximo 1 vez por job de OTA.
+static bool s_otaRadioRestartUsed = false;
+
 bool waitWifiForOtaRetry(uint32_t maxWaitMs) {
   if (WiFi.status() == WL_CONNECTED) return true;
-  LOGW("[OTA][NET-RECOVERY] Wi-Fi desconectado! Tentando reconectar por até %lus...",
+  LOGW("[OTA][NET-RECOVERY] Wi-Fi desconectado! Aguardando a reconexão por até %lus (rádio ligado)...",
        static_cast<unsigned long>(maxWaitMs / 1000UL));
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
+  // v5.30.2: o core (autoReconnect, padrão) já tenta de novo a cada desconexão. Desligar e
+  // religar o rádio a cada tentativa realocava os buffers do Wi-Fi e fragmentava a RAM.
+  bool lightDone = false;
   uint32_t start = msNow();
   while (!timeReached(msNow(), start + maxWaitMs)) {
 #ifdef ESP32
     esp_task_wdt_reset();
 #endif
     if (WiFi.status() == WL_CONNECTED) {
-      LOGD("[OTA][NET-RECOVERY] Wi-Fi restabelecido! IP=%s RSSI=%d dBm",
-           WiFi.localIP().toString().c_str(), WiFi.RSSI());
+      LOGD("[OTA][NET-RECOVERY] Wi-Fi restabelecido em %lu ms! IP=%s RSSI=%d dBm",
+           static_cast<unsigned long>(msNow() - start), WiFi.localIP().toString().c_str(), WiFi.RSSI());
       return true;
+    }
+    uint32_t el = msNow() - start;
+    switch (otawifi::next(el, lightDone, s_otaRadioRestartUsed, OTA_WIFI_LIGHT_RECONNECT_MS,
+                          OTA_WIFI_FULL_RESTART_MS)) {
+      case otawifi::Reassociate:
+        lightDone = true;
+        LOGD("[OTA][NET-RECOVERY] Pedindo nova associação ao roteador (sem desligar o rádio)...");
+        WiFi.reconnect();
+        break;
+      case otawifi::RestartRadio:
+        s_otaRadioRestartUsed = true;
+        lightDone = true;
+        LOGW("[OTA][NET-RECOVERY] Sem Wi-Fi há %lus: reiniciando o rádio (1 vez por OTA)...",
+             static_cast<unsigned long>(el / 1000UL));
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_STA);
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+        break;
+      case otawifi::Wait:
+      default:
+        break;
     }
     vTaskDelay(pdMS_TO_TICKS(250));
   }
@@ -548,6 +578,7 @@ void executePendingOtaJobIfAny() {
   // O hash incremental continua valendo porque os bytes chegam em ordem. Se o servidor ignorar
   // o Range (200) ou o Content-Range não bater, recomeça do zero (nunca grava fora de ordem).
   const uint32_t deadlineMs = tGlobalOtaStart + OTA_RESUME_BUDGET_MS;
+  s_otaRadioRestartUsed = false;  // v5.30.2 (FW-MEM-4): vale por job de OTA
   mbedtls_sha256_context shaCtx;
   mbedtls_sha256_init(&shaCtx);
   bool updateOpen = false;
@@ -629,6 +660,11 @@ void executePendingOtaJobIfAny() {
     LOGI("[OTA][HTTP] Tentativa %lu: abrindo conexão HTTPS direta com Amazon S3 (url_len=%u chars, a partir do byte %lu)...",
          static_cast<unsigned long>(attempt), static_cast<unsigned>(strlen(localOtaUrl)),
          static_cast<unsigned long>(totalWritten));
+    // v5.30.2 (FW-MEM-4): memória no início de cada tentativa (prova de que não cai mais)
+    LOGI("[OTA][MEM] Tentativa %lu: livre=%lu B | maior bloco=%lu B | mínimo desde o boot=%lu B",
+         static_cast<unsigned long>(attempt), static_cast<unsigned long>(esp_get_free_heap_size()),
+         static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
+         static_cast<unsigned long>(esp_get_minimum_free_heap_size()));
 
     uint32_t tHttpStart = msNow();
     if (!http.begin(otaTlsClient, localOtaUrl)) {

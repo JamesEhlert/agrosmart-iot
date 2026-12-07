@@ -21,6 +21,9 @@
  *   fila cheia e nada para apagar, as recusas não viram um laço de medidas no cartão.
  * - Relógio inválido: nada é apagado; o aviso sai uma vez por episódio.
  * - Log [SD][HIST] quando apaga e um resumo ("Verificação") na primeira rodada de cada boot.
+ * CHANGELOG 2026-12-07 (v5.30.2):
+ * - Conferência que falhou e foi corrigida vira aviso (WRN), com uma linha de "corrigida" também
+ *   na 2a tentativa; ERR fica para falha de verdade ou perda.
  * CHANGELOG 2026-12-07 (v5.30.1):
  * - "histórico desde" correto também na rodada parcial (antes: "-" até a limpeza terminar).
  * CHANGELOG 2026-12-06 (v5.28.1):
@@ -814,7 +817,9 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
     uint32_t sizeReal = walFileSizeLocked(path);
     if (sizeReal != sizeBefore + addedBytes) {
       g_sdVerifyFails++;
-      LOGE("[SD][WAL-VERIFY] Conferência falhou em %s: %lu B (esperado %lu B). Tentando de novo...",
+      // v5.30.2: aviso (não erro): a linha está na RAM e é regravada a seguir. Erro de verdade
+      // só se as novas tentativas também falharem (sdMarkErrorAndTriggerReinit) ou houver perda.
+      LOGW("[SD][WAL-VERIFY] Conferência falhou em %s: %lu B (esperado %lu B). Regravando da RAM...",
            path, static_cast<unsigned long>(sizeReal),
            static_cast<unsigned long>(sizeBefore + addedBytes));
       okWrite = false;
@@ -836,7 +841,8 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
           okWrite = true;
           sizeBefore = s2;
           g_queueBytesDirty.store(true);
-          if (tryN > 0) LOGW("[SD][WAL-VERIFY] Gravação conferida na 3a tentativa (sem remontar o cartão).");
+          LOGW("[SD][WAL-VERIFY] Gravação corrigida e conferida na %lua tentativa (sem perda).",
+               static_cast<unsigned long>(tryN + 2));
         }
       }
     }

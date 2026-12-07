@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1C — Probe Server-Side + Anti-PII)
  * DATA DE ATUALIZAÇÃO: 2026-11-22T19:03:00Z (UTC)
- * VERSÃO: v5.54.0 (aviso de fim da sessão de convidado não sobrescreve outro já gravado);
+ * VERSÃO: v5.63.0 (andamento do OTA no log de diagnóstico, WEB-52); v5.54.0 (aviso de fim da sessão de convidado não sobrescreve outro já gravado);
  *         v5.31.0 (Sondagem de Operador com Cache por UID + Zero Heuristicas por E-mail)
  * PROPÓSITO: Provedores globais da aplicação Web:
  *            1. TanStack QueryClient (sem retry em 401/403 e limpeza no Logout);
@@ -15,6 +15,8 @@
  *               `devices/{id}` para o titular e `devices/{id}/demo_view/current` para a
  *               sessão Demo, com logout imediato em `permission-denied` ou expiração.
  * CHANGELOG:
+ * - v5.63.0: (WEB-52) cada mudança real do `ota_status` (ou da versão instalada) da estação
+ *            selecionada vira uma linha `ota.status.*` no log de diagnóstico exportável.
  * - v5.31.0:
  *   * Substitui `isAuthorizedOperatorEmail` por `verifyOperatorAccess` com cache por UID
  *     (evita leituras repetidas no Firestore durante renovação automática de token).
@@ -42,6 +44,8 @@ import {
 } from '../../features/auth/api/authService';
 import { DeviceModel } from '../../features/devices/model/device.types';
 import { subscribeToDeviceDocument } from '../../features/devices/api/deviceRepository';
+import { createOtaDiagnosticsTracker } from '../../features/firmware-update/model/otaDiagnostics';
+import { logWebDiagnostic } from '../../shared/lib/diagnostics';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -150,6 +154,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   const [userDeviceIds, setUserDeviceIds] = useState<string[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [selectedDevice, setSelectedDevice] = useState<DeviceModel | null>(null);
+  // v5.63.0 (WEB-52): andamento do OTA no log de diagnóstico (uma linha por mudança real)
+  const otaDiagTracker = useRef(createOtaDiagnosticsTracker());
   const [isLoadingUserList, setIsLoadingUserList] = useState<boolean>(true);
   const [isLoadingDeviceDoc, setIsLoadingDeviceDoc] = useState<boolean>(false);
   const [deviceLoadError, setDeviceLoadError] = useState<string | null>(null);
@@ -421,6 +427,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       selectedDeviceId,
       (deviceModel) => {
         setSelectedDevice(deviceModel);
+        const otaEv = otaDiagTracker.current.observe(deviceModel);
+        if (otaEv) logWebDiagnostic(otaEv.level, otaEv.eventName, otaEv.fields);
         setIsLoadingDeviceDoc(false);
         setDeviceLoadError(null);
       },
