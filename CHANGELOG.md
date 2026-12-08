@@ -15,6 +15,14 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.66.1] — 2026-12-08
+
+### Reverted
+- The guest history projection (web 5.66.0, ack 5.35.0, scheduler 5.31.0) was rolled back by a
+  product decision: guest sessions keep read-only access to the full audit log; deletion remains
+  owner-only. The Firestore rules 5.33.0 were never deployed (the deployment script stopped at its
+  emulator gate), so production rules stayed at 5.32.0.
+
 ## [Guest history — web 5.66.0, rules 5.33.0, ack 5.35.0, scheduler 5.31.0] — 2026-12-08
 
 ### Security

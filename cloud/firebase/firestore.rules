@@ -2,15 +2,8 @@
 // ARQUIVO: firestore.rules (Cloud Firestore Security Rules)
 // PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 // RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3D — Verificacao final de robustez)
-// ULTIMA ATUALIZACAO: 2026-12-08T12:00:00Z (UTC)
-// VERSAO: v5.33.0 (Historico do convidado em colecao separada e sanitizada — WEB-06)
-// =====================================================================================
-// CHANGELOG v5.33.0 (web 5.66.0, AckToFirestore 5.35.0, Scheduler_Logic 5.31.0):
-// - HISTORY: leitura SO do titular. A Demo deixa de ler o historico completo (alertas de
-//   seguranca, OTA, config, topico MQTT, ids e erros internos).
-// - HISTORY_GUEST (novo): projecao sanitizada gravada so pelas Lambdas (lista permitida:
-//   apenas acionamentos da valvula). Leitura: titular ou Demo com sessao ativa. Escrita:
-//   ninguem pelo cliente. Exclusao: so o titular (o site apaga a copia junto com o log).
+// ULTIMA ATUALIZACAO: 2026-11-24T09:00:00Z (UTC)
+// VERSAO: v5.32.0 (Titular exclui logs do historico; alertas de seguranca protegidos 30 dias)
 // =====================================================================================
 // CHANGELOG v5.32.0 (web 5.36.0 — pagina Logs & Auditoria):
 // - HISTORY: o TITULAR pode EXCLUIR registros da linha do tempo (`history`). Ninguem cria
@@ -351,22 +344,12 @@ service cloud.firestore {
       }
 
       // -------------------------
-      // HISTORY (auditoria completa; v5.33.0: SO o titular le; v5.32.0: titular exclui,
-      // exceto alerta de seguranca recente)
+      // HISTORY (leitura de auditoria; v5.32.0: titular exclui, exceto alerta recente)
       // -------------------------
       match /history/{logId} {
-        allow read: if isOwner(deviceId);
-        allow create, update: if false;
-        allow delete: if isOwner(deviceId) && !isProtectedSecurityLog(resource);
-      }
-
-      // -------------------------
-      // HISTORY_GUEST (v5.33.0: projecao sanitizada para a Demo; so as Lambdas gravam)
-      // -------------------------
-      match /history_guest/{logId} {
         allow read: if isOwnerOrActiveDemo(deviceId);
         allow create, update: if false;
-        allow delete: if isOwner(deviceId);
+        allow delete: if isOwner(deviceId) && !isProtectedSecurityLog(resource);
       }
     }
 

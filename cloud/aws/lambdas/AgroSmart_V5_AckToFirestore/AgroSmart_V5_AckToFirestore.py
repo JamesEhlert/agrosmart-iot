@@ -4,18 +4,9 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFire
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3C — Itens 1 e 4)
 DATA DE CRIACAO: 2026-02-18 06:15
-ULTIMA ATUALIZACAO: 2026-12-08T12:00:00Z (UTC)
-VERSAO: v5.35.0 — Histórico do convidado em coleção separada e sanitizada (WEB-06)
+ULTIMA ATUALIZACAO: 2026-12-08T00:00:00Z (UTC)
+VERSAO: v5.34.0 — Resumo da rajada do botão do display (firmware 5.30.4)
 =====================================================================================
-CHANGELOG v5.35.0 (2026-12-08, backlog WEB-06):
-- Na MESMA transação do `history/cmd-{id}`, grava a projeção do convidado em
-  `history_guest/cmd-{id}` (lista permitida; bloco AGRO_GUEST_HISTORY v1, cópia exata de
-  `backend/shared/agro_guest_history.py`). Só válvula: LIGAR/DESLIGAR do app, do
-  convidado e da agenda (desfecho) e botão físico LIGAR/DESLIGAR. Nunca entram: alerta
-  de segurança/comando não registrado, OTA, config, display, diagnóstico.
-- Sem tópico MQTT, event_id, boot_id, sys, erro, evidência, motivo bruto; mensagem gerada
-  a partir de códigos. Erro na projeção só gera WARN `guest_history_projection_failed`:
-  o ACK, a válvula e o histórico do titular seguem exatamente como na v5.34.0.
 CHANGELOG v5.34.0 (2026-12-08, firmware 5.30.4, backlog ACK-04 / FW-BTN-2):
 - O firmware 5.30.4 grava UM evento `loc-...-disp` por rajada de apertos do botão do
   display, com `taps` (trocas aceitas, 1..65535), `taps_span_s` (segundos do 1º ao último
@@ -215,7 +206,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "AckToFirestore",
-        "fw_backend": "v5.35.0",
+        "fw_backend": "v5.34.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -597,243 +588,6 @@ def _local_event_kind(command_id: str) -> Optional[str]:
     """v5.33.0: 'on' | 'off' | 'disp' para eventos dos botões; None para o resto."""
     m = _LOCAL_EVENT_RE.fullmatch(command_id or "")
     return m.group(1) if m else None
-
-
-# >>> AGRO_GUEST_HISTORY_BEGIN v1 (copia exata de backend/shared/agro_guest_history.py)
-import datetime as _gh_dt
-import re as _gh_re
-
-GUEST_HISTORY_COLLECTION = "history_guest"
-GUEST_PROJECTION_VERSION = 1
-GUEST_RETENTION_DAYS = 90
-
-_GH_ID_RE = _gh_re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
-_GH_REASON_RE = _gh_re.compile(r"^[a-z0-9_]{1,48}$")
-_GH_SOIL_RE = _gh_re.compile(r"(\d{1,3})\s*%\s*\(Meta:\s*(\d{1,3})\s*%\)")
-
-# Motivos de valvula que o convidado pode ver (o site ja traduz todos).
-_GH_SAFE_REASONS = frozenset((
-    "duration_elapsed", "timeout", "safety_timeout", "manual_stop", "manual_off",
-    "already_off", "valve_not_on", "rain_interlock", "power_loss_reset",
-    "duplicate_ignored", "command_expired", "rate_limited", "device_rate_limited",
-    "valve_cooldown", "ack_outbox_busy", "ack_storage_unavailable",
-    "failsafe_no_deadline", "failsafe", "power_unstable", "station_unstable",
-    "power_loss_rollback", "failsafe_guard_timer", "valve_task_stall",
-    "valve_guard_pending", "cancelled_by_off", "superseded_by_off",
-    "valve_already_open", "no_ack_timeout", "local_button_stop", "button_stuck",
-    "raining_before_activation", "raining_now", "valve_busy", "valve_failed_to_start",
-    "brownout_safe_mode", "durable_reservation_failed", "station_busy",
-    # motivos de agenda pulada (gerados por _gh_skip_reason)
-    "demo_pass_expired", "demo_cooldown", "demo_quota_exhausted",
-    "telemetry_unavailable", "soil_sensor_fault", "soil_already_wet",
-    "rain_forecast", "schedule_skipped",
-))
-_GH_REASON_ALIASES = {
-    "crash_loop_safe_mode": "station_unstable",
-    "ota_busy": "station_busy",
-    "ota_in_progress": "station_busy",
-}
-_GH_EARLY_STOP = frozenset((
-    "manual_off", "manual_stop", "local_button_stop", "cancelled_by_off",
-    "superseded_by_off", "button_stuck", "rain_interlock",
-))
-_GH_SKIP_TEXT = {
-    "demo_pass_expired": "agenda do convidado pausada porque o passe terminou",
-    "demo_cooldown": "limite de espera do convidado entre irrigações",
-    "demo_quota_exhausted": "cota de irrigação do convidado esgotada",
-    "station_busy": "estação em manutenção",
-    "valve_busy": "válvula ocupada por outra operação",
-    "telemetry_unavailable": "leituras da estação indisponíveis, proteção ativa",
-    "soil_sensor_fault": "sensor de solo com falha",
-    "raining_now": "chuva detectada no local",
-    "rain_forecast": "previsão de chuva",
-    "schedule_skipped": "proteção automática",
-}
-
-
-def _gh_str(value):
-    return value.strip() if isinstance(value, str) else ""
-
-
-def _gh_int(value, lo, hi):
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value if lo <= value <= hi else None
-
-
-def _gh_dur_text(seconds):
-    """Mesmo padrao do historico ('por N s'): o site converte para '5 min'."""
-    return f" por {seconds} s" if seconds else ""
-
-
-def _gh_reason(value):
-    r = _gh_str(value).lower()
-    if not r or not _GH_REASON_RE.match(r):
-        return None
-    r = _GH_REASON_ALIASES.get(r, r)
-    if r in _GH_SAFE_REASONS:
-        return r
-    return "station_busy" if r.startswith("ota_") else None
-
-
-def _gh_skip_reason(record, extra):
-    """Classifica a agenda pulada so por codigos e prefixos fixos (texto nunca copiado)."""
-    code = _gh_reason(extra.get("reason"))
-    if code:
-        return code, None
-    if extra.get("locked_origin") is not None:
-        return "valve_busy", None
-    if extra.get("telemetry_max_age_sec") is not None:
-        return "telemetry_unavailable", None
-    msg = _gh_str(record.get("message"))
-    if _gh_str(record.get("source")) == "weather_ai":
-        return ("raining_now", None) if "chuva no momento" in msg else ("rain_forecast", None)
-    if "Sensor de solo" in msg:
-        return "soil_sensor_fault", None
-    m = _GH_SOIL_RE.search(msg)
-    if m:
-        return "soil_already_wet", (int(m.group(1)), int(m.group(2)))
-    return "schedule_skipped", None
-
-
-def guest_history_projection(record, *, now_epoch):
-    """
-    Recebe o registro de `history` (ja mesclado com o que existia) e devolve o
-    documento sanitizado para `history_guest`, ou None se o convidado nao deve ve-lo.
-    `timestamp`/`updated_at` passam como vierem (sentinela do servidor ou data).
-    """
-    if not isinstance(record, dict):
-        return None
-    details = record.get("details") if isinstance(record.get("details"), dict) else {}
-    typ = _gh_str(record.get("type")).lower()
-    src = _gh_str(record.get("source")).lower()
-    if (
-        typ == "security_alert"
-        or src in ("unregistered", "device", "ota", "config")
-        or _gh_str(record.get("event_code")) == "CMD_UNREGISTERED"
-        or details.get("unregistered") is True
-        or typ.startswith("ota")
-    ):
-        return None
-
-    req = details.get("requested") if isinstance(details.get("requested"), dict) else {}
-    fin = details.get("final") if isinstance(details.get("final"), dict) else {}
-    req_d = _gh_int(req.get("duration"), 0, 86400)
-    fin_d = _gh_int(fin.get("duration"), 0, 86400)
-    status = _gh_str(record.get("status")).lower()
-    result = _gh_str(record.get("result")).lower() or _gh_str(details.get("result")).lower()
-    result = result if result in ("success", "failed") else None
-    reason = _gh_reason(record.get("reason"))
-    raw_cid = _gh_str(record.get("command_id"))
-    cid = raw_cid if _GH_ID_RE.match(raw_cid) else None
-    sched_id = _gh_str(record.get("schedule_id"))
-    is_sched = bool(sched_id) or src == "schedule" or (cid or "").startswith("sched-")
-    pre = "Agendamento: " if is_sched else ""
-
-    if typ == "skipped":
-        extra = record.get("extra") if isinstance(record.get("extra"), dict) else {}
-        reason, soil = _gh_skip_reason(record, extra)
-        out_type, out_src, action, status, result = "skipped", (
-            "weather_ai" if src == "weather_ai" else "schedule"), "on", "skipped", None
-        if soil:
-            message = f"Agendamento não executado: solo já úmido ({soil[0]}%, meta {soil[1]}%)"
-        else:
-            message = f"Agendamento não executado: {_GH_SKIP_TEXT.get(reason, _GH_SKIP_TEXT['schedule_skipped'])}"
-    elif typ == "local_action":
-        kind = _gh_str(record.get("local_kind")).lower() or _gh_str(details.get("local_kind")).lower()
-        if kind not in ("on", "off"):
-            return None   # display e qualquer outro botao ficam de fora
-        out_type, out_src, action, cid = "local_action", "local_button", kind, None
-        if status not in ("started", "done", "failed"):
-            return None
-        if kind == "off":
-            message = "Válvula desligada pelo botão da estação"
-        elif status == "started":
-            message = f"Irrigação ligada pelo botão da estação{_gh_dur_text(req_d)}"
-        elif result == "failed" or status == "failed":
-            message = "Irrigação pelo botão da estação não realizada"
-        elif reason in _GH_EARLY_STOP:
-            message = f"Irrigação pelo botão da estação encerrada antes do fim{_gh_dur_text(fin_d)}"
-        else:
-            message = f"Irrigação pelo botão da estação concluída{_gh_dur_text(fin_d or req_d)}"
-    elif typ == "command_execution":
-        action = _gh_str(req.get("action")).lower() or _gh_str(fin.get("action")).lower()
-        if action not in ("on", "off"):
-            return None   # OTA, config, display: so o titular ve
-        if not status and result:
-            status = "done" if result == "success" else "failed"
-        if status not in ("done", "failed", "unconfirmed"):
-            return None   # pending/started/received: so o desfecho e projetado
-        if status == "unconfirmed":
-            result = None   # sem confirmacao nao ha resultado (mesmo que um campo antigo diga outra coisa)
-        out_type = "command_execution"
-        out_src = "schedule" if is_sched else "manual"
-        if status == "unconfirmed":
-            message = f"{pre}{'irrigação' if action == 'on' else 'desligamento'} sem confirmação da estação"
-        elif action == "off":
-            message = f"{pre}válvula desligada" if result != "failed" else f"{pre}desligamento não realizado"
-        elif result == "failed" or status == "failed":
-            message = f"{pre}irrigação não realizada"
-        elif reason in _GH_EARLY_STOP:
-            message = f"{pre}irrigação encerrada antes do fim{_gh_dur_text(fin_d)}"
-        else:
-            message = f"{pre}irrigação concluída{_gh_dur_text(fin_d or req_d)}"
-        message = message[0].upper() + message[1:]
-    else:
-        return None
-
-    ts = record.get("timestamp")
-    if ts is None:
-        ts = record.get("updated_at")
-    if ts is None:
-        return None   # sem data o registro nao apareceria na linha do tempo
-    doc = {
-        "type": out_type,
-        "source": out_src,
-        "status": status,
-        "result": result,
-        "reason": reason,
-        "message": message,
-        "command_id": cid,
-        "details": {
-            "requested": {"action": action, "duration": req_d},
-            "final": {"action": _gh_str(fin.get("action")).lower() or action, "duration": fin_d},
-        },
-        "timestamp": ts,
-        "updated_at": record.get("updated_at") if record.get("updated_at") is not None else ts,
-        "projection_version": GUEST_PROJECTION_VERSION,
-        "expires_at": _gh_dt.datetime.fromtimestamp(
-            int(now_epoch) + GUEST_RETENTION_DAYS * 86400, tz=_gh_dt.timezone.utc),
-    }
-    if is_sched:
-        if sched_id and _GH_ID_RE.match(sched_id):
-            doc["schedule_id"] = sched_id
-        label = record.get("schedule_label")
-        if isinstance(label, str) and label.strip():
-            doc["schedule_label"] = label.strip()[:80]
-    tzo = _gh_int(record.get("station_tz_offset"), -12, 14)
-    if tzo is not None:
-        doc["station_tz_offset"] = tzo
-    for key in ("result", "reason", "command_id"):
-        if doc[key] is None:
-            del doc[key]
-    for part in ("requested", "final"):
-        if doc["details"][part]["duration"] is None:
-            del doc["details"][part]["duration"]
-    return doc
-# <<< AGRO_GUEST_HISTORY_END v1
-
-
-def _mirror_guest_history(transaction: Any, device_ref: Any, history_id: str, record: Dict[str, Any]) -> None:
-    """v5.35.0 (WEB-06): grava a projecao do convidado NA MESMA transacao do historico.
-    Falha da projecao nunca derruba o ACK: so sai o log WARN e o historico segue normal."""
-    try:
-        doc = guest_history_projection(record, now_epoch=int(time.time()))
-    except Exception as exc:  # projecao e acessoria: o ACK e a valvula vem primeiro
-        _log("WARN", "guest_history_projection_failed", history_id=history_id, error=type(exc).__name__)
-        return
-    if doc is not None:
-        transaction.set(device_ref.collection(GUEST_HISTORY_COLLECTION).document(history_id), doc)
 
 
 def _build_local_history_message(
@@ -2092,8 +1846,6 @@ def _process_ack_unified_transaction(
                 history_doc["error"] = error_value
 
             transaction.set(history_ref, history_doc, merge=True)
-            # v5.35.0 (WEB-06): projeção sanitizada do convidado, mesma transação.
-            _mirror_guest_history(transaction, device_ref, f"cmd-{command_id}", history_doc)
 
         return (
             is_out_of_order_regression,

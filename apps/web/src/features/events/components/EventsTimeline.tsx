@@ -102,8 +102,6 @@ interface EventsTimelineProps {
   device: DeviceModel;
   /** Titular: pode selecionar e excluir. Demo: somente leitura. */
   canManage?: boolean;
-  /** v5.66.0 (WEB-06): convidado lê a projeção sanitizada (`history_guest`). */
-  guestView?: boolean;
 }
 
 
@@ -245,7 +243,7 @@ function getEventBadgeStyle(log: ActivityLogModel): {
 
 const CHIP_ALERT: ReadonlySet<LogCategoryKey> = new Set<LogCategoryKey>(['security', 'failed', 'unconfirmed']);
 
-export function EventsTimeline({ device, canManage = false, guestView = false }: EventsTimelineProps) {
+export function EventsTimeline({ device, canManage = false }: EventsTimelineProps) {
   const tzOffset = device.settings.timezoneOffset;
 
   // ---------- Filtros ----------
@@ -285,7 +283,6 @@ export function EventsTimeline({ device, canManage = false, guestView = false }:
     order,
     category,
     search,
-    guest: guestView,
   });
 
   // ---------- Seleção (vale entre páginas; limpa quando o intervalo muda) ----------
