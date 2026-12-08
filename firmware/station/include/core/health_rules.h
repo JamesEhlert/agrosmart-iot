@@ -3,7 +3,7 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/health_rules.h
- * REVISÃO: 2026-12-07 UTC (v5.30.0: sensorwatch / FW-07; v5.29.1: demais regras)
+ * REVISÃO: 2026-12-08 UTC (v5.31.0: sensorwatch por canal / SENS-02; v5.30.0: FW-07; v5.29.1: demais regras)
  * PROPÓSITO: Regras puras (sem hardware, testadas no PC) do supervisor de saúde:
  *   - i2chealth : quando recuperar o barramento I2C (FW-02);
  *   - crashloop : série de reinícios anormais -> modo seguro (FW-04);
@@ -140,6 +140,53 @@ inline bool update(State& s, bool readOk, float t, float h, uint32_t nowMs, uint
   }
   if (static_cast<uint32_t>(nowMs - s.sinceMs) >= holdMs) s.frozen = true;
   return s.frozen;
+}
+
+// v5.31.0 (SENS-02): falha POR CANAL. O FW-07 acima só pega temperatura E umidade paradas.
+// O defeito real de 12/2026 foi só a UMIDADE travada (perto de 100%) com a temperatura variando.
+//  - humFrozen: umidade idêntica (2 casas) por `holdMs` enquanto a temperatura variou pelo menos
+//    `minTempSpan` °C no mesmo período. Umidade >= `satHum` (condensação/neblina, decisão do
+//    titular) exige `satHoldMs` (bem mais longo) para não acusar noite de neblina.
+//  - drift: |temperatura do AHT20 - temperatura do BMP280| > `maxDiff` por `holdMs` seguidos
+//    (os dois estão na mesma plaquinha; diferença grande e longa = um dos dois com defeito).
+struct HumState {
+  float h = 0.0f, tMin = 0.0f, tMax = 0.0f;
+  uint32_t sinceMs = 0;
+  bool have = false;
+  bool frozen = false;
+};
+
+inline bool updateHum(HumState& s, bool readOk, float t, float h, uint32_t nowMs, uint32_t holdMs,
+                      uint32_t satHoldMs, float satHum, float minTempSpan) {
+  if (!readOk) return s.frozen;
+  if (!s.have || h != s.h) {
+    s.h = h; s.tMin = t; s.tMax = t; s.sinceMs = nowMs; s.have = true; s.frozen = false;
+    return false;
+  }
+  if (t < s.tMin) s.tMin = t;
+  if (t > s.tMax) s.tMax = t;
+  uint32_t need = (h >= satHum) ? satHoldMs : holdMs;
+  if (static_cast<uint32_t>(nowMs - s.sinceMs) >= need && (s.tMax - s.tMin) >= minTempSpan) s.frozen = true;
+  return s.frozen;
+}
+
+struct DriftState {
+  uint32_t sinceMs = 0;
+  bool over = false;
+  bool drift = false;
+};
+
+inline bool updateDrift(DriftState& s, bool bothOk, float tA, float tB, uint32_t nowMs, uint32_t holdMs, float maxDiff) {
+  if (!bothOk) return s.drift;
+  float d = tA - tB;
+  if (d < 0.0f) d = -d;
+  if (d <= maxDiff) {
+    s.over = false; s.drift = false;
+    return false;
+  }
+  if (!s.over) { s.over = true; s.sinceMs = nowMs; }
+  if (static_cast<uint32_t>(nowMs - s.sinceMs) >= holdMs) s.drift = true;
+  return s.drift;
 }
 
 }  // namespace sensorwatch

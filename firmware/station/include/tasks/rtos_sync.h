@@ -31,6 +31,14 @@ extern QueueHandle_t ackQueue;
 
 extern portMUX_TYPE g_valveSpinlock;
 
+// v5.31.0 (FW-MEM-6): handles das tasks (nullptr até o setup criar). Só para medir a pilha
+// mínima livre com uxTaskGetStackHighWaterMark (no ESP-IDF a unidade é BYTE).
+extern TaskHandle_t g_taskNet;
+extern TaskHandle_t g_taskSensors;
+extern TaskHandle_t g_taskValve;
+extern TaskHandle_t g_taskButtons;
+extern TaskHandle_t g_taskDisplay;
+
 /**
  * Cria e valida via configASSERT todos os Mutexes e Filas do FreeRTOS no boot.
  */

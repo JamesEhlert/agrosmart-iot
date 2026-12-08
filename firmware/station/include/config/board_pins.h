@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/config/board_pins.h
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-24 UTC (v5.27.0: botões no GPIO27 e GPIO25)
+ * REVISÃO: 2026-12-08 UTC (v5.31.0: PIN_BATTERY no GPIO36; v5.27.0: botões no GPIO27 e GPIO25)
  * PROPÓSITO: Mapeamento físico de pinos GPIO (ESP32 DOIT DevKit V1) e dimensões de
  *            periféricos locais (SPI, I2C, ADC1 e Display OLED SSD1306).
  * ===================================================================================
@@ -16,6 +16,9 @@
 #define PIN_CHUVA  35
 #define PIN_UV     32
 #define PIN_LUZ    33
+// v5.31.0 (BAT-01): divisor de tensão da bateria de reserva. GPIO36 (VP) é ADC1 (funciona com o
+// Wi-Fi ligado) e só entrada. Só é lido com ENABLE_BATTERY_MONITOR=1. Máximo no pino: ~3,1 V.
+#define PIN_BATTERY 36
 // v5.25.0 (Fase 3B): válvula saiu do GPIO2 (strapping pin com pull-down interno no reset:
 // com relé active-low, cada reset/OTA dava um pulso de abertura). O GPIO26 fica em
 // alta impedância no reset, o que mantém o relé desligado até o setup().

@@ -5,6 +5,9 @@
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
  * ÚLTIMA ATUALIZAÇÃO: 2026-11-22 UTC
  * VERSÃO DO FIRMWARE: 5.24.0 (OTA Assinado ECDSA P-256 + Anti-Downgrade + Self-Test Robusto)
+ * CHANGELOG 2026-12-08 (v5.31.0):
+ * - SENS-01: barômetro BMP280 iniciado no boot (com prazo), ao lado do AHT20.
+ * - FW-MEM-6: guarda o handle de cada task para medir a pilha mínima livre (sys.stk).
  * CHANGELOG 2026-12-07 (v5.29.1):
  * - FW-04: `initCrashLoopGuard()` logo no início (conta travamentos mesmo que o próximo
  *   aconteça antes do resto do setup); em modo seguro pula a migração de CSV antigos.
@@ -135,9 +138,13 @@ void setup() {
 
   if (lockSem(i2cMutex, I2C_MUTEX_WAIT_MS)) {  // v5.29.1 (FW-I2C-2): AHT com prazo
     g_ahtOk = ahtBeginLocked();
+    g_bmpOk = bmpBeginLocked();  // v5.31.0 (SENS-01)
     unlockSem(i2cMutex);
   }
   if (!g_ahtOk) LOGE("[AHT] Falhou iniciar");
+  if (bmpAddress() == 0) LOGI("[BMP] Barômetro não encontrado (0x76/0x77): pressão fica fora da telemetria.");
+  else if (!g_bmpOk) LOGE("[BMP] Falhou iniciar (0x%02X)", bmpAddress());
+  else LOGI("[BMP] Barômetro BMP280 pronto em 0x%02X.", bmpAddress());
 
   inspectFlashPartitionsOnBoot();
   initBootDiagnostics();
@@ -160,12 +167,13 @@ void setup() {
 
   BaseType_t rcDisplay = pdPASS;
 #if ENABLE_OLED
-  rcDisplay = xTaskCreate(taskDisplay, "Display", 4096, NULL, 1, NULL);
+  rcDisplay = xTaskCreate(taskDisplay, "Display", 4096, NULL, 1, &g_taskDisplay);
 #endif
-  BaseType_t rcNet     = xTaskCreate(taskNetworkStorage, "Net",     12288, NULL, 2, NULL);
-  BaseType_t rcSensors = xTaskCreate(taskSensors,        "Sensors", 6144,  NULL, 3, NULL);
-  BaseType_t rcValve   = xTaskCreate(taskValveControl,   "ValveRT", 6144,  NULL, 4, NULL);
-  BaseType_t rcButtons = xTaskCreate(taskLocalControls,  "Buttons", 6144,  NULL, 3, NULL);  // v5.27.0
+  // v5.31.0 (FW-MEM-6): handles guardados só para medir a pilha (diagnostics_service, sys.stk)
+  BaseType_t rcNet     = xTaskCreate(taskNetworkStorage, "Net",     12288, NULL, 2, &g_taskNet);
+  BaseType_t rcSensors = xTaskCreate(taskSensors,        "Sensors", 6144,  NULL, 3, &g_taskSensors);
+  BaseType_t rcValve   = xTaskCreate(taskValveControl,   "ValveRT", 6144,  NULL, 4, &g_taskValve);
+  BaseType_t rcButtons = xTaskCreate(taskLocalControls,  "Buttons", 6144,  NULL, 3, &g_taskButtons);  // v5.27.0
 
   configASSERT(rcDisplay == pdPASS);
   configASSERT(rcNet == pdPASS);

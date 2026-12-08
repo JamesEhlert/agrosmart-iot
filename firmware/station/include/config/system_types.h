@@ -7,6 +7,9 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Estruturas de dados compartilhadas entre camadas (TelemetryData,
  *            RuntimeConfig, AckMessage, RecentCmdEntry, OtaJobRequest, BackoffState).
+ * CHANGELOG 2026-12-08 (v5.31.0):
+ * - TelemetryData: pressão e temperatura do BMP280 (SENS-01) e bateria (BAT-01). Só RAM e fila
+ *   em RAM (a linha gravada no cartão é o JSON; o formato da NVS não muda).
  * CHANGELOG 2026-12-08 (v5.30.6):
  * - `OtaJobRequest.cleanBoots`: reinícios limpos já usados pelo job (OTA em boot limpo, FW-MEM-3).
  *   Muda o tamanho do registro da NVS (K_OTA_BOOTJOB); um registro de tamanho antigo é descartado.
@@ -32,6 +35,12 @@ struct TelemetryData {
   int rain_pct;
   bool rain_detected;
   float uv_index;
+  bool pressure_valid;   // v5.31.0 (SENS-01)
+  float pressure_hpa;
+  float bmp_temp;
+  bool battery_present;  // v5.31.0 (BAT-01)
+  float battery_v;
+  int battery_pct;
   uint8_t sampled_valve_state;
   uint32_t sampled_valve_rem_s;
   uint32_t sampled_heap;

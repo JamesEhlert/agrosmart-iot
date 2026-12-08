@@ -8,6 +8,10 @@
  * REVISÃO ANTERIOR: 2026-12-06 UTC (v5.28.0)
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
+ * CHANGELOG 2026-12-08 (v5.31.0):
+ * - FW-LOG-6: o reinício da regra de 6 h sem nuvem grava o motivo "net_offline_6h" (sys.rb_why);
+ *   em 08/12 os 2 reinícios dessa regra chegaram sem motivo. Não ocupa vaga do limite de 24 h.
+ * - FW-LOG-5: a sonda de DNS do supervisor espera NET_DNS_PROBE_GRACE_MS depois do Wi-Fi conectar.
  * CHANGELOG 2026-12-07 (v5.30.1):
  * - FW-LOG-2: o aviso "[NET][SUPERVISOR] Sem sessão MQTT" só depois de 30 s sem sessão.
  * CHANGELOG 2026-12-07 (v5.30.0):
@@ -245,7 +249,10 @@ void taskNetworkStorage(void* pvParameters) {
         // Camada 2b (30 min, v5.29.0 FW-03): Wi-Fi conectado e a internet responde (DNS do
         // endpoint resolve), mas a sessão MQTT não volta: reinício controlado. Se o DNS falha,
         // é a internet que caiu: reiniciar não ajuda, segue a regra de 6 h.
+        // v5.31.0 (FW-LOG-5): só depois de NET_DNS_PROBE_GRACE_MS de Wi-Fi conectado (antes o DNS
+        // ainda não responde e o log dizia "internet fora" 2 ms antes de "Wi-Fi conectado").
         if (WiFi.status() == WL_CONNECTED &&
+            g_wifiConnectedSinceMs != 0 && timeReached(nowLoopMs, g_wifiConnectedSinceMs + NET_DNS_PROBE_GRACE_MS) &&
             timeReached(nowLoopMs, netDisconnectedSinceMs + NET_MQTT_STUCK_REBOOT_MS) &&
             (lastMqttStuckCheckMs == 0 || timeReached(nowLoopMs, lastMqttStuckCheckMs + NET_WIFI_SOFT_RESET_EVERY_MS))) {
           lastMqttStuckCheckMs = nowLoopMs;
@@ -268,6 +275,7 @@ void taskNetworkStorage(void* pvParameters) {
                static_cast<unsigned long>(NET_SUPERVISOR_MAX_OFFLINE_MS / 1000UL));
           LOGE("====================================================================");
           closeValveIfActiveByNetSupervisor();
+          rbRecordReasonOnly("net_offline_6h");  // v5.31.0 (FW-LOG-6): o motivo aparece em sys.rb_why
           gracefulDrainBeforeOtaReboot("net_supervisor_auto_reboot");
           delay(300);
           ESP.restart();

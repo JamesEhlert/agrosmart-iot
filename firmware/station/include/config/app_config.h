@@ -7,6 +7,13 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-08 (v5.31.0):
+ * - Fallback FW_VERSION "5.31.0". SENS-01 (barômetro BMP280 da plaquinha AHT20+BMP280):
+ *   BMP_WAIT_TIMEOUT_MS. SENS-02 (falha por canal): AHT_HUM_FROZEN_HOLD_MS, AHT_HUM_SAT_HOLD_MS,
+ *   AHT_HUM_SAT_PCT, AHT_HUM_MIN_TEMP_SPAN_C, AHT_BMP_DRIFT_MAX_C, AHT_BMP_DRIFT_HOLD_MS.
+ *   BAT-01 (bateria de reserva, desligada por padrão): ENABLE_BATTERY_MONITOR,
+ *   BATTERY_DIVIDER_RATIO, BATTERY_PRESENT_MIN_V, BATTERY_EMPTY_V, BATTERY_FULL_V, BATTERY_LOW_V,
+ *   BATTERY_LOW_HYST_V. FW-LOG-5: NET_DNS_PROBE_GRACE_MS.
  * CHANGELOG 2026-12-08 (v5.30.6):
  * - Fallback FW_VERSION "5.30.6". FW-MEM-3 (OTA em boot limpo): OTA_CLEAN_BOOT_ALWAYS,
  *   OTA_CLEAN_BOOT_MAX, OTA_CLEAN_BOOT_MIN_URL_LEFT_S, OTA_URL_EXPIRY_MARGIN_S.
@@ -103,7 +110,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.30.6"
+  #define FW_VERSION "5.31.0"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -132,6 +139,13 @@
 
 #ifndef NVS_FORCE_CONFIG_DEFAULTS
   #define NVS_FORCE_CONFIG_DEFAULTS 0
+#endif
+
+// v5.31.0 (BAT-01): bateria de reserva. 0 = não lê (sys.battery_present=false, como sempre foi).
+// Para ligar: -D ENABLE_BATTERY_MONITOR=1 no platformio.ini e conferir as constantes da bateria
+// mais abaixo (razão do divisor e tensões da química usada). Pino: PIN_BATTERY (board_pins.h).
+#ifndef ENABLE_BATTERY_MONITOR
+  #define ENABLE_BATTERY_MONITOR 0
 #endif
 
 #ifndef TELEMETRY_SCHEMA_VERSION
@@ -257,6 +271,35 @@ static constexpr uint32_t I2C_RECOVER_MAX_GAP_MS    = 600000UL;  // ...até 10 m
 static constexpr uint32_t AHT_WAIT_TIMEOUT_MS       = 250UL;
 // v5.30.0 (FW-07): temperatura E umidade idênticas por 6 h = sensor de ar provavelmente travado
 static constexpr uint32_t AHT_FROZEN_HOLD_MS        = 6UL * 3600UL * 1000UL;
+// v5.31.0 (SENS-02): falha por canal (core/health_rules.h, sensorwatch::updateHum/updateDrift)
+static constexpr uint32_t AHT_HUM_FROZEN_HOLD_MS    = 6UL * 3600UL * 1000UL;   // umidade parada 6 h...
+static constexpr float    AHT_HUM_MIN_TEMP_SPAN_C   = 1.0f;                     // ...com a temperatura variando >= 1 °C
+static constexpr float    AHT_HUM_SAT_PCT           = 99.5f;                    // umidade de saturação (neblina/orvalho)
+static constexpr uint32_t AHT_HUM_SAT_HOLD_MS       = 24UL * 3600UL * 1000UL;  // saturada só acusa depois de 24 h
+static constexpr float    AHT_BMP_DRIFT_MAX_C       = 3.0f;                     // AHT20 x BMP280 (mesma plaquinha)
+static constexpr uint32_t AHT_BMP_DRIFT_HOLD_MS     = 30UL * 60UL * 1000UL;
+static constexpr uint32_t BMP_WAIT_TIMEOUT_MS       = 60UL;   // medida forçada x1 leva ~6,4 ms (folha de dados)
+
+// v5.31.0 (BAT-01): bateria de reserva (só com ENABLE_BATTERY_MONITOR=1). Padrão: Li-ion 1S
+// (3,0..4,2 V) com divisor 100 k / 100 k. Chumbo-ácido 12 V, por exemplo: razão ~5,7 (47 k / 10 k),
+// vazia 11,8 V, cheia 12,7 V. O pino NUNCA pode passar de ~3,1 V (atenuação de 11 dB do ADC).
+#ifndef BATTERY_DIVIDER_RATIO
+  #define BATTERY_DIVIDER_RATIO 2.0f
+#endif
+#ifndef BATTERY_PRESENT_MIN_V
+  #define BATTERY_PRESENT_MIN_V 2.5f
+#endif
+#ifndef BATTERY_EMPTY_V
+  #define BATTERY_EMPTY_V 3.30f
+#endif
+#ifndef BATTERY_FULL_V
+  #define BATTERY_FULL_V 4.20f
+#endif
+#ifndef BATTERY_LOW_V
+  #define BATTERY_LOW_V 3.50f
+#endif
+static constexpr float BATTERY_LOW_HYST_V = 0.10f;
+static constexpr float BATTERY_SMOOTH_ALPHA = 0.3f;
 // v5.29.1 (FW-I2C-3): o datasheet do SSD1306 pede 100 ms depois de ligar o painel (bomba de
 // carga). Visto em 06/12: Error 263 (timeout) 6x ao ligar o display pelo botão.
 static constexpr uint32_t OLED_ON_SETTLE_MS         = 100UL;
@@ -336,6 +379,9 @@ static constexpr uint32_t MEM_GUARD_HOLD_MS            = 300000UL;   // ...abaix
 static constexpr uint32_t MEM_GUARD_CHECK_EVERY_MS     = 10000UL;
 static constexpr uint32_t NET_MQTT_STUCK_REBOOT_MS     = 1800000UL;  // Wi-Fi bom e MQTT caído por 30 min
 static constexpr uint32_t RB_GUARD_MAX_PER_24H         = 3;
+// v5.31.0 (FW-LOG-5): logo que o Wi-Fi conecta o DNS ainda não responde; o supervisor só testa
+// "a internet voltou?" depois deste tempo (antes escrevia "internet fora" 2 ms antes de conectar).
+static constexpr uint32_t NET_DNS_PROBE_GRACE_MS       = 15000UL;
 // v5.29.1 (FW-MEM-3): log (e sys.heap_min_up) a cada novo mínimo histórico de RAM >= 1 KB abaixo.
 static constexpr uint32_t HEAP_MIN_LOG_STEP_BYTES      = 1024UL;
 

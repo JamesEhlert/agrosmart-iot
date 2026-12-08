@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/diagnostics_service.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Bloco 2 — F4.2 Tópico ack_receipt)
- * REVISÃO: 2026-12-07 UTC (v5.30.3: sys.ack_outbox_free;
+ * REVISÃO: 2026-12-08 UTC (v5.31.0: sensors.pressure_hpa, sys.bmp_*, sys.aht_hum_frozen,
+ *          sys.aht_drift, sys.battery_*, sys.stk); 2026-12-07 (v5.30.3: sys.ack_outbox_free;
  *          v5.30.1: schema 3, contadores de erro só quando > 0 (FW-JSON-2);
  *          v5.30.0: sys.sd_free_mb, sd_used_pct, hist_days, hist_del, aht_frozen;
  *          v5.29.1: modo seguro por reinícios em série (FW-04); sys.i2c_err,
@@ -314,7 +315,9 @@ bool buildPresenceJson(const char* state, const char* kind, uint32_t sessionSeq,
 }
 
 bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_t& outLen) {
-  static StaticJsonDocument<2048> doc;  // v5.26.0: +campos do outbox v2
+  // v5.31.0: 2048 -> 2560 (pressão, bmp_*, stk e bateria: ~13 membros a mais; estimativa da
+  // versão anterior ~1,6 KB de 2 KB). Estático (.bss), não sai do heap. overflowed() continua vigiando.
+  static StaticJsonDocument<2560> doc;  // v5.26.0: +campos do outbox v2
   doc.clear();
 
   RuntimeConfig cfgSnap = cfgGet();
@@ -338,6 +341,8 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   s["rain_pct"] = d.rain_pct;
   s["rain_detected"] = d.rain_detected;
   teljson::setFixed2(s, "uv_index", d.uv_index);
+  // v5.31.0 (SENS-01): só com leitura boa do BMP280 (ausente = sem barômetro ou leitura ruim)
+  if (d.pressure_valid) teljson::setFixed2(s, "pressure_hpa", d.pressure_hpa);
 
   const char* tsSourceSnapshot = "rtc";
   if (lockSem(tsMutex, 10)) {
@@ -345,7 +350,8 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
     unlockSem(tsMutex);
   }
 
-  bool anyHardwareAlert = (!g_sdOk || !g_rtcOk || !g_ahtOk || d.soil_fault);
+  // v5.31.0: barômetro que existe e não responde também é alerta (plaquinha sem BMP não é)
+  bool anyHardwareAlert = (!g_sdOk || !g_rtcOk || !g_ahtOk || d.soil_fault || (bmpAddress() != 0 && !g_bmpOk));
 
   JsonObject sys = doc.createNestedObject("sys");
   // v5.30.1 (FW-JSON-2, schema 3): contadores de ERRO via teljson::setCounter -> só entram
@@ -373,6 +379,8 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["wifi_disc"] = g_wifiDisconnects.load();
   sys["mqtt_reconn"] = g_mqttReconnects.load();
   sys["aht_err"] = g_sensorErrAHT.load();
+  teljson::setCounter(sys, "bmp_err", g_sensorErrBMP.load());  // v5.31.0 (SENS-01)
+  if (d.pressure_valid) teljson::setFixed2(sys, "bmp_temp", d.bmp_temp);
   teljson::setCounter(sys, "rain_interlocks", g_rainInterlocks.load());
   teljson::setCounter(sys, "ack_drops", g_ackDrops.load());
   teljson::setCounter(sys, "cmd_rejected", g_cmdRejected.load());  // v5.25.2 (Fase 3C)
@@ -454,12 +462,30 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   }
   if (g_histDeleted.load() > 0) sys["hist_del"] = g_histDeleted.load();
   if (g_ahtFrozen.load()) sys["aht_frozen"] = 1;  // v5.30.0 (FW-07)
+  if (g_ahtHumFrozen.load()) sys["aht_hum_frozen"] = 1;  // v5.31.0 (SENS-02)
+  if (g_ahtBmpDrift.load()) sys["aht_drift"] = 1;
 
   sys["valve_state"] = d.sampled_valve_state;
   if (d.sampled_valve_state == 1) {
     sys["valve_remaining_s"] = d.sampled_valve_rem_s;
   }
-  sys["battery_present"] = false;
+  // v5.31.0 (BAT-01): com ENABLE_BATTERY_MONITOR=0 (padrão) continua sempre false, como antes.
+  sys["battery_present"] = d.battery_present;
+  if (d.battery_present) {
+    teljson::setFixed2(sys, "battery_v", d.battery_v);
+    sys["battery_pct"] = d.battery_pct;
+    if (g_batteryLow.load()) sys["battery_low"] = 1;
+  }
+  // v5.31.0 (FW-MEM-6): pilha mínima livre de cada task desde o boot, em bytes (para reduzir as
+  // pilhas com segurança depois de 1 semana de dados; hoje 34 KB são reservados no boot).
+  {
+    JsonObject stk = sys.createNestedObject("stk");
+    if (g_taskNet) stk["net"] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(g_taskNet));
+    if (g_taskSensors) stk["sen"] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(g_taskSensors));
+    if (g_taskValve) stk["vlv"] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(g_taskValve));
+    if (g_taskButtons) stk["btn"] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(g_taskButtons));
+    if (g_taskDisplay) stk["dsp"] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(g_taskDisplay));
+  }
   localControlsFillSys(sys);  // v5.27.0: display e botões (disp, disp_def, disp_left_s, btn_min, btn_fault)
 
   // v5.28.2: pending_bytes = ainda não enviado; tel_unconf = enviado aguardando confirmação

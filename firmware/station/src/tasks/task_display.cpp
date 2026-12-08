@@ -3,7 +3,7 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/tasks/task_display.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-24 UTC (v5.27.0)
+ * REVISÃO: 2026-12-08 UTC (v5.31.0: tela 3 mostra a pressão no lugar da luz; v5.27.0)
  * PROPÓSITO: Implementação da taskDisplay protegida por i2cMutex.
  * CHANGELOG 2026-12-07 (v5.29.1):
  * - FW-I2C-3: ao LIGAR o painel, o barramento fica reservado por 100 ms (OLED_ON_SETTLE_MS,
@@ -151,7 +151,7 @@ void taskDisplay(void* pvParameters) {
             break;
           case 2:
             display.setTextSize(1);
-            display.println("SOLO/LUZ/CHUVA:");
+            display.println("SOLO/PRESSAO/CHUVA:");  // v5.31.0 (SENS-01)
             display.setTextSize(2);
             if (local.soil_fault) {
               display.println("ERR SOLO");
@@ -159,7 +159,11 @@ void taskDisplay(void* pvParameters) {
               display.printf("%d%%\n", local.soil_moisture);
             }
             display.setTextSize(1);
-            display.printf("Lz:%d%% Chv:%d%%", local.light_level, local.rain_pct);
+            if (local.pressure_valid) {
+              display.printf("P:%.0fhPa Chv:%d%%", local.pressure_hpa, local.rain_pct);
+            } else {
+              display.printf("P:-- Chv:%d%%", local.rain_pct);
+            }
             break;
         }
       }

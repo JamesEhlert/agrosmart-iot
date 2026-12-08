@@ -3,7 +3,7 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/hal/nvs_store.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
- * REVISÃO: 2026-11-22 UTC
+ * REVISÃO: 2026-12-08 UTC (v5.31.0: rbRecordReasonOnly, FW-LOG-6)
  * PROPÓSITO: Implementação do armazenamento não-volátil (NVS) e Crash Recovery.
  * CHANGELOG 2026-11-22 (v5.24.0):
  * - Implementa `isOtaVersionBlockedNVS`, `persistOtaBlockedVersionNVS` (`ota_badver`)
@@ -264,6 +264,13 @@ bool rbGuardTryRecord(const char* why, uint32_t nowEpoch, uint32_t maxPer24h) {
   p.putString(K_RB_WHY, why ? why : "-");
   p.end();
   return ok;
+}
+
+void rbRecordReasonOnly(const char* why) {
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;
+  p.putString(K_RB_WHY, why ? why : "-");
+  p.end();
 }
 
 void loadFromNVSAndCheckCrashRecovery() {

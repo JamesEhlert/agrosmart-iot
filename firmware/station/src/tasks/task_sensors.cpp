@@ -4,8 +4,13 @@
  * ARQUIVO: firmware/src/tasks/task_sensors.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Confiabilidade Offline (v5.23.2)
  * REVISÃO: 2026-11-21 UTC
- * PROPÓSITO: Implementação da taskSensors (AHTX0, solo capacitivo, chuva, luz, UV,
+ * PROPÓSITO: Implementação da taskSensors (AHT20 + BMP280, solo capacitivo, chuva, luz, UV,
  *            preservação de cadência entre reboots e polling de despertar de 250ms).
+ * CHANGELOG 2026-12-08 (v5.31.0):
+ * - SENS-01: pressão do BMP280 (mesma janela do i2cMutex do AHT, leitura com prazo). Sem o
+ *   barômetro, ou com leitura ruim, o campo simplesmente não vai na telemetria.
+ * - SENS-02: falha por canal (umidade parada com a temperatura variando; AHT20 x BMP280).
+ * - BAT-01: bateria de reserva (só com ENABLE_BATTERY_MONITOR=1; padrão desligado).
  * CHANGELOG 2026-12-08 (v5.30.6):
  * - Texto do despertar adiado: agora serve à válvula e às mudanças de configuração (FW-TEL-2).
  * CHANGELOG 2026-12-07 (v5.30.0):
@@ -31,6 +36,7 @@
 #include "core/time_math.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
+#include "core/battery_math.h"
 #include "core/health_rules.h"
 #include "hal/i2c_bus.h"
 #include "hal/rtc_time_service.h"
@@ -145,7 +151,9 @@ void taskSensors(void* pvParameters) {
     if (lockSem(i2cMutex, I2C_MUTEX_WAIT_MS)) {
       // v5.29.1 (FW-I2C-2): mesma lógica de antes, com leitura/reinício do AHT COM PRAZO
       float tC = 0.0f, rh = 0.0f;
+      bool ahtRead = false;
       if (g_ahtOk && ahtReadLocked(tC, rh)) {
+        ahtRead = true;
         data.air_temp = roundf(tC * 100.0f) / 100.0f;
         data.air_hum = roundf(rh * 100.0f) / 100.0f;
         // v5.30.0 (FW-07): avisa uma vez quando trava e quando volta
@@ -164,6 +172,42 @@ void taskSensors(void* pvParameters) {
         data.air_temp = 0.0f;
         data.air_hum = 0.0f;
         g_sensorErrAHT++;
+      }
+      // v5.31.0 (SENS-01): barômetro. Sem ele (plaquinha antiga) nada muda.
+      if (bmpAddress() != 0) {
+        float pHpa = 0.0f, bT = 0.0f;
+        if (g_bmpOk && bmpReadLocked(pHpa, bT)) {
+          data.pressure_valid = true;
+          data.pressure_hpa = roundf(pHpa * 100.0f) / 100.0f;
+          data.bmp_temp = roundf(bT * 100.0f) / 100.0f;
+        } else {
+          g_bmpOk = bmpBeginLocked();
+          g_sensorErrBMP++;
+        }
+      }
+      // v5.31.0 (SENS-02): falha POR CANAL; só registra (sys.*), nunca muda a leitura.
+      static sensorwatch::HumState s_hum;
+      bool wasHum = g_ahtHumFrozen.load();
+      bool nowHum = sensorwatch::updateHum(s_hum, ahtRead, data.air_temp, data.air_hum, msNow(),
+                                           AHT_HUM_FROZEN_HOLD_MS, AHT_HUM_SAT_HOLD_MS, AHT_HUM_SAT_PCT,
+                                           AHT_HUM_MIN_TEMP_SPAN_C);
+      g_ahtHumFrozen.store(nowHum);
+      if (nowHum && !wasHum) {
+        LOGW("[AHT] Umidade parada em %.2f%% enquanto a temperatura variou: canal de umidade possivelmente travado.",
+             data.air_hum);
+      } else if (!nowHum && wasHum) {
+        LOGI("[AHT] Umidade voltou a variar.");
+      }
+      static sensorwatch::DriftState s_drift;
+      bool wasDrift = g_ahtBmpDrift.load();
+      bool nowDrift = sensorwatch::updateDrift(s_drift, ahtRead && data.pressure_valid, data.air_temp,
+                                               data.bmp_temp, msNow(), AHT_BMP_DRIFT_HOLD_MS, AHT_BMP_DRIFT_MAX_C);
+      g_ahtBmpDrift.store(nowDrift);
+      if (nowDrift && !wasDrift) {
+        LOGW("[AHT] Temperatura do AHT20 (%.2fC) e do BMP280 (%.2fC) diferem há %lu min: um dos dois pode estar com defeito.",
+             data.air_temp, data.bmp_temp, static_cast<unsigned long>(AHT_BMP_DRIFT_HOLD_MS / 60000UL));
+      } else if (!nowDrift && wasDrift) {
+        LOGI("[AHT] AHT20 e BMP280 voltaram a concordar.");
       }
       unlockSem(i2cMutex);
     }
@@ -198,6 +242,29 @@ void taskSensors(void* pvParameters) {
     if (uv_raw < UV_MIN_NOISE_FLOOR) uv_raw = 0.0f;
     data.uv_index = roundf(uv_raw * 100.0f) / 100.0f;
 
+#if ENABLE_BATTERY_MONITOR
+    // v5.31.0 (BAT-01): bateria de reserva (divisor no PIN_BATTERY)
+    {
+      static float s_batV = 0.0f;
+      static bool s_haveBat = false;
+      float v = battery::pinMvToBatteryV(readBatteryPinMv(), BATTERY_DIVIDER_RATIO);
+      s_batV = battery::smooth(s_batV, s_haveBat, v, BATTERY_SMOOTH_ALPHA);
+      s_haveBat = true;
+      data.battery_present = battery::present(s_batV, BATTERY_PRESENT_MIN_V);
+      if (data.battery_present) {
+        data.battery_v = roundf(s_batV * 100.0f) / 100.0f;
+        data.battery_pct = battery::percent(s_batV, BATTERY_EMPTY_V, BATTERY_FULL_V);
+        bool wasLow = g_batteryLow.load();
+        bool low = battery::lowState(wasLow, s_batV, BATTERY_LOW_V, BATTERY_LOW_HYST_V);
+        g_batteryLow.store(low);
+        if (low && !wasLow) LOGW("[BAT] Bateria fraca: %.2f V (%d%%).", data.battery_v, data.battery_pct);
+        else if (!low && wasLow) LOGI("[BAT] Bateria recuperada: %.2f V.", data.battery_v);
+      } else {
+        g_batteryLow.store(false);
+      }
+    }
+#endif
+
     bool valveOn = false;
     uint32_t offMs = 0;
     valveReadStateAtomic(valveOn, offMs);
@@ -213,9 +280,10 @@ void taskSensors(void* pvParameters) {
     data.sampled_wifi_conn = g_wifiConnected;
     data.sampled_rssi = g_wifiConnected ? WiFi.RSSI() : 0;
 
-    LOGD("[SENSORS] seq=%lu ts=%lu temp=%.2fC hum=%.2f%% soil=%d%%(raw=%d fault=%d) luz=%d%% chuva=%d%%(raw=%d det=%d) uv=%.2f",
+    LOGD("[SENSORS] seq=%lu ts=%lu temp=%.2fC hum=%.2f%% p=%.2fhPa soil=%d%%(raw=%d fault=%d) luz=%d%% chuva=%d%%(raw=%d det=%d) uv=%.2f",
          static_cast<unsigned long>(data.seq), static_cast<unsigned long>(data.timestamp),
-         data.air_temp, data.air_hum, data.soil_moisture, data.soil_raw, static_cast<int>(data.soil_fault),
+         data.air_temp, data.air_hum, data.pressure_valid ? data.pressure_hpa : 0.0f,
+         data.soil_moisture, data.soil_raw, static_cast<int>(data.soil_fault),
          data.light_level, data.rain_pct, data.rain_raw, static_cast<int>(data.rain_detected), data.uv_index);
 
     if (lockSem(dataMutex, 100)) {

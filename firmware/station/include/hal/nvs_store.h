@@ -95,3 +95,6 @@ extern uint32_t g_rbCount24h;      // reinícios controlados nas últimas 24 h (
 void rbGuardLoad(uint32_t nowEpoch);
 /** Se ainda couber no limite de 24 h, grava motivo + horário e devolve true (o chamador reinicia). */
 bool rbGuardTryRecord(const char* why, uint32_t nowEpoch, uint32_t maxPer24h);
+/** v5.31.0 (FW-LOG-6): grava SÓ o motivo (sys.rb_why) de um reinício que não passa pelo limite
+ *  de 24 h (a regra de 6 h sem nuvem). Não ocupa vaga do limite: não bloqueia outro reinício. */
+void rbRecordReasonOnly(const char* why);

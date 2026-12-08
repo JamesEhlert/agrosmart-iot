@@ -4,7 +4,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/hal/sensor_drivers.h
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-07 UTC (v5.29.1: o AHT é lido por hal/i2c_bus com prazo; o objeto
+ * REVISÃO: 2026-12-08 UTC (v5.31.0: BMP280, falha por canal e bateria); 2026-12-07 (v5.29.1:
+ *          o AHT é lido por hal/i2c_bus com prazo; o objeto
  *          Adafruit_AHTX0 saiu porque seus laços de espera não tinham limite)
  * PROPÓSITO: Aquisição filtrada de sensores (ADC mediana + média aparada, chuva,
  *            AHTX0), último snapshot de telemetria e gatilhos de despertar.
@@ -19,6 +20,11 @@
 
 extern volatile bool g_ahtOk;
 extern std::atomic<bool> g_ahtFrozen;  // v5.30.0 (FW-07): temperatura e umidade idênticas por 6 h
+extern volatile bool g_bmpOk;               // v5.31.0 (SENS-01): barômetro respondendo
+extern std::atomic<uint32_t> g_sensorErrBMP; // leituras do BMP que falharam (sys.bmp_err, só > 0)
+extern std::atomic<bool> g_ahtHumFrozen;    // v5.31.0 (SENS-02): só a umidade parada (sys.aht_hum_frozen)
+extern std::atomic<bool> g_ahtBmpDrift;     // v5.31.0 (SENS-02): AHT20 x BMP280 divergindo (sys.aht_drift)
+extern std::atomic<bool> g_batteryLow;      // v5.31.0 (BAT-01): só com ENABLE_BATTERY_MONITOR=1
 
 extern std::atomic<bool>     g_forceImmediateTelemetry;
 extern std::atomic<uint32_t> g_deferredTelemetryWakeAtMs;
@@ -53,3 +59,9 @@ int readAdcFiltered(int pin);
  * e converte para porcentagem (0..100%) e flag booleana (> 50%).
  */
 bool sampleRainSensorNow(int& rawOut, int& pctOut);
+
+/**
+ * v5.31.0 (BAT-01): tensão no pino da bateria em mV (calibrada pelo eFuse), mediana de 9 amostras.
+ * Só faz sentido com ENABLE_BATTERY_MONITOR=1 e o divisor ligado no PIN_BATTERY.
+ */
+uint32_t readBatteryPinMv();

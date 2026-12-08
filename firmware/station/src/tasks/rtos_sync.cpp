@@ -12,6 +12,12 @@
 #include "config/app_config.h"
 #include "config/system_types.h"
 
+TaskHandle_t g_taskNet = nullptr;      // v5.31.0 (FW-MEM-6)
+TaskHandle_t g_taskSensors = nullptr;
+TaskHandle_t g_taskValve = nullptr;
+TaskHandle_t g_taskButtons = nullptr;
+TaskHandle_t g_taskDisplay = nullptr;
+
 SemaphoreHandle_t logMutex        = nullptr;
 SemaphoreHandle_t i2cMutex        = nullptr;
 SemaphoreHandle_t dataMutex       = nullptr;

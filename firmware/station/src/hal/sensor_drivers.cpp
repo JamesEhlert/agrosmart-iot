@@ -4,6 +4,8 @@
  * ARQUIVO: firmware/src/hal/sensor_drivers.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
  * REVISÃO: 2026-12-08 UTC
+ * CHANGELOG 2026-12-08 (v5.31.0):
+ * - SENS-01/SENS-02/BAT-01: estados do barômetro, da falha por canal e da bateria; readBatteryPinMv.
  * CHANGELOG 2026-12-08 (v5.30.6):
  * - FW-TEL-2: requestConfigTelemetry (no máximo 1 coleta por configuração a cada 15 s).
  * PROPÓSITO: Implementação dos filtros ADC, amostragem rápida de chuva e gatilhos
@@ -16,6 +18,11 @@
 
 volatile bool g_ahtOk = false;
 std::atomic<bool> g_ahtFrozen{false};  // v5.30.0 (FW-07)
+volatile bool g_bmpOk = false;                // v5.31.0 (SENS-01)
+std::atomic<uint32_t> g_sensorErrBMP{0};
+std::atomic<bool> g_ahtHumFrozen{false};      // v5.31.0 (SENS-02)
+std::atomic<bool> g_ahtBmpDrift{false};
+std::atomic<bool> g_batteryLow{false};        // v5.31.0 (BAT-01)
 
 std::atomic<bool>     g_forceImmediateTelemetry{false};
 std::atomic<uint32_t> g_deferredTelemetryWakeAtMs{0};
@@ -80,4 +87,21 @@ bool sampleRainSensorNow(int& rawOut, int& pctOut) {
   rawOut = readAdcFiltered(PIN_CHUVA);
   pctOut = constrain(map(rawOut, ADC_MAX_12BIT, RAIN_RAW_WET_LIMIT, 0, 100), 0, 100);
   return (pctOut > RAIN_THRESHOLD_PCT);
+}
+
+// v5.31.0 (BAT-01): mesma mediana + média aparada do readAdcFiltered, em mV calibrados.
+uint32_t readBatteryPinMv() {
+  constexpr int N = 9;
+  uint32_t s[N];
+  for (int i = 0; i < N; i++) {
+    s[i] = static_cast<uint32_t>(analogReadMilliVolts(PIN_BATTERY));
+    delayMicroseconds(150);
+  }
+  for (int i = 1; i < N; i++) {
+    uint32_t key = s[i];
+    int j = i - 1;
+    while (j >= 0 && s[j] > key) { s[j + 1] = s[j]; j--; }
+    s[j + 1] = key;
+  }
+  return (s[3] + s[4] + s[5]) / 3;
 }

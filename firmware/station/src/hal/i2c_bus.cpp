@@ -2,8 +2,9 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/hal/i2c_bus.cpp
- * REVISÃO: 2026-12-07 UTC (v5.29.1)
- * PROPÓSITO: Saúde do barramento I2C (FW-02) e AHT com prazo (FW-I2C-2). Ver i2c_bus.h.
+ * REVISÃO: 2026-12-08 UTC (v5.31.0: BMP280, SENS-01; v5.29.1)
+ * PROPÓSITO: Saúde do barramento I2C (FW-02), AHT com prazo (FW-I2C-2) e BMP280 com prazo
+ *            (SENS-01). Ver i2c_bus.h.
  * ===================================================================================
  */
 #include "hal/i2c_bus.h"
@@ -11,6 +12,7 @@
 #include <Wire.h>
 #include "config/app_config.h"
 #include "config/board_pins.h"
+#include "core/bmp280_math.h"
 #include "core/health_rules.h"
 #include "core/time_math.h"
 #include "hal/oled_display.h"
@@ -25,10 +27,13 @@ std::atomic<uint32_t> g_i2cGeneration{0};
 static constexpr uint8_t BIT_OLED = 0x01;
 static constexpr uint8_t BIT_RTC  = 0x02;
 static constexpr uint8_t BIT_AHT  = 0x04;
+static constexpr uint8_t BIT_BMP  = 0x08;  // v5.31.0
 
 static uint8_t          s_presentMask = 0;  // quem respondeu no boot (só esses são vigiados)
 static i2chealth::State s_health;
 static uint32_t         s_lastCheckMs = 0;
+static uint8_t          s_bmpAddr = 0;      // v5.31.0: 0x76/0x77 achado no boot
+static bmp280::Calib    s_bmpCal;
 
 // AHT10/AHT20 (mesmos códigos da Adafruit_AHTX0 2.0.5)
 static constexpr uint8_t AHT_CMD_CALIBRATE = 0xE1;
@@ -44,6 +49,7 @@ static bool anyPresentRespondsLocked() {
   if ((s_presentMask & BIT_RTC) && probeLocked(I2C_ADDR_RTC)) return true;
   if ((s_presentMask & BIT_AHT) && probeLocked(I2C_ADDR_AHT)) return true;
   if ((s_presentMask & BIT_OLED) && probeLocked(I2C_ADDR_OLED)) return true;
+  if ((s_presentMask & BIT_BMP) && s_bmpAddr && probeLocked(s_bmpAddr)) return true;
   return false;
 }
 
@@ -53,10 +59,14 @@ void i2cBusInit() {
   if (probeLocked(I2C_ADDR_OLED)) m |= BIT_OLED;
   if (probeLocked(I2C_ADDR_RTC))  m |= BIT_RTC;
   if (probeLocked(I2C_ADDR_AHT))  m |= BIT_AHT;
+  s_bmpAddr = 0;
+  if (probeLocked(I2C_ADDR_BMP_A)) { m |= BIT_BMP; s_bmpAddr = I2C_ADDR_BMP_A; }
+  else if (probeLocked(I2C_ADDR_BMP_B)) { m |= BIT_BMP; s_bmpAddr = I2C_ADDR_BMP_B; }
   s_presentMask = m;
   unlockSem(i2cMutex);
-  LOGI("[I2C] Barramento no boot: OLED=%d RTC=%d AHT=%d%s",
+  LOGI("[I2C] Barramento no boot: OLED=%d RTC=%d AHT=%d BMP=%s%s",
        (m & BIT_OLED) ? 1 : 0, (m & BIT_RTC) ? 1 : 0, (m & BIT_AHT) ? 1 : 0,
+       s_bmpAddr == I2C_ADDR_BMP_A ? "0x76" : (s_bmpAddr == I2C_ADDR_BMP_B ? "0x77" : "0"),
        m ? "" : " (nenhum aparelho: vigilância desligada)");
 }
 
@@ -96,6 +106,7 @@ static bool busRecoverLocked(const char* who) {
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);  // mesma chamada do boot (mesma frequência)
 
   if (s_presentMask & BIT_AHT) g_ahtOk = ahtBeginLocked();
+  if (s_presentMask & BIT_BMP) g_bmpOk = bmpBeginLocked();  // v5.31.0
 #if ENABLE_OLED
   // reenvia a inicialização (o painel pode ter perdido a configuração); begin() acende o
   // painel e o display redesenha/apaga no próximo ciclo (g_i2cGeneration).
@@ -195,5 +206,84 @@ bool ahtReadLocked(float& tempC, float& humPct) {
   if (!ahtReadBytesLocked(d, 6)) return false;
   if (d[0] & aht::STATUS_BUSY) return false;
   aht::convert(d, tempC, humPct);
+  return true;
+}
+
+// ------------------------------- BMP280 com prazo (v5.31.0, SENS-01) -------------------------------
+uint8_t bmpAddress() { return s_bmpAddr; }
+
+static bool bmpWriteRegLocked(uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(s_bmpAddr);
+  Wire.write(reg);
+  Wire.write(val);
+  return Wire.endTransmission() == 0;
+}
+
+static bool bmpReadRegsLocked(uint8_t reg, uint8_t* b, uint8_t n) {
+  Wire.beginTransmission(s_bmpAddr);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;   // repeated start (como a folha de dados)
+  uint8_t got = static_cast<uint8_t>(Wire.requestFrom(s_bmpAddr, n));
+  if (got != n) {
+    while (Wire.available()) Wire.read();
+    return false;
+  }
+  for (uint8_t i = 0; i < n; i++) b[i] = static_cast<uint8_t>(Wire.read());
+  return true;
+}
+
+bool bmpBeginLocked() {
+  if (s_bmpAddr == 0 || !probeLocked(s_bmpAddr)) return false;
+  uint8_t id = 0;
+  if (!bmpReadRegsLocked(bmp280::REG_ID, &id, 1)) return false;
+  if (!bmp280::chipIdSupported(id)) {
+    LOGW("[BMP] Chip 0x%02X em 0x%02X não é BMP280/BME280: barômetro desligado.", id, s_bmpAddr);
+    return false;
+  }
+  if (!bmpWriteRegLocked(bmp280::REG_RESET, bmp280::RESET_WORD)) return false;
+  delay(5);  // 2 ms de partida (folha de dados) com folga
+  uint32_t t0 = millis();
+  for (;;) {  // espera a cópia da calibração para os registradores (bit 0 do status)
+    uint8_t st = 0;
+    if (!bmpReadRegsLocked(bmp280::REG_STATUS, &st, 1)) return false;
+    if (!(st & 0x01)) break;
+    if (static_cast<uint32_t>(millis() - t0) >= BMP_WAIT_TIMEOUT_MS) return false;
+    delay(2);
+  }
+  uint8_t raw[24];
+  if (!bmpReadRegsLocked(bmp280::REG_CALIB, raw, sizeof(raw))) return false;
+  if (!bmp280::parseCalib(raw, s_bmpCal)) {
+    LOGW("[BMP] Calibração inválida em 0x%02X: barômetro desligado.", s_bmpAddr);
+    return false;
+  }
+  if (!bmpWriteRegLocked(bmp280::REG_CONFIG, bmp280::CONFIG_FILTER_OFF)) return false;
+  return true;  // fica em repouso; cada leitura pede 1 medida forçada
+}
+
+bool bmpReadLocked(float& pressureHpa, float& tempC) {
+  if (s_bmpAddr == 0) return false;
+  if (!bmpWriteRegLocked(bmp280::REG_CTRL, bmp280::CTRL_FORCED_X1)) return false;
+  delay(7);  // medida forçada x1: 6,4 ms no pior caso
+  uint32_t t0 = millis();
+  for (;;) {
+    uint8_t st = 0;
+    if (!bmpReadRegsLocked(bmp280::REG_STATUS, &st, 1)) return false;
+    if (!(st & bmp280::STATUS_MEASURING)) break;
+    if (static_cast<uint32_t>(millis() - t0) >= BMP_WAIT_TIMEOUT_MS) return false;
+    delay(2);
+  }
+  uint8_t d[6];
+  if (!bmpReadRegsLocked(bmp280::REG_DATA, d, sizeof(d))) return false;
+  int32_t adcP = 0, adcT = 0;
+  bmp280::rawFromBytes(d, adcP, adcT);
+  if (!bmp280::rawValid(adcP, adcT)) return false;
+  int32_t tFine = 0;
+  int32_t tCenti = bmp280::compensateT(adcT, s_bmpCal, tFine);
+  uint32_t pQ = bmp280::compensateP(adcP, s_bmpCal, tFine);
+  if (pQ == 0) return false;
+  float hpa = bmp280::q24_8ToHpa(pQ);
+  if (!bmp280::pressureValidHpa(hpa)) return false;
+  pressureHpa = hpa;
+  tempC = static_cast<float>(tCenti) / 100.0f;
   return true;
 }

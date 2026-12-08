@@ -15,6 +15,25 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.31.0] — 2026-12-08
+
+### Added
+- Barometric pressure from a BMP280 (AHT20 + BMP280 breakout): bounded-time I2C driver with no new
+  library, Bosch integer compensation verified on the PC against the datasheet example, reading sent
+  only when valid (300-1100 hPa). The OLED shows pressure instead of light (light is still sent).
+- Per-channel air sensor fault flags: humidity stuck while temperature varies (24 h when saturated,
+  to avoid fog false alarms) and AHT20 vs BMP280 temperature drift.
+- Backup battery support, off by default: voltage divider on GPIO36 (ADC1), eFuse-calibrated reading,
+  smoothing, percentage and low-battery flag with hysteresis.
+- Minimum free stack per task in telemetry, to resize task stacks from real data.
+
+### Fixed
+- The 6-hour offline last-resort reboot now records its reason.
+- The network supervisor no longer reports "internet down" in the first seconds after Wi-Fi connects.
+
+### Tests
+- 13 new host tests (199 checks) including a register-level fake BMP280; 17/17 mutants killed.
+
 ## [web 5.66.1] — 2026-12-08
 
 ### Reverted

@@ -3,8 +3,11 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/hal/i2c_bus.h
- * REVISÃO: 2026-12-07 UTC (v5.29.1)
- * PROPÓSITO: Saúde do barramento I2C (OLED 0x3C, RTC DS3231 0x68, AHT 0x38).
+ * REVISÃO: 2026-12-08 UTC (v5.31.0: BMP280 0x76/0x77, SENS-01; v5.29.1)
+ * PROPÓSITO: Saúde do barramento I2C (OLED 0x3C, RTC DS3231 0x68, AHT 0x38, BMP280 0x76/0x77).
+ *   - SENS-01 (v5.31.0): barômetro BMP280 da plaquinha AHT20+BMP280, com o mesmo cuidado do AHT:
+ *     toda espera tem prazo, leitura que falha desiste na hora, e o sensor é vigiado e reiniciado
+ *     na recuperação do barramento. Sem biblioteca nova (matemática em core/bmp280_math.h).
  *   - FW-02: sondagem leve (só o endereço) a cada 2 s; se nenhum aparelho responde 5 vezes
  *     seguidas (ou por 30 s), recupera o barramento: 9 pulsos no SCL para soltar um escravo
  *     preso no meio de um byte, condição de STOP e reinício do Wire; depois reinicia o AHT e
@@ -23,6 +26,8 @@
 static constexpr uint8_t I2C_ADDR_OLED = 0x3C;
 static constexpr uint8_t I2C_ADDR_RTC  = 0x68;
 static constexpr uint8_t I2C_ADDR_AHT  = 0x38;
+static constexpr uint8_t I2C_ADDR_BMP_A = 0x76;  // SDO no GND (a maioria das plaquinhas AHT20+BMP280)
+static constexpr uint8_t I2C_ADDR_BMP_B = 0x77;  // SDO no 3,3 V
 
 extern std::atomic<uint32_t> g_i2cErrors;      // sondagens em que nenhum aparelho respondeu
 extern std::atomic<uint32_t> g_i2cRecoveries;  // recuperações do barramento feitas
@@ -38,3 +43,10 @@ void i2cHealthTick(const char* who);
 // AHT10/AHT20 com prazo (exigem o i2cMutex). Mesmos comandos da Adafruit_AHTX0 2.0.5.
 bool ahtBeginLocked();
 bool ahtReadLocked(float& tempC, float& humPct);
+
+// v5.31.0 (SENS-01): BMP280 com prazo (exigem o i2cMutex). begin procura em 0x76 e 0x77, confere o
+// chip (0x58; aceita BME280 0x60), lê a calibração e deixa em repouso. read faz 1 medida forçada
+// x1 e devolve hPa e °C já compensados; false = falhou (fio, sensor, valor fora de 300..1100 hPa).
+bool bmpBeginLocked();
+bool bmpReadLocked(float& pressureHpa, float& tempC);
+uint8_t bmpAddress();  // 0 = não encontrado
