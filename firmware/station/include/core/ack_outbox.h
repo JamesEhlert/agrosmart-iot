@@ -4,7 +4,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/ack_outbox.h
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-24 UTC (v5.26.0, Fase 4.0-E)
+ * REVISÃO: 2026-12-08 UTC (v5.30.4 FW-BTN-2: enqueueDisplayBurstAck e resumo da rajada do display
+ *          no registro terminal; assinatura de enqueueAck inalterada)
+ * REVISÃO ANTERIOR: 2026-11-24 UTC (v5.26.0, Fase 4.0-E)
  * PROPÓSITO: Gerenciador do Outbox de ACK Durável (agroack::Store em Flash NVS),
  *            livro de idempotência durável (agroack::Ledger), cache circular de
  *            idempotência em RAM, balde anti-rajada de LIGAR (agroflood::Guard),
@@ -70,7 +72,8 @@ bool ackReserveOn(const char* commandId, uint32_t duration, uint64_t expiresAt);
 bool ackTombstoneCancelledOn(const char* cancelCommandId, const char* byOffCommandId, uint64_t expiresAt);
 bool ackPromoteTombstoneToTerminal(const char* commandId, int32_t duration);
 bool ackSaveTerminal(const char* commandId, const char* status, const char* action,
-                     int32_t duration, const char* reason, const char* error, const char* interrupted);
+                     int32_t duration, const char* reason, const char* error, const char* interrupted,
+                     const agroack::BurstMeta* burst = nullptr);
 void ackInitAndRecover();
 bool ackHandleReceipt(JsonDocument& doc);
 
@@ -80,6 +83,16 @@ bool ackHandleReceipt(JsonDocument& doc);
 void enqueueAck(const char* commandId, const char* status, const char* action = nullptr,
                 int32_t durationS = -1, const char* reason = nullptr, const char* error = nullptr,
                 const char* interruptedCmdId = nullptr);
+
+/**
+ * v5.30.4 (FW-BTN-2): ACK terminal do botão do display com o resumo da rajada (trocas, duração,
+ * ignorados). Mesmo caminho do terminal de enqueueAck (outbox durável + cache de idempotência).
+ * Função separada de propósito: a assinatura de enqueueAck não muda (o build de 08/12 00:41Z
+ * quebrou no linker porque um .cpp tinha uma cópia antiga do protótipo; ver
+ * test_host/config/verificar_declaracoes.py).
+ */
+void enqueueDisplayBurstAck(const char* commandId, const char* status, int32_t durationS,
+                            const char* reason, const agroack::BurstMeta& burst);
 
 /**
  * v5.26.0 (Fase 4.0-E): serviços do outbox v2.

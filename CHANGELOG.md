@@ -14,6 +14,32 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.30.4 + web 5.65.0] — 2026-12-08
+
+### Added
+- Firmware: display button protection. The screen toggles at most every 400 ms; more than 10
+  toggles in 60 s pause the button for 30 s (the screen stays as it is, and the pause always
+  ends by itself). A burst of presses becomes a single cloud record (closed 3 s after the last
+  accepted press, or 30 s after the first) with the final state, toggles, duration and ignored
+  presses, dated by the last press. A bench test on the previous version turned ~110 presses in
+  100 s into ~110 flash writes and ~110 database writes.
+- Firmware: telemetry fields `sys.disp_tap_ign` and `sys.disp_pause` (only when non-zero).
+- Cloud (acknowledgement Lambda): validates and stores the burst summary (strict integer
+  types and ranges; an invalid summary is dropped without rejecting the event).
+- Web: the station health card shows pauses and ignored presses; the event audit shows the
+  burst summary.
+
+### Fixed
+- Firmware: a display button record is no longer dropped when the acknowledgement outbox has
+  little room left; it waits for a free slot and later presses are merged into it.
+
+### Changed
+- Firmware: the burst summary uses the reserved bytes of the durable record, so the flash format
+  (version, size and checksum) is unchanged and a rollback still reads every record.
+
+### Tests
+- Firmware host tests for the new rule (89 checks, 11 mutants killed); web: 431 unit tests.
+
 ## [fw 5.30.3 + web 5.64.0] — 2026-12-07
 
 ### Fixed

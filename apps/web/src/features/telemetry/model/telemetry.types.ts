@@ -134,6 +134,10 @@ export interface StationLocalControls {
   btnIrrigMin: number | null;
   /** Bits de botão travado: 1 = display, 2 = irrigação. */
   btnFault: number;
+  /** v5.65.0 (FW-BTN-2, firmware 5.30.4+): apertos do display ignorados pela proteção, desde o boot (ausente = 0). */
+  displayTapIgnored: number;
+  /** v5.65.0 (FW-BTN-2, firmware 5.30.4+): pausas anti-abuso do botão do display, desde o boot (ausente = 0). */
+  displayPauses: number;
 }
 
 /** Envelope completo retornado pelo endpoint `GET /telemetry` da AWS. */

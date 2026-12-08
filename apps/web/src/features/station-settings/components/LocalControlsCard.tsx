@@ -3,8 +3,9 @@
  * ARQUIVO: src/features/station-settings/components/LocalControlsCard.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-24T23:50:00Z (UTC)
- * VERSÃO: v5.41.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-08T00:00:00Z (UTC)
+ * VERSÃO: v5.65.0 (texto da proteção do botão do display, firmware 5.30.4)
+ * VERSÃO ANTERIOR: v5.41.0
  * PROPÓSITO: "Display e botões da estação" (firmware 5.27.0 + SendCommand v5.38.0):
  *            liga/apaga a tela agora, define o padrão (sempre ligada ou acende pelo botão)
  *            e a duração da irrigação pelo botão físico. Cada ajuste é um `action: "config"`
@@ -333,13 +334,15 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
           </p>
           <ul className="mt-2 space-y-1.5 text-xs text-ink-soft leading-relaxed">
             <li>
-              <strong>Display:</strong> um toque acende por 5 min; outro toque apaga.
+              <strong>Display:</strong> um toque acende por 5 min; outro toque apaga. A tela troca no máximo a cada
+              0,4 s; mais de 10 trocas em 1 minuto pausam o botão por 30 s (a tela fica como está).
             </li>
             <li>
               <strong>Irrigação:</strong> segure 1 segundo para ligar; um toque desliga.
             </li>
             <li className="flex items-center gap-1">
-              Cada aperto aparece em Logs &amp; Auditoria, na categoria “Botões da estação”. <InfoTip k="eventoLocal" align="right" />
+              Cada aperto aparece em Logs &amp; Auditoria, na categoria “Botões da estação” (no display, um registro por
+              rajada de apertos, com quantos foram). <InfoTip k="eventoLocal" align="right" />
             </li>
           </ul>
         </div>

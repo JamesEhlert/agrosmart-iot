@@ -7,6 +7,11 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-08 (v5.30.4):
+ * - Fallback FW_VERSION "5.30.4". FW-BTN-2 (proteção do botão do display): DISP_TAP_MIN_INTERVAL_MS,
+ *   DISP_TAP_WINDOW_MAX, DISP_TAP_WINDOW_MS, DISP_TAP_PAUSE_MS, DISP_BURST_QUIET_MS, DISP_BURST_MAX_MS.
+ *   Saem DISP_EVT_PENDING_MAX e DISP_EVT_PENDING_MAX_AGE_MS (o registro do display não é mais
+ *   descartado: espera a vaga).
  * CHANGELOG 2026-12-07 (v5.30.3):
  * - Fallback FW_VERSION "5.30.3" (FW-ACK-6 e FW-ACK-7, sem constantes novas).
  * CHANGELOG 2026-12-07 (v5.30.2):
@@ -90,7 +95,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.30.3"
+  #define FW_VERSION "5.30.4"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -249,10 +254,15 @@ static constexpr uint32_t BTN_IRRIG_DEFAULT_MIN        = 5UL;       // duração
 static constexpr uint32_t DISPLAY_TAP_ON_MS            = 5UL * 60UL * 1000UL;  // toque acende 5 min
 static constexpr uint32_t DISPLAY_BOOT_SHOW_MS         = 60UL * 1000UL;        // boot aceso 60 s
 static constexpr uint32_t VALVE_CMD_SECTION_WAIT_MS    = 500UL;     // seção crítica LIGAR/DESLIGAR
-static constexpr unsigned DISP_EVT_PENDING_MAX         = 4;         // v5.30.1 (FW-ACK-5): eventos do display esperando o outbox
-static constexpr uint32_t DISP_EVT_PENDING_MAX_AGE_MS  = 60000UL;   // espera máxima de um evento do display
-static constexpr uint32_t DISP_EVT_RETRY_MS            = 250UL;     // nova tentativa de gravar o evento
-static constexpr unsigned LOCAL_DISPLAY_EVENT_MIN_FREE = 4;         // evento do display só com folga no outbox
+static constexpr uint32_t DISP_EVT_RETRY_MS            = 250UL;     // nova tentativa de gravar o registro do display
+static constexpr unsigned LOCAL_DISPLAY_EVENT_MIN_FREE = 4;         // registro do display só com folga no outbox (espera a vaga)
+// v5.30.4 (FW-BTN-2): proteção do botão do display (core/display_tap_policy.h)
+static constexpr uint32_t DISP_TAP_MIN_INTERVAL_MS     = 400UL;     // troca aceita no máximo a cada 0,4 s
+static constexpr unsigned DISP_TAP_WINDOW_MAX          = 10;        // mais de 10 trocas ...
+static constexpr uint32_t DISP_TAP_WINDOW_MS           = 60000UL;   // ... em 60 s ...
+static constexpr uint32_t DISP_TAP_PAUSE_MS            = 30000UL;   // ... = botão em pausa por 30 s
+static constexpr uint32_t DISP_BURST_QUIET_MS          = 3000UL;    // 1 registro na nuvem 3 s depois do último aperto
+static constexpr uint32_t DISP_BURST_MAX_MS            = 30000UL;   // ... ou 30 s depois do primeiro
 static constexpr const char* NTP_SERVER       = "pool.ntp.org";
 static constexpr uint32_t NTP_RESYNC_EVERY_MS = 6UL * 3600UL * 1000UL; // Ressincroniza RTC via NTP a cada 6 horas
 

@@ -260,12 +260,16 @@ export function parseStationLocalControls(sys: Record<string, unknown>): Station
   const left = parseOptionalInt(sys.disp_left_s);
   const btn = parseOptionalInt(sys.btn_min);
   const fault = parseOptionalInt(sys.btn_fault);
+  // v5.65.0 (FW-BTN-2): contadores da proteção do botão do display (schema 3: ausente = 0).
+  const nonNeg = (v: unknown) => Math.max(0, parseOptionalInt(v) ?? 0);
   return {
     displayOn: parseBoolWithDefault(sys.disp, false),
     displayDefaultOn: parseBoolWithDefault(sys.disp_def, true),
     displayLeftS: left !== null && left > 0 ? left : 0,
     btnIrrigMin: btn !== null && btn >= 1 && btn <= 15 ? btn : null,
     btnFault: fault !== null && fault > 0 ? fault & 3 : 0,
+    displayTapIgnored: nonNeg(sys.disp_tap_ign),
+    displayPauses: nonNeg(sys.disp_pause),
   };
 }
 

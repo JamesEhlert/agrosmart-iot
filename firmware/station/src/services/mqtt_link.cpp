@@ -3,8 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/mqtt_link.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-07 UTC (v5.29.1: FW-14b, log do TLS sem o falso "PADLOCK")
- * REVISÃO ANTERIOR: 2026-11-24 UTC (v5.26.0, Fase 4.0-E)
+ * REVISÃO: 2026-12-08 UTC (v5.30.4 FW-BTN-2: ACK do display com `taps`, `taps_span_s` e
+ *          `taps_ignored` quando o registro traz o resumo da rajada; demais ACKs inalterados)
+ * REVISÃO ANTERIOR: 2026-12-07 UTC (v5.29.1: FW-14b, log do TLS sem o falso "PADLOCK")
  * PROPÓSITO: Implementação do transporte MQTT mTLS, presença com session_seq e
  *            reenvio periódico de ACKs duráveis até confirmação (ack_receipt).
  * v5.26.0: ordem de envio (DESLIGAR primeiro), contabilidade para abandono de ACK
@@ -215,6 +216,11 @@ static bool publishDurableRecord(const agroack::Record& r) {
   if (r.reason[0]) doc["reason"] = r.reason;
   if (r.error[0]) doc["error"] = r.error;
   if (r.interruptedId[0]) doc["interrupted_cmd_id"] = r.interruptedId;
+  agroack::BurstMeta burst;  // v5.30.4 (FW-BTN-2): rajada do botão do display (só action=display)
+  if (agroack::getBurstMeta(r, burst)) {
+    doc["taps"] = burst.toggles; doc["taps_span_s"] = burst.spanS;
+    if (burst.ignored) doc["taps_ignored"] = burst.ignored;
+  }
   doc["evidence"] = strcmp(r.reason, "execution_unknown_after_reset") == 0 ? "unknown_after_reset" : "controller_report";
   JsonObject sys = doc.createNestedObject("sys");
   sys["fw"] = r.fw; sys["part"] = r.part; sys["boot_id"] = r.bootId;

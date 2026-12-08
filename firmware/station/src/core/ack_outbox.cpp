@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/core/ack_outbox.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-24 UTC (v5.26.0, Fase 4.0-E)
+ * REVISÃO: 2026-12-08 UTC (v5.30.4 FW-BTN-2: ackSaveTerminal aceita e enqueueDisplayBurstAck grava o
+ *          resumo da rajada do botão do display nos bytes reservados do registro; formato inalterado)
+ * REVISÃO ANTERIOR: 2026-11-24 UTC (v5.26.0, Fase 4.0-E)
  * PROPÓSITO: Implementação do Outbox Durável no NVS, recuperação pós-reset de
  *            reservas ativas, tombstone de cancelamento explícito por OFF (com
  *            promoção para Terminal se o ON atrasado chegar), recibos MQTT
@@ -333,10 +335,12 @@ bool ackPromoteTombstoneToTerminal(const char* commandId, int32_t duration) {
 }
 
 bool ackSaveTerminal(const char* commandId, const char* status, const char* action,
-                     int32_t duration, const char* reason, const char* error, const char* interrupted) {
+                     int32_t duration, const char* reason, const char* error, const char* interrupted,
+                     const agroack::BurstMeta* burst) {
   agroack::Record r{};
   ackCapture(r, commandId, status, action, duration, reason, error, interrupted);
   r.kind = agroack::Terminal;
+  if (burst && action && strcmp(action, "display") == 0) agroack::putBurstMeta(r, *burst);  // v5.30.4 (FW-BTN-2)
   uint32_t nowEp = g_timeSynced ? epochNow() : 0;
   uint64_t fallbackExp = isValidEpoch(nowEp) ? (static_cast<uint64_t>(nowEp) + 180ULL) : UINT64_MAX;
   if (action && strcmp(action, "on") == 0) r.expiresAt = fallbackExp;
@@ -491,6 +495,15 @@ void enqueueAck(const char* commandId, const char* status, const char* action,
          msg.reason[0] ? msg.reason : "-",
          msg.interruptedCmdId[0] ? msg.interruptedCmdId : "-");
   }
+}
+
+// v5.30.4 (FW-BTN-2): terminal do botão do display com o resumo da rajada (mesmo caminho do
+// terminal de enqueueAck: outbox durável ou melhor esforço + cache de idempotência).
+void enqueueDisplayBurstAck(const char* commandId, const char* status, int32_t durationS,
+                            const char* reason, const agroack::BurstMeta& burst) {
+  if (!commandId || commandId[0] == '\0' || !ackQueue) return;
+  ackSaveTerminal(commandId, status, "display", durationS, reason, nullptr, nullptr, &burst);
+  recordOrUpdateCommandOutcome(commandId, "display", durationS, status, reason);
 }
 
 // =====================================================================================

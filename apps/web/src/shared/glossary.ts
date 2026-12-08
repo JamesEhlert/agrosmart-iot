@@ -3,8 +3,8 @@
  * ARQUIVO: src/shared/glossary.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-24T22:30:00Z (UTC)
- * VERSÃO: v5.62.0 (cartão de memória e autodiagnóstico); v5.41.0 (display e botões)
+ * DATA DE ATUALIZAÇÃO: 2026-12-08T00:00:00Z (UTC)
+ * VERSÃO: v5.65.0 (evento da estação: um registro por rajada no display); v5.62.0 (cartão de memória e autodiagnóstico); v5.41.0 (display e botões)
  * PROPÓSITO: Dicionário único das explicações curtas do ícone ⓘ (WEB-15). Linguagem para
  *            leigos, 1–2 frases, sem identificadores internos. Usado por `InfoTip`.
  * =====================================================================================
@@ -42,7 +42,7 @@ export const GLOSSARY = {
   autodiagnostico: { term: 'Autodiagnóstico', text: 'Problemas que a própria estação detectou e corrigiu sozinha, como reiniciar a comunicação com os sensores sem desligar a placa.' },
   displayEstacao: { term: 'Display da estação', text: 'Pequena tela OLED na placa. Pode ficar sempre ligada (bancada) ou apagada, acendendo por 5 minutos quando alguém toca no botão.' },
   botaoFisico: { term: 'Botões da estação', text: 'Dois botões na caixa: um acende ou apaga o display; o outro liga a irrigação (segurar 1 segundo) ou desliga (um toque).' },
-  eventoLocal: { term: 'Evento da estação', text: 'Registro criado quando alguém aperta um botão na placa. Fica guardado na memória dela até a nuvem confirmar o recebimento, mesmo sem internet.' },
+  eventoLocal: { term: 'Evento da estação', text: 'Registro criado quando alguém aperta um botão na placa. Fica guardado nela até a nuvem confirmar, mesmo sem internet. No display, vários apertos seguidos viram um registro só.' },
   botaoTravado: { term: 'Botão travado', text: 'Botão apertado por mais de 10 segundos (água ou curto). A estação passa a ignorá-lo, a válvula nunca liga por ele e o site avisa.' },
   demo: { term: 'Modo demonstração', text: 'Acesso temporário para convidados: pode testar a válvula por pouco tempo e criar até 5 agendas, sem ver dados pessoais.' },
   validacao: { term: 'Aguardando confirmação', text: 'O pedido saiu do site e espera o ACK da estação (normalmente cerca de 1 segundo).' },

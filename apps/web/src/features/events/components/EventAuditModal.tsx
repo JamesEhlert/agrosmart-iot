@@ -3,8 +3,9 @@
  * ARQUIVO: src/features/events/components/EventAuditModal.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-03T00:55:00-03:00
- * VERSÃO: v5.25.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-08T00:00:00Z (UTC)
+ * VERSÃO: v5.65.0 (linha "Botão do display" com o resumo da rajada, firmware 5.30.4)
+ * VERSÃO ANTERIOR: v5.25.0
  * PROPÓSITO: Modal "Auditoria da Operação" exibindo todos os metadados técnicos de um
  *            evento do Firestore (`command_id`, `fw`, `part`, `heap`, `rssi` e motivo).
  * CHANGELOG:
@@ -20,6 +21,7 @@ import {
   Cpu,
   Gauge,
   Info,
+  Monitor,
   ShieldCheck,
   Tag,
   Wifi,
@@ -29,7 +31,7 @@ import {
   formatLogMessageDuration,
   translateEventReason,
 } from '../model/event.types';
-import { auditEventResult, auditEventSource } from '../model/auditPresentation';
+import { auditEventResult, auditEventSource, describeLocalBurst } from '../model/auditPresentation';
 import {
   formatFreeHeap,
   formatWithDeviceTimezone,
@@ -74,6 +76,7 @@ export function EventAuditModal({
     typeof sysMap?.heap === 'number' ? sysMap.heap : null;
   const rssiDbm =
     typeof sysMap?.rssi === 'number' ? sysMap.rssi : null;
+  const burstText = describeLocalBurst(log.details);
 
   // v5.45.0: janela padrão do design system (foco preso, Esc, folha inferior no celular)
   return (
@@ -131,6 +134,16 @@ export function EventAuditModal({
               </span>
             </div>
           </div>
+
+          {burstText && (
+            <div className="flex items-start gap-2.5">
+              <Monitor className="w-4 h-4 text-ink-muted shrink-0 mt-0.5" />
+              <div>
+                <span className="text-ink-muted block">Botão do display (um registro por rajada de apertos)</span>
+                <span className="font-bold text-ink">{burstText}</span>
+              </div>
+            </div>
+          )}
 
           {log.reason && (
             <div className="flex items-start gap-2.5">

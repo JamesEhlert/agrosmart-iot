@@ -69,6 +69,36 @@ inline bool valid(const Record& r) {
     memchr(r.bootId, 0, sizeof(r.bootId)) && memchr(r.resetReason, 0, sizeof(r.resetReason)) &&
     r.crc == checksum(r);
 }
+// v5.30.4 (FW-BTN-2): resumo da rajada do botão do display, guardado nos bytes `reserved`
+// do registro. O formato do registro NÃO muda (versão 1, mesmo tamanho, mesmo CRC sobre os
+// mesmos bytes): versões antigas leem/reenviam o registro normalmente e só ignoram o resumo.
+// reserved[0] = marcador; [1..2] trocas; [3..4] segundos do 1º ao último aperto; [5..6]
+// apertos ignorados (little-endian). Registro sem marcador = sem resumo (todos os outros).
+static const uint8_t META_DISPLAY_BURST = 0xD1;
+struct BurstMeta {
+  uint16_t toggles = 0;
+  uint16_t spanS = 0;
+  uint16_t ignored = 0;
+  uint32_t lastTapEpoch = 0;  // não vai para os bytes: vira o `timestamp` do registro (0 = sem relógio)
+};
+inline void putBurstMeta(Record& r, const BurstMeta& m) {
+  r.reserved[0] = META_DISPLAY_BURST;
+  r.reserved[1] = static_cast<uint8_t>(m.toggles & 0xFFu);
+  r.reserved[2] = static_cast<uint8_t>(m.toggles >> 8);
+  r.reserved[3] = static_cast<uint8_t>(m.spanS & 0xFFu);
+  r.reserved[4] = static_cast<uint8_t>(m.spanS >> 8);
+  r.reserved[5] = static_cast<uint8_t>(m.ignored & 0xFFu);
+  r.reserved[6] = static_cast<uint8_t>(m.ignored >> 8);
+  if (m.lastTapEpoch != 0) r.timestamp = m.lastTapEpoch;
+}
+inline bool getBurstMeta(const Record& r, BurstMeta& m) {
+  if (r.reserved[0] != META_DISPLAY_BURST || strcmp(r.action, "display") != 0) return false;
+  m.toggles = static_cast<uint16_t>(r.reserved[1] | (r.reserved[2] << 8));
+  m.spanS = static_cast<uint16_t>(r.reserved[3] | (r.reserved[4] << 8));
+  m.ignored = static_cast<uint16_t>(r.reserved[5] | (r.reserved[6] << 8));
+  m.lastTapEpoch = r.timestamp;
+  return m.toggles > 0;
+}
 inline bool mayReportStarted(const Record& r, const char* currentBoot, const char* activeCommand, bool isOn) {
   return r.kind == Active && isOn && strcmp(r.bootId, currentBoot) == 0 && strcmp(r.commandId, activeCommand) == 0;
 }

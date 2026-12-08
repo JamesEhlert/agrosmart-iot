@@ -3,7 +3,8 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/telemetry_json.h
- * REVISÃO: 2026-12-07 UTC (v5.30.1 FW-JSON-2: setCounter; v5.29.1 FW-JSON-1)
+ * REVISÃO: 2026-12-08 UTC (v5.30.4: disp_tap_ign/disp_pause no lugar de disp_evt_skip na ordem de corte)
+ * REVISÃO ANTERIOR: 2026-12-07 UTC (v5.30.1 FW-JSON-2: setCounter; v5.29.1 FW-JSON-1)
  * PROPÓSITO: Regras do JSON da telemetria, testadas no PC com o ArduinoJson real:
  *   - setFixed2: número com 2 casas ("27.31" em vez de "27.30999947"): é o valor que a
  *     estação já arredondava, sem os dígitos falsos do float; menos bytes por linha.
@@ -47,7 +48,7 @@ inline void setCounter(JsonObject o, const char* key, T v) {
 
 // Do menos útil para o mais útil. Só diagnóstico; a estação continua com tudo na RAM/log.
 static const char* const TRIM_ORDER[] = {
-  "disp_evt_skip", "hist_del", "hist_days", "heap_min_up", "i2c_rec", "i2c_err", "crash_streak",
+  "disp_tap_ign", "disp_pause", "hist_del", "hist_days", "heap_min_up", "i2c_rec", "i2c_err", "crash_streak",
   "ack_evicted", "ack_repaired", "ack_write_fail", "ack_besteffort", "ack_abandoned",
   "flood_rejects", "csv_err", "sd_del_err", "sd_torn", "q_full", "sd_repair", "sd_lost",
   "sd_vfail", "sd_boot_try", "corrupt_lines", "rain_interlocks", "ack_drops",

@@ -49,3 +49,23 @@ export function auditEventResult(log: ActivityLogModel) {
     default: return translateEventResult(log);
   }
 }
+
+/**
+ * v5.65.0 (FW-BTN-2): resumo da rajada do botão do display (AckToFirestore v5.34.0 grava
+ * `details.local_burst = {taps, span_s, ignored}`; firmware 5.30.4 manda um registro por rajada).
+ * null para eventos sem resumo (firmware antigo ou outro tipo de evento) e para valores inválidos.
+ */
+export function describeLocalBurst(details: Record<string, unknown> | null | undefined): string | null {
+  const b = details?.local_burst;
+  if (typeof b !== 'object' || b === null) return null;
+  const r = b as Record<string, unknown>;
+  const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+  const taps = int(r.taps);
+  const span = int(r.span_s);
+  const ignored = int(r.ignored) ?? 0;
+  if (taps === null || taps < 1 || span === null) return null;
+  const trocas = `${taps} ${taps === 1 ? 'troca' : 'trocas'} da tela`;
+  const quando = span > 0 ? `em ${span} s` : 'em menos de 1 s';
+  const ign = ignored > 0 ? ` · ${ignored} ${ignored === 1 ? 'aperto ignorado' : 'apertos ignorados'} pela proteção` : '';
+  return `${trocas} ${quando}${ign}`;
+}

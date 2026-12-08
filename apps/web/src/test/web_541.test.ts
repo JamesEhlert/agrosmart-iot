@@ -27,7 +27,8 @@ describe('WEB-541 telemetria do display e dos botões', () => {
   });
   it('WEB-541-02 lê disp, disp_def, disp_left_s, btn_min e btn_fault', () => {
     const lc = parseStationLocalControls({ disp: 1, disp_def: 0, disp_left_s: 240, btn_min: 7, btn_fault: 2 });
-    expect(lc).toEqual({ displayOn: true, displayDefaultOn: false, displayLeftS: 240, btnIrrigMin: 7, btnFault: 2 });
+    // v5.65.0: + contadores da proteção do botão do display (ausentes = 0)
+    expect(lc).toEqual({ displayOn: true, displayDefaultOn: false, displayLeftS: 240, btnIrrigMin: 7, btnFault: 2, displayTapIgnored: 0, displayPauses: 0 });
   });
   it('WEB-541-03 valores estranhos não quebram a tela', () => {
     const lc = parseStationLocalControls({ disp: 0, disp_left_s: -5, btn_min: 99, btn_fault: 255 });
@@ -37,7 +38,7 @@ describe('WEB-541 telemetria do display e dos botões', () => {
     expect(lc?.displayDefaultOn).toBe(true);
   });
   it('WEB-541-04 texto do estado desconta a idade da leitura', () => {
-    const lc = { displayOn: true, displayDefaultOn: false, displayLeftS: 300, btnIrrigMin: 5, btnFault: 0 };
+    const lc = { displayOn: true, displayDefaultOn: false, displayLeftS: 300, btnIrrigMin: 5, btnFault: 0, displayTapIgnored: 0, displayPauses: 0 };
     expect(describeDisplayState(lc)).toBe('Ligada · apaga em ~5 min');
     expect(describeDisplayState(lc, 250)).toBe('Ligada · apaga em menos de 1 min');
     expect(describeDisplayState(lc, 400)).toBe('Apagando (prazo encerrado)');
@@ -54,7 +55,7 @@ describe('WEB-541 telemetria do display e dos botões', () => {
     expect(readingAgeS(null, now)).toBe(0);
   });
   it('WEB-541-06 resumo da saúde avisa botão travado', () => {
-    const base = { displayOn: false, displayDefaultOn: false, displayLeftS: 0, btnIrrigMin: 5, btnFault: 0 };
+    const base = { displayOn: false, displayDefaultOn: false, displayLeftS: 0, btnIrrigMin: 5, btnFault: 0, displayTapIgnored: 0, displayPauses: 0 };
     expect(describeLocalControlsSummary(base)).toEqual({
       tone: 'ok',
       text: 'Display: apagada · padrão apagada (acende pelo botão) · botão de irrigação: 5 min',

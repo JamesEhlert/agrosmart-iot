@@ -25,7 +25,8 @@ import { setDeviceSchedulesEnabled, SCHEDULE_BATCH_MAX } from '../features/sched
 import { buildNotifications } from '../features/notifications/model/notifications';
 import { ANCHOR_FLASH_CLASS, findFirstAnchor, revealAnchor } from '../shared/lib/revealAnchor';
 
-const src = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8');
+// v5.65.0 (T-20): o patch pode gravar o fonte em CRLF (pasta de trabalho do Windows); compara sempre em LF.
+const src = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8').replace(/\r\n/g, '\n');
 const semComentarios = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 describe('WEB-557 página Sobre', () => {

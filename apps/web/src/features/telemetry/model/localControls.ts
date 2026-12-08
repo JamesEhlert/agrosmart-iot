@@ -3,8 +3,9 @@
  * ARQUIVO: src/features/telemetry/model/localControls.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-24T23:50:00Z (UTC)
- * VERSÃO: v5.41.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-08T00:00:00Z (UTC)
+ * VERSÃO: v5.65.0 (proteção do botão do display, firmware 5.30.4: describeDisplayButtonProtection)
+ * VERSÃO ANTERIOR: v5.41.0
  * PROPÓSITO: Textos do display e dos botões da estação (firmware 5.27.0), usados no cartão
  *            de Configurações e na Saúde da estação.
  * =====================================================================================
@@ -43,6 +44,20 @@ export function readingAgeS(readingAt: Date | null | undefined, nowMs: number = 
   return Math.max(0, Math.round((nowMs - t) / 1000));
 }
 
+/**
+ * v5.65.0 (FW-BTN-2): proteção do botão do display desde o último reinício (firmware 5.30.4+).
+ * null quando nada foi ignorado. A pausa é proteção, não defeito: tom informativo.
+ */
+export function describeDisplayButtonProtection(lc: StationLocalControls): string | null {
+  const ign = Math.max(0, lc.displayTapIgnored || 0);
+  const pauses = Math.max(0, lc.displayPauses || 0);
+  if (ign === 0 && pauses === 0) return null;
+  const parts: string[] = [];
+  if (pauses > 0) parts.push(`${pauses} ${pauses === 1 ? 'pausa' : 'pausas'} anti-abuso`);
+  if (ign > 0) parts.push(`${ign} ${ign === 1 ? 'aperto ignorado' : 'apertos ignorados'}`);
+  return `botão do display: ${parts.join(', ')} desde o último reinício`;
+}
+
 /** Linha curta para a Saúde da estação. */
 export function describeLocalControlsSummary(
   lc: StationLocalControls,
@@ -51,6 +66,8 @@ export function describeLocalControlsSummary(
   const parts = [`Display: ${describeDisplayState(lc, ageS).toLowerCase()}`];
   parts.push(lc.displayDefaultOn ? 'padrão sempre ligada' : 'padrão apagada (acende pelo botão)');
   if (lc.btnIrrigMin) parts.push(`botão de irrigação: ${lc.btnIrrigMin} min`);
+  const prot = describeDisplayButtonProtection(lc);
+  if (prot) parts.push(prot);
   if (lc.btnFault > 0) {
     const which = lc.btnFault === 3 ? 'os dois botões travados' : lc.btnFault & 2 ? 'botão de irrigação travado' : 'botão do display travado';
     return { tone: 'warn', text: `${parts.join(' · ')} · ${which} (ignorado pela estação)` };

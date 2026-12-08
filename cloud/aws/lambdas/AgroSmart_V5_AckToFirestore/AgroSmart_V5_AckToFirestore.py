@@ -4,9 +4,23 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFire
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3C — Itens 1 e 4)
 DATA DE CRIACAO: 2026-02-18 06:15
-ULTIMA ATUALIZACAO: 2026-11-24T23:00:00Z (UTC)
-VERSAO: v5.33.0 — Eventos dos botões físicos da estação (firmware 5.27.0)
+ULTIMA ATUALIZACAO: 2026-12-08T00:00:00Z (UTC)
+VERSAO: v5.34.0 — Resumo da rajada do botão do display (firmware 5.30.4)
 =====================================================================================
+CHANGELOG v5.34.0 (2026-12-08, firmware 5.30.4, backlog ACK-04 / FW-BTN-2):
+- O firmware 5.30.4 grava UM evento `loc-...-disp` por rajada de apertos do botão do
+  display, com `taps` (trocas aceitas, 1..65535), `taps_span_s` (segundos do 1º ao último
+  aperto, 0..65535) e `taps_ignored` (apertos ignorados pela proteção, 0..65535, ausente = 0).
+- Os campos só valem para eventos `disp` com `action=display`; tipos e faixas são
+  conferidos (`_parse_local_burst`). Campo inválido NÃO recusa o ACK (o evento nunca se
+  perde): o resumo é descartado e sai o log WARN `local_burst_fields_invalid`.
+- Gravados em `commands/{id}.local_burst` e `history/cmd-{id}.details.local_burst`
+  (`{taps, span_s, ignored}`); mensagem do histórico: "Display ligado pelo botão da estação
+  (5 min) · 12 apertos em 9 s" (com ignorados: "15 apertos em 9 s, 3 ignorados pela
+  proteção do botão"). Uma troca só (ou firmware antigo): mensagem igual à da v5.33.0.
+- `_event_fingerprint` NÃO inclui os 3 campos: se o firmware chegasse antes desta versão, o
+  reenvio do mesmo `event_id` viraria falsa colisão. A ordem de implantação não importa.
+- Nada muda para comandos do app, agendas, OTA, válvula ou recibos.
 CHANGELOG v5.33.0 (2026-11-24, firmware 5.27.0):
 - Eventos locais `loc-<boot_id>-<seq>-<on|off|disp>` (botões físicos) deixam de ser
   tratados como "comando não registrado": formato exato validado por regex, ação
@@ -155,6 +169,8 @@ _LOCAL_KIND_REQUESTED_ACTION = {"on": "on", "off": "off", "disp": "display"}
 _LOCAL_KIND_ALLOWED_ACTIONS = {"on": {"on", "off"}, "off": {"off"}, "disp": {"display"}}
 LOCAL_EVENT_WINDOW_S = _env_int("LOCAL_EVENT_WINDOW_S", 3600, min_value=1)
 LOCAL_EVENT_MAX_PER_WINDOW = _env_int("LOCAL_EVENT_MAX_PER_WINDOW", 120, min_value=1)
+# v5.34.0: resumo da rajada do botão do display (firmware 5.30.4); limites = uint16 do firmware.
+_LOCAL_BURST_MAX = 65535
 UNREGISTERED_ACK_MAX_PER_WINDOW = _env_int("UNREGISTERED_ACK_MAX_PER_WINDOW", 20, min_value=1)
 ACK_TX_CONTENTION_RETRIES = _env_int("ACK_TX_CONTENTION_RETRIES", 3, min_value=0)
 _UNREGISTERED_ALERT_PREFIX = (
@@ -190,7 +206,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "AckToFirestore",
-        "fw_backend": "v5.33.0",
+        "fw_backend": "v5.34.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -524,6 +540,50 @@ def _describe_local_config(config_meta: Any) -> str:
     return text[0].upper() + text[1:]
 
 
+def _strict_uint(value: Any, low: int, high: int) -> Optional[int]:
+    """Inteiro JSON de verdade (não bool, não float, não texto) dentro de [low, high]."""
+    if type(value) is not int or not low <= value <= high:
+        return None
+    return value
+
+
+def _parse_local_burst(ack: Dict[str, Any], local_kind: Optional[str], action: Optional[str]) -> Tuple[Optional[Dict[str, int]], bool]:
+    """
+    v5.34.0: resumo da rajada do botão do display (firmware 5.30.4).
+    Devolve (resumo, invalido). Sem nenhum dos campos -> (None, False): firmware antigo.
+    Só eventos `disp` com action=display; qualquer campo fora do tipo/faixa invalida o resumo
+    inteiro (o ACK em si continua valendo: o evento nunca é perdido por causa do resumo).
+    """
+    keys = ("taps", "taps_span_s", "taps_ignored")
+    if not any(k in ack for k in keys):
+        return None, False
+    if local_kind != "disp" or action != "display":
+        return None, True
+    taps = _strict_uint(ack.get("taps"), 1, _LOCAL_BURST_MAX)
+    span = _strict_uint(ack.get("taps_span_s"), 0, _LOCAL_BURST_MAX)
+    ignored = _strict_uint(ack.get("taps_ignored", 0), 0, _LOCAL_BURST_MAX)
+    if taps is None or span is None or ignored is None:
+        return None, True
+    return {"taps": taps, "span_s": span, "ignored": ignored}, False
+
+
+def _describe_local_burst(burst: Optional[Dict[str, int]]) -> Optional[str]:
+    """v5.34.0: " · 12 apertos em 9 s" (ou com ignorados). None para 1 troca sem ignorados."""
+    if not isinstance(burst, dict):
+        return None
+    taps = int(burst.get("taps") or 0)
+    ignored = int(burst.get("ignored") or 0)
+    span = int(burst.get("span_s") or 0)
+    if taps <= 1 and ignored == 0:
+        return None
+    total = taps + ignored
+    when = f"em {span} s" if span > 0 else "em menos de 1 s"
+    text = f"{total} apertos {when}"
+    if ignored > 0:
+        text += f", {ignored} ignorado{'s' if ignored != 1 else ''} pela proteção do botão"
+    return text
+
+
 def _local_event_kind(command_id: str) -> Optional[str]:
     """v5.33.0: 'on' | 'off' | 'disp' para eventos dos botões; None para o resto."""
     m = _LOCAL_EVENT_RE.fullmatch(command_id or "")
@@ -537,14 +597,18 @@ def _build_local_history_message(
     reason: Optional[str],
     requested_duration: Optional[int],
     final_duration: Optional[int],
+    burst: Optional[Dict[str, int]] = None,
 ) -> Tuple[str, str]:
-    """v5.33.0: (mensagem, severidade) do histórico de um evento dos botões."""
+    """v5.33.0: (mensagem, severidade) do histórico de um evento dos botões. v5.34.0: rajada."""
     r_key = str(reason or "").strip().lower()
     if kind == "disp":
         dur = _fmt_duration_pt(final_duration)
         if r_key == "display_off":
-            return "Display desligado pelo botão da estação", "info"
-        return (f"Display ligado pelo botão da estação ({dur})" if dur else "Display ligado pelo botão da estação"), "info"
+            base = "Display desligado pelo botão da estação"
+        else:
+            base = f"Display ligado pelo botão da estação ({dur})" if dur else "Display ligado pelo botão da estação"
+        extra = _describe_local_burst(burst)
+        return (f"{base} · {extra}" if extra else base), "info"
     if kind == "off":
         if r_key == "button_stuck":
             return "Válvula desligada: botão da estação travado", "warning"
@@ -788,6 +852,9 @@ def _event_fingerprint(ack: Dict[str, Any]) -> str:
         "sys",
         "evidence",
     )
+    # v5.34.0: `taps`, `taps_span_s` e `taps_ignored` ficam FORA de propósito. Se o firmware 5.30.4
+    # chegasse antes desta Lambda, a v5.33.0 guardaria o fingerprint sem eles, e o reenvio do mesmo
+    # event_id (com eles) viraria "colisão" e erro em laço. Assim a ordem de implantação não importa.
     body = {key: ack[key] for key in keys if key in ack}
     return hashlib.sha256(
         json.dumps(
@@ -955,6 +1022,7 @@ def _process_ack_unified_transaction(
     event_fingerprint: Optional[str] = None,
     evidence: Optional[str] = None,
     local_kind: Optional[str] = None,
+    local_burst: Optional[Dict[str, int]] = None,
 ) -> Tuple[bool, bool, str, Optional[str]]:
     now_server = firestore.SERVER_TIMESTAMP
     device_ref = db.collection("devices").document(device_id)
@@ -1287,6 +1355,8 @@ def _process_ack_unified_transaction(
             cmd_update["local_kind"] = local_kind
             if not existing_cmd.get("requested_action"):
                 cmd_update["requested_action"] = _LOCAL_KIND_REQUESTED_ACTION[local_kind]
+            if local_burst:
+                cmd_update["local_burst"] = dict(local_burst)
             if not cmd_snap.exists:
                 cmd_update["created_at"] = now_server
                 cmd_update["created_epoch"] = now_tx_epoch
@@ -1669,6 +1739,7 @@ def _process_ack_unified_transaction(
                     reason=final_reason,
                     requested_duration=req_duration,
                     final_duration=duration,
+                    burst=local_burst,
                 )
 
             details: Dict[str, Any] = {
@@ -1751,6 +1822,8 @@ def _process_ack_unified_transaction(
                 }
             if local_kind:
                 details["local_kind"] = local_kind
+                if local_burst:
+                    details["local_burst"] = dict(local_burst)
                 history_doc["type"] = "local_action"
                 history_doc["source"] = "local_button"
                 history_doc["event_name"] = "local.button.action"
@@ -1912,6 +1985,10 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
     if local_kind is not None and action not in _LOCAL_KIND_ALLOWED_ACTIONS[local_kind]:
         _log("WARN", "local_event_action_rejected", local_kind=local_kind, action=action)
         return {"ok": False, "error": "invalid_local_event_action"}
+    local_burst, burst_invalid = _parse_local_burst(ack, local_kind, action)
+    if burst_invalid:
+        _log("WARN", "local_burst_fields_invalid", local_kind=local_kind, action=action,
+             taps_type=type(ack.get("taps")).__name__, span_type=type(ack.get("taps_span_s")).__name__)
     ts_unix = _safe_get(ack, "ts")
     ok_value = _safe_get(ack, "ok")
     reason_in = _safe_get(ack, "reason")
@@ -1950,6 +2027,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         event_fingerprint=fingerprint,
         evidence=evidence,
         local_kind=local_kind,
+        local_burst=local_burst,
     )
     if event_id:
         _receipt(
@@ -1970,6 +2048,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         result=result_calculated,
         reason=final_reason,
         interrupted_cmd_id=interrupted_cmd_id,
+        local_taps=local_burst.get("taps") if local_burst else None,
         device_fw=sys_obj.get("fw"),
         device_part=sys_obj.get("part"),
         tele_int_ms=sys_obj.get("tele_int_ms"),

@@ -3,7 +3,10 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/local_controls.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-07 UTC (v5.30.3 FW-ACK-6: evento do display não é mais descartado como "velho"
+ * REVISÃO: 2026-12-08 UTC (v5.30.4 FW-BTN-2 + FW-ACK-8: proteção do botão do display — troca no
+ *          máximo a cada 0,4 s; mais de 10 trocas em 60 s = pausa de 30 s; UM registro na nuvem por
+ *          rajada (3 s sem apertos ou 30 s), que espera a vaga do outbox em vez de ser descartado)
+ * REVISÃO ANTERIOR: 2026-12-07 UTC (v5.30.3 FW-ACK-6: evento do display não é mais descartado como "velho"
  *          no mesmo instante em que entra na fila; v5.30.1 FW-ACK-5: evento do display com o outbox OCUPADO espera numa
  *          fila em RAM em vez de ser descartado como "0 vagas"; btn_fault só quando > 0)
  *          (v5.29.1: botão de irrigação respeita o modo seguro por
@@ -20,7 +23,7 @@
 #include "config/board_pins.h"
 #include "core/ack_outbox.h"
 #include "core/local_input.h"
-#include "core/display_event_queue.h"
+#include "core/display_tap_policy.h"
 #include "core/telemetry_json.h"
 #include "core/time_math.h"
 #include "core/valve_controller.h"
@@ -45,10 +48,16 @@ static std::atomic<bool>     s_dispWake{false};
 static std::atomic<uint8_t>  s_btnMin{static_cast<uint8_t>(BTN_IRRIG_DEFAULT_MIN)};
 static std::atomic<uint8_t>  s_btnFault{0};      // bit0 = display travado, bit1 = irrigação travado
 static std::atomic<uint32_t> s_localSeq{0};
-static std::atomic<uint32_t> s_dispEvtSkipped{0};
-// v5.30.1 (FW-ACK-5): eventos do display esperando o outbox (só a task dos botões mexe).
-static dispevt::Queue<DISP_EVT_PENDING_MAX> s_dispPending;
-static uint32_t s_dispPendingLastTryMs = 0;
+// v5.30.4 (FW-BTN-2): proteção do botão do display. Só a task dos botões mexe nos 4 primeiros.
+static disptap::Limiter s_tapLimiter(disptap::LimiterConfig{DISP_TAP_MIN_INTERVAL_MS, DISP_TAP_WINDOW_MAX,
+                                                            DISP_TAP_WINDOW_MS, DISP_TAP_PAUSE_MS});
+static disptap::Burst   s_dispBurst;
+static uint32_t s_dispBurstLastTryMs = 0;
+static bool     s_dispBurstWaitLogged = false;
+static uint32_t s_pauseIgnoredAtStart = 0;
+static std::atomic<uint32_t> s_tapIgnored{0};   // apertos ignorados (intervalo ou pausa), desde o boot
+static std::atomic<uint32_t> s_tapPauses{0};    // pausas anti-abuso, desde o boot
+static const disptap::BurstConfig kDispBurst{DISP_BURST_QUIET_MS, DISP_BURST_MAX_MS};
 
 static agrobtn::Button s_btnDisplay(agrobtn::Config{BTN_DEBOUNCE_MS, 0, BTN_STUCK_MS, BTN_REARM_MS});
 static agrobtn::Button s_btnIrrig(agrobtn::Config{BTN_DEBOUNCE_MS, BTN_IRRIG_HOLD_MS, BTN_STUCK_MS, BTN_REARM_MS});
@@ -208,81 +217,69 @@ static void localValveOn() {
 // ---------------------------------------------------------------------------------
 // Display pelo botão
 // ---------------------------------------------------------------------------------
-static void enqueueDisplayEvent(bool on, int32_t durationS) {
+static void enqueueDisplayEvent(bool on, int32_t durationS, const agroack::BurstMeta& meta) {
   char id[48];
   nextLocalId(id, sizeof(id), "disp");
   if (id[0] == '\0') return;
-  enqueueAck(id, "done", "display", durationS, on ? "display_on" : "display_off", nullptr);
+  enqueueDisplayBurstAck(id, "done", durationS, on ? "display_on" : "display_off", meta);
 }
 
-static void recordDisplayEvent(bool on, int32_t durationS) {
-  // O display é conveniência: o evento só entra no outbox se sobrar folga, para nunca
-  // tomar a vaga de que um LIGAR (remoto ou pelo botão) precisaria.
-  // v5.30.1 (FW-ACK-5): lock que não saiu = outbox OCUPADO (não "0 vagas"): o evento espera.
-  unsigned freeSlots = 0;
-  bool lockOk = false;
-  if (s_dispPending.empty() && lockSem(durableAckMutex, 50)) {
-    lockOk = true;
-    freeSlots = g_durableAcks.freeSlots();
-    unlockSem(durableAckMutex);
-  }
-  switch (dispevt::decide(lockOk, freeSlots, LOCAL_DISPLAY_EVENT_MIN_FREE, s_dispPending.empty())) {
-    case dispevt::Record:
-      enqueueDisplayEvent(on, durationS);
-      return;
-    case dispevt::DropFull:
-      s_dispEvtSkipped++;
-      LOGW("[LOCAL][DISPLAY] Evento nao registrado na nuvem: outbox sem folga (vagas livres=%u, minimo=%u).",
-           freeSlots, static_cast<unsigned>(LOCAL_DISPLAY_EVENT_MIN_FREE));
-      return;
-    case dispevt::Defer:
-    default: {
-      dispevt::Event e;
-      e.on = on;
-      e.durationS = durationS;
-      e.atMs = msNow();
-      if (s_dispPending.push(e)) {
-        s_dispEvtSkipped++;
-        LOGW("[LOCAL][DISPLAY] Fila de eventos do display cheia: o mais antigo foi descartado.");
-      }
-      LOGD("[LOCAL][DISPLAY] Outbox ocupado: evento aguardando (%u na fila).", s_dispPending.count);
-      return;
-    }
-  }
-}
-
-// v5.30.1 (FW-ACK-5): grava os eventos que esperaram o outbox, em ordem, um por volta.
-// v5.30.3 (FW-ACK-6): relógio lido aqui (o `now` do laço é anterior ao aperto tratado na mesma volta).
-static void drainDisplayEvents() {
-  if (s_dispPending.empty()) return;
-  const uint32_t now = msNow();
-  if (static_cast<uint32_t>(now - s_dispPendingLastTryMs) < DISP_EVT_RETRY_MS) return;
-  s_dispPendingLastTryMs = now;
-  unsigned expired = s_dispPending.expire(now, DISP_EVT_PENDING_MAX_AGE_MS);
-  if (expired > 0) {
-    s_dispEvtSkipped += expired;
-    LOGW("[LOCAL][DISPLAY] %u evento(s) do display esperaram mais de %lus pelo outbox e foram descartados.",
-         expired, static_cast<unsigned long>(DISP_EVT_PENDING_MAX_AGE_MS / 1000UL));
-  }
-  if (s_dispPending.empty()) return;
-  if (!lockSem(durableAckMutex, 10)) return;  // ainda ocupado: tenta na próxima volta
+// v5.30.4 (FW-BTN-2 + FW-ACK-8): grava UM registro por rajada, quando ela fecha (3 s sem apertos ou
+// 30 s desde o primeiro). O display é conveniência: o registro só entra com folga no outbox (as
+// vagas ficam para LIGAR/DESLIGAR da válvula), mas agora ESPERA a vaga em vez de ser descartado.
+// Enquanto espera, apertos novos somam no mesmo registro (estado final, trocas e ignorados).
+static void flushDisplayBurst() {
+  if (!s_dispBurst.open()) return;
+  const uint32_t now = msNow();  // relógio próprio (FW-ACK-6): o `now` do laço é anterior ao aperto
+  if (!s_dispBurst.ready(now, kDispBurst)) return;
+  if (static_cast<uint32_t>(now - s_dispBurstLastTryMs) < DISP_EVT_RETRY_MS) return;
+  s_dispBurstLastTryMs = now;
+  if (!lockSem(durableAckMutex, 10)) return;  // outbox ocupado: tenta na próxima volta
   unsigned freeSlots = g_durableAcks.freeSlots();
   unlockSem(durableAckMutex);
-  dispevt::Event e = s_dispPending.front();
-  s_dispPending.pop();
   if (freeSlots < LOCAL_DISPLAY_EVENT_MIN_FREE) {
-    s_dispEvtSkipped++;
-    LOGW("[LOCAL][DISPLAY] Evento nao registrado na nuvem: outbox sem folga (vagas livres=%u, minimo=%u).",
-         freeSlots, static_cast<unsigned>(LOCAL_DISPLAY_EVENT_MIN_FREE));
+    if (!s_dispBurstWaitLogged) {
+      s_dispBurstWaitLogged = true;
+      LOGW("[LOCAL][DISPLAY] Registro do botao aguardando vaga no outbox (vagas livres=%u, minimo=%u); nao sera descartado.",
+           freeSlots, static_cast<unsigned>(LOCAL_DISPLAY_EVENT_MIN_FREE));
+    }
     return;
   }
-  LOGI("[LOCAL][DISPLAY] Evento que aguardava o outbox registrado (%lu ms depois do aperto).",
-       static_cast<unsigned long>(now - e.atMs));
-  enqueueDisplayEvent(e.on, e.durationS);
+  agroack::BurstMeta meta;
+  meta.toggles = s_dispBurst.toggles();
+  meta.spanS = s_dispBurst.spanS();
+  meta.ignored = s_dispBurst.ignoredPresses();
+  const uint32_t ageS = s_dispBurst.ageS(now);
+  const uint32_t nowEp = epochNow();
+  meta.lastTapEpoch = disptap::lastTapEpoch(nowEp, g_timeSynced && isValidEpoch(nowEp), ageS);
+  const bool on = s_dispBurst.finalOn();
+  const int32_t durationS = s_dispBurst.finalDurationS();
+  s_dispBurst.clear();
+  LOGI("[LOCAL][DISPLAY] Registro do botao: display %s (%u troca(s) em %u s, %u aperto(s) ignorado(s), ultimo ha %lu s%s).",
+       on ? "ligado" : "desligado", static_cast<unsigned>(meta.toggles), static_cast<unsigned>(meta.spanS),
+       static_cast<unsigned>(meta.ignored), static_cast<unsigned long>(ageS),
+       s_dispBurstWaitLogged ? ", esperou vaga" : "");
+  s_dispBurstWaitLogged = false;
+  enqueueDisplayEvent(on, durationS, meta);
 }
 
-static void handleDisplayTap() {
-  uint32_t now = msNow();
+static void handleDisplayPress() {
+  const uint32_t now = msNow();
+  const disptap::Verdict v = s_tapLimiter.onPress(now);
+  if (disptap::ignored(v)) {
+    s_tapIgnored++;
+    s_dispBurst.addIgnored();
+    if (v == disptap::PauseStarted) {
+      s_tapPauses++;
+      s_pauseIgnoredAtStart = s_tapIgnored.load();
+      LOGW("[LOCAL][DISPLAY] Botao do display em pausa por %lus: mais de %u trocas em %lus (protecao contra abuso). Display mantido como esta.",
+           static_cast<unsigned long>(DISP_TAP_PAUSE_MS / 1000UL), static_cast<unsigned>(DISP_TAP_WINDOW_MAX),
+           static_cast<unsigned long>(DISP_TAP_WINDOW_MS / 1000UL));
+    } else {
+      LOGD("[LOCAL][DISPLAY] Aperto ignorado (%s).", v == disptap::IgnorePaused ? "pausa" : "intervalo < 0,4 s");
+    }
+    return;
+  }
   portENTER_CRITICAL(&s_dispMux);
   agrodisp::TapResult r = s_disp.tap(now, DISPLAY_TAP_ON_MS);
   bool defOn = s_disp.defaultOn();
@@ -291,7 +288,7 @@ static void handleDisplayTap() {
   bool on = (r == agrodisp::TurnedOn);
   int32_t durationS = (on && !defOn) ? static_cast<int32_t>(DISPLAY_TAP_ON_MS / 1000UL) : 0;
   LOGI("[LOCAL][DISPLAY] Botao: display %s", on ? (defOn ? "ligado (padrao)" : "ligado por 5 min") : "desligado");
-  recordDisplayEvent(on, durationS);
+  s_dispBurst.addToggle(now, on, durationS);
 }
 
 // ---------------------------------------------------------------------------------
@@ -360,9 +357,14 @@ void taskLocalControls(void* pvParameters) {
 #endif
     uint32_t now = msNow();
 
+    if (s_tapLimiter.tick(now)) {  // v5.30.4 (FW-BTN-2): fim da pausa anti-abuso
+      LOGI("[LOCAL][DISPLAY] Pausa do botao do display encerrada (%lu aperto(s) ignorado(s) durante a pausa).",
+           static_cast<unsigned long>(s_tapIgnored.load() - s_pauseIgnoredAtStart));
+    }
+
     switch (s_btnDisplay.update(digitalRead(PIN_BTN_DISPLAY) == LOW, now)) {
       case agrobtn::PressEdge:
-        handleDisplayTap();
+        handleDisplayPress();
         break;
       case agrobtn::StuckDetected:
         s_btnFault.fetch_or(0x01);
@@ -413,7 +415,7 @@ void taskLocalControls(void* pvParameters) {
         break;
     }
 
-    drainDisplayEvents();  // v5.30.1 (FW-ACK-5); v5.30.3: relógio próprio
+    flushDisplayBurst();  // v5.30.4 (FW-BTN-2): um registro por rajada; espera a vaga
 
     // Fim de um "ligar por X min": acorda a taskDisplay para apagar na hora.
     if (static_cast<uint32_t>(now - lastDispCheckMs) >= 500UL) {
@@ -524,6 +526,7 @@ void localControlsFillSys(JsonObject sys) {
   sys["disp_left_s"] = left;
   sys["btn_min"] = static_cast<unsigned>(s_btnMin.load());
   teljson::setCounter(sys, "btn_fault", static_cast<unsigned>(s_btnFault.load()));  // v5.30.1: só quando > 0
-  uint32_t skipped = s_dispEvtSkipped.load();
-  if (skipped) sys["disp_evt_skip"] = skipped;
+  // v5.30.4 (FW-BTN-2): proteção do botão do display, desde o boot (só quando > 0).
+  teljson::setCounter(sys, "disp_tap_ign", s_tapIgnored.load());
+  teljson::setCounter(sys, "disp_pause", s_tapPauses.load());
 }

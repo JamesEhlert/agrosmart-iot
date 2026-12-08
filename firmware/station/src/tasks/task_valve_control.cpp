@@ -3,13 +3,16 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/tasks/task_valve_control.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-14 UTC
+ * REVISÃO: 2026-12-08 UTC (v5.30.4: protótipo de enqueueAck vem do core/ack_outbox.h, não de uma
+ *          cópia local; uma cópia desatualizada só quebra no linker)
+ * REVISÃO ANTERIOR: 2026-11-14 UTC
  * PROPÓSITO: Implementação da taskValveControl (ciclo de 100ms, teto contínuo de 900s
  *            e amostragem rápida de chuva a cada 200ms com debounce de 3 leituras).
  * ===================================================================================
  */
 #include "tasks/task_valve_control.h"
 #include "config/app_config.h"
+#include "core/ack_outbox.h"
 #include "core/time_math.h"
 #include "core/valve_controller.h"
 #include "hal/sensor_drivers.h"
@@ -20,10 +23,6 @@
 #include <atomic>
 
 extern std::atomic<uint32_t> g_rainInterlocks;
-
-void enqueueAck(const char* commandId, const char* status, const char* action = nullptr,
-                int32_t durationS = -1, const char* reason = nullptr, const char* error = nullptr,
-                const char* interruptedCmdId = nullptr);
 
 void taskValveControl(void* pvParameters) {
   (void)pvParameters;
