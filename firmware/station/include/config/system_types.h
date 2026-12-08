@@ -7,6 +7,9 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Estruturas de dados compartilhadas entre camadas (TelemetryData,
  *            RuntimeConfig, AckMessage, RecentCmdEntry, OtaJobRequest, BackoffState).
+ * CHANGELOG 2026-12-08 (v5.30.6):
+ * - `OtaJobRequest.cleanBoots`: reinícios limpos já usados pelo job (OTA em boot limpo, FW-MEM-3).
+ *   Muda o tamanho do registro da NVS (K_OTA_BOOTJOB); um registro de tamanho antigo é descartado.
  * CHANGELOG 2026-11-22 (v5.24.0):
  * - Adiciona `signatureB64[104]` e `sigAlg[24]` em `OtaJobRequest` para
  *   revalidação ECDSA P-256 pós-download em `ota_manager.cpp`.
@@ -83,6 +86,7 @@ struct OtaJobRequest {
   uint32_t expectedSize = 0;
   char signatureB64[104];
   char sigAlg[24];
+  uint8_t cleanBoots = 0;  // v5.30.6 (FW-MEM-3)
 };
 
 /**

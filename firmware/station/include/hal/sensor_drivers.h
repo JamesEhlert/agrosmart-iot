@@ -37,6 +37,13 @@ void requestImmediateTelemetry(const char* reasonLabel);
 void requestDeferredTelemetryAfterValve(const char* reasonLabel);
 
 /**
+ * v5.30.6 (FW-TEL-2): coleta pedida por mudança de configuração (display, botões, intervalo).
+ * No máximo 1 a cada CONFIG_TELEMETRY_MIN_GAP_MS; as do meio viram UMA coleta adiada
+ * (core/wake_gate.h). Chamar só da task que processa os comandos.
+ */
+void requestConfigTelemetry(const char* reasonLabel);
+
+/**
  * Filtro Digital de Mediana + Média Aparada (Trimmed Mean de 9 amostras) para ADC 12 bits.
  */
 int readAdcFiltered(int pin);

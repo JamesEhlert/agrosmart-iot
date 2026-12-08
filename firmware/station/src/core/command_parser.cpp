@@ -8,6 +8,8 @@
  *            com isolamento do canal dedicado `ack_receipt`, verificação de assinatura
  *            ECDSA P-256 + anti-downgrade estrito + bloqueio `ota_badver` para OTA,
  *            allowlist S3, tombstone de cancelamento OFF e atomicidade RAM/NVS.
+ * CHANGELOG 2026-12-08 (v5.30.6):
+ * - FW-TEL-2: mudanças de configuração usam requestConfigTelemetry (coletas agrupadas).
  * CHANGELOG 2026-12-07 (v5.29.1):
  * - FW-04: LIGAR recusado no modo seguro por reinícios anormais (station_unstable /
  *   crash_loop_safe_mode), logo depois da regra do modo seguro de energia.
@@ -445,7 +447,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       const char* localError = nullptr;
       bool localOk = localControlsApplyConfig(doc, &localReason, &localError);
       enqueueAck(cmdLocal, localOk ? "done" : "failed", "config", 0, localReason, localError);
-      if (localOk) requestImmediateTelemetry("local_config_updated");
+      if (localOk) requestConfigTelemetry("local_config_updated")  /* v5.30.6 FW-TEL-2 */;
       return;
     }
 
@@ -479,7 +481,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       bool memOk = nvsOk ? cfgSet(c) : false;
       if (memOk && nvsOk) {
         enqueueAck(cmdLocal, "done", "config", 0, "config_updated", nullptr);
-        requestImmediateTelemetry("config_updated");
+        requestConfigTelemetry("config_updated")  /* v5.30.6 FW-TEL-2 */;
       } else {
         cfgSet(prevCfg);
         enqueueAck(cmdLocal, "failed", "config", 0, "nvs_write_error", "failed_to_persist_config");

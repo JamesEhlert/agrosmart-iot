@@ -3,13 +3,16 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/hal/sensor_drivers.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-14 UTC
+ * REVISÃO: 2026-12-08 UTC
+ * CHANGELOG 2026-12-08 (v5.30.6):
+ * - FW-TEL-2: requestConfigTelemetry (no máximo 1 coleta por configuração a cada 15 s).
  * PROPÓSITO: Implementação dos filtros ADC, amostragem rápida de chuva e gatilhos
  *            atômicos de despertar da taskSensors.
  * ===================================================================================
  */
 #include "hal/sensor_drivers.h"
 #include "services/logger.h"
+#include "core/wake_gate.h"
 
 volatile bool g_ahtOk = false;
 std::atomic<bool> g_ahtFrozen{false};  // v5.30.0 (FW-07)
@@ -31,6 +34,26 @@ void requestDeferredTelemetryAfterValve(const char* reasonLabel) {
   LOGD("[SENSORS][DEFER-WAKE] Coleta pós-válvula agendada para +%lums (motivo=%s).",
        static_cast<unsigned long>(POST_VALVE_TELEMETRY_DELAY_MS),
        reasonLabel ? reasonLabel : "-");
+}
+
+// v5.30.6 (FW-TEL-2): 14 trocas do display pelo site em 90 s viravam 14 coletas (08/12 02:30Z).
+void requestConfigTelemetry(const char* reasonLabel) {
+  static wakegate::State s_cfgWake;
+  const uint32_t now = msNow();
+  wakegate::Decision d = wakegate::decide(s_cfgWake, now, CONFIG_TELEMETRY_MIN_GAP_MS,
+                                          g_deferredTelemetryWakeAtMs.load());
+  const char* why = reasonLabel ? reasonLabel : "-";
+  if (d.immediate) {
+    requestImmediateTelemetry(why);
+    return;
+  }
+  if (d.deferAtMs != 0) {
+    g_deferredTelemetryWakeAtMs.store(d.deferAtMs);
+    LOGD("[SENSORS][CFG-WAKE] Coleta agrupada: marcada para +%lums (motivo=%s).",
+         static_cast<unsigned long>(d.deferAtMs - now), why);
+    return;
+  }
+  LOGD("[SENSORS][CFG-WAKE] Coleta já marcada mostra esta mudança (motivo=%s).", why);
 }
 
 int readAdcFiltered(int pin) {

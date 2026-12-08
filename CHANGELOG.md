@@ -14,6 +14,31 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.30.6] — 2026-12-08
+
+### Changed
+- Firmware: OTA updates now start from a clean boot by default. After the signed OTA command is
+  accepted, the job is stored in NVS, the station restarts and downloads right after Wi-Fi comes
+  up, before MQTT. The ESP32 heap cannot be defragmented in place; on the bench each HTTPS session
+  with S3 peaked at about 65 KB and the largest free block shrank from 43 KB to 37 KB after a
+  dropped connection (minimum free heap 13.9 KB). One more clean restart is allowed if memory gets
+  fragmented in the middle of a download. A station still validating a freshly installed image
+  never restarts for this (it would trigger a rollback), and without the SD card it only restarts
+  when memory is actually insufficient.
+- Firmware: the OTA deadline now follows the real expiry of the pre-signed URL (`X-Amz-Date` +
+  `X-Amz-Expires`); an expired job is rejected immediately instead of retrying into HTTP 403.
+- Firmware: configuration changes (display, buttons, interval) trigger at most one extra sensor
+  reading every 15 s; changes in between are merged into one deferred reading. The command
+  acknowledgement is still immediate.
+
+### Fixed
+- Firmware: a stalled OTA download that is resumed by the next attempt is logged as a warning, not
+  an error; the TLS handshake is now identified as the point where the memory minimum happened.
+
+### Tests
+- Firmware host tests for URL expiry parsing, the clean-boot decisions and the reading
+  coalescing rule (58 checks; 10 mutants killed).
+
 ## [fw 5.30.5] — 2026-12-08
 
 ### Fixed

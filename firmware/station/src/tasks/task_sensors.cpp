@@ -6,6 +6,8 @@
  * REVISÃO: 2026-11-21 UTC
  * PROPÓSITO: Implementação da taskSensors (AHTX0, solo capacitivo, chuva, luz, UV,
  *            preservação de cadência entre reboots e polling de despertar de 250ms).
+ * CHANGELOG 2026-12-08 (v5.30.6):
+ * - Texto do despertar adiado: agora serve à válvula e às mudanças de configuração (FW-TEL-2).
  * CHANGELOG 2026-12-07 (v5.30.0):
  * - FW-07: aviso de sensor de ar travado (temperatura e umidade idênticas por 6 h; 100% de
  *   umidade sozinho não conta). Só registra (sys.aht_frozen), não muda a leitura.
@@ -81,7 +83,7 @@ static void waitRemainingCadenceOnBoot() {
     uint32_t deferredTarget = g_deferredTelemetryWakeAtMs.load();
     if (deferredTarget != 0 && timeReached(now, deferredTarget)) {
       g_deferredTelemetryWakeAtMs.store(0);
-      LOGI("[SENSORS][BOOT-CADENCE] Despertar pós-válvula acionado durante espera pós-boot.");
+      LOGI("[SENSORS][BOOT-CADENCE] Despertar adiado (válvula ou configuração) acionado durante espera pós-boot.");
       break;
     }
 
@@ -241,7 +243,7 @@ void taskSensors(void* pvParameters) {
       uint32_t deferredTarget = g_deferredTelemetryWakeAtMs.load();
       if (deferredTarget != 0 && timeReached(now, deferredTarget)) {
         g_deferredTelemetryWakeAtMs.store(0);
-        LOGI("[SENSORS] Despertar pós-válvula (2s) concluído! Coletando nova amostra...");
+        LOGI("[SENSORS] Despertar adiado (válvula ou configuração) concluído! Coletando nova amostra...");
         break;
       }
 

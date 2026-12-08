@@ -7,6 +7,10 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-08 (v5.30.6):
+ * - Fallback FW_VERSION "5.30.6". FW-MEM-3 (OTA em boot limpo): OTA_CLEAN_BOOT_ALWAYS,
+ *   OTA_CLEAN_BOOT_MAX, OTA_CLEAN_BOOT_MIN_URL_LEFT_S, OTA_URL_EXPIRY_MARGIN_S.
+ *   FW-TEL-2: CONFIG_TELEMETRY_MIN_GAP_MS (no máximo 1 coleta por configuração a cada 15 s).
  * CHANGELOG 2026-12-08 (v5.30.5):
  * - Fallback FW_VERSION "5.30.5". FW-LOG-3: NET_LOG_BURST, NET_LOG_SUMMARY_EVERY_MS,
  *   NET_SUPERVISOR_LOG_FAST_WINDOW_MS, NET_SUPERVISOR_LOG_SLOW_EVERY_MS (log de quedas longas
@@ -99,7 +103,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.30.5"
+  #define FW_VERSION "5.30.6"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -163,6 +167,9 @@ static constexpr uint32_t VALVE_DEBUG_EVERY_MS          = 5000UL;
 static constexpr uint32_t VALVE_RAIN_SAMPLE_EVERY_MS    = 200UL;  // Amostra chuva a cada 200ms quando a válvula está aberta
 static constexpr uint8_t  VALVE_RAIN_DEBOUNCE_SAMPLES   = 3;      // 3 leituras consecutivas (600ms) confirmam chuva real
 static constexpr uint32_t POST_VALVE_TELEMETRY_DELAY_MS = 2000UL; // Aguarda 2s após acionar válvula para ler sensores/SD sem atrasar o ACK
+// v5.30.6 (FW-TEL-2): mudanças de configuração (display, botões, intervalo) pedem no máximo 1 coleta a
+// cada 15 s; as do meio viram uma coleta adiada. Em 08/12, 14 trocas do display = 14 coletas em 90 s.
+static constexpr uint32_t CONFIG_TELEMETRY_MIN_GAP_MS   = 15000UL;
 
 // Guarda independente da válvula (esp_timer) — não depende da taskValveControl nem do WDT de 120s
 static constexpr uint32_t VALVE_GUARD_PERIOD_MS          = 500UL;  // Verificação a cada 500ms
@@ -368,6 +375,15 @@ static constexpr uint32_t OTA_DNS_RETRY_MS            = 1000UL;
 static constexpr uint32_t OTA_WIFI_LIGHT_RECONNECT_MS = 20000UL;  // v5.30.2 (FW-MEM-4): pede nova associação (sem desligar o rádio)
 static constexpr uint32_t OTA_WIFI_FULL_RESTART_MS    = 45000UL;  // reinício completo do rádio: no máximo 1 vez por OTA
 static constexpr uint32_t OTA_WIFI_WAIT_RESUME_MS     = 60000UL;  // espera do Wi-Fi por tentativa
+// v5.30.6 (FW-MEM-3): OTA em BOOT LIMPO. Medido em 08/12: handshake TLS com o S3 consome ~65 KB no
+// pico; com a estação rodando sobravam 80 KB (mínimo 13,9 KB); logo após o boot há ~200 KB. Por
+// padrão o job vai para a NVS e a placa reinicia antes de baixar. Mais 1 reinício é permitido se a
+// RAM picotar no meio do download e a URL ainda valer >= OTA_CLEAN_BOOT_MIN_URL_LEFT_S (baixar do
+// zero leva ~60-110 s). false = comportamento da 5.30.5 (reinicia só se faltar RAM).
+static constexpr bool     OTA_CLEAN_BOOT_ALWAYS         = true;
+static constexpr uint8_t  OTA_CLEAN_BOOT_MAX            = 2;      // reinícios limpos por job de OTA
+static constexpr int32_t  OTA_CLEAN_BOOT_MIN_URL_LEFT_S = 150;    // URL precisa valer isso para reiniciar
+static constexpr int32_t  OTA_URL_EXPIRY_MARGIN_S       = 20;     // folga antes de a URL vencer
 static constexpr uint32_t OTA_SELF_TEST_DEADLINE_MS          = 90000UL;  // Prazo máximo (90s com Wi-Fi ativo) para conectar ao MQTT
 static constexpr uint32_t OTA_SELF_TEST_ABSOLUTE_DEADLINE_MS = 600000UL; // Prazo absoluto (10 min desde o boot, com ou sem Wi-Fi)
 static constexpr uint32_t OTA_OBSERVATION_STABLE_MS      = 90000UL; // 90s CONTÍNUOS de MQTT antes de aprovar a partição (reinicia se cair)

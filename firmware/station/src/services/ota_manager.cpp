@@ -3,7 +3,17 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/ota_manager.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
- * REVISÃO: 2026-12-08 UTC (v5.30.5 FW-OTA-6: a espera do Wi-Fi não gasta tentativa de download)
+ * REVISÃO: 2026-12-08 UTC (v5.30.6 FW-MEM-3: OTA em boot limpo)
+ * CHANGELOG 2026-12-08 (v5.30.6):
+ * - FW-MEM-3: por padrão o OTA reinicia a placa antes de baixar (job na NVS, download logo depois
+ *   do Wi-Fi e antes do MQTT, com ~200 KB livres em vez de ~80 KB). Mais 1 reinício limpo se a RAM
+ *   picotar no meio do download (portão antes de cada retomada). Regras puras em core/ota_clean_boot.h.
+ * - Validade real da URL pré-assinada (X-Amz-Date + X-Amz-Expires): o prazo do download respeita a
+ *   URL e job com URL vencida é recusado (ota_http_failed / presigned_url_expired).
+ * - O pico de RAM do handshake TLS passa a ser atribuído a "ota_handshake" (antes "sensors").
+ * - Job vindo do reinício limpo não repete o ACK "started".
+ * - FW-LOG-4: "sem receber bytes" vira WRN (a tentativa seguinte retoma).
+ * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.5 FW-OTA-6: a espera do Wi-Fi não gasta tentativa de download)
  * REVISÃO ANTERIOR: 2026-11-22 UTC
  * PROPÓSITO: Implementação do gerenciador de partições Flash, Self-Test pós-boot,
  *            Rollback de emergência com motivo persistido (`ota_rbwhy`), bloqueio
@@ -51,6 +61,8 @@
 #include "core/time_math.h"
 #include "core/url_parts.h"
 #include "core/ota_wifi_policy.h"
+#include "core/ota_clean_boot.h"
+#include "hal/rtc_time_service.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
 #include "hal/sd_telemetry_wal.h"
@@ -352,6 +364,7 @@ bool scheduleOtaJob(const char* cmdId, const char* version, const char* sha256,
   safeCopy(g_otaJob.signatureB64, sizeof(g_otaJob.signatureB64), sigB64);
   safeCopy(g_otaJob.sigAlg, sizeof(g_otaJob.sigAlg), sigAlg);
   g_otaJob.expectedSize = fileSize;
+  g_otaJob.cleanBoots = 0;  // v5.30.6: reinícios limpos usados por este job
   g_otaJob.pending = true;
 
   unlockSem(otaMutex);
@@ -487,6 +500,31 @@ void executePendingOtaJobIfAny() {
     return;
   }
 
+  // v5.30.6 (FW-MEM-3): validade REAL da URL pré-assinada (X-Amz-Date + X-Amz-Expires). Com o
+  // reinício limpo, o prazo do download passa a respeitar a URL (e não só os 480 s fixos), e um
+  // job velho (URL vencida) é recusado na hora em vez de insistir em HTTP 403.
+  const uint32_t urlExpiry = otaclean::urlExpiryEpoch(localOtaUrl);
+  auto urlLeftNow = [&]() -> int32_t {
+    uint32_t nowEp = epochNow();
+    return otaclean::secondsLeft(urlExpiry, nowEp, isValidEpoch(nowEp));
+  };
+  {
+    int32_t left = urlLeftNow();
+    if (left == otaclean::kUnknownLeft) {
+      LOGW("[OTA][URL] Validade da URL desconhecida (%s); vale o prazo fixo de %lu s.",
+           urlExpiry ? "relógio ainda sem hora válida" : "URL sem data",
+           static_cast<unsigned long>(OTA_RESUME_BUDGET_MS / 1000UL));
+    } else if (otaclean::budgetMs(OTA_RESUME_BUDGET_MS, left, OTA_URL_EXPIRY_MARGIN_S) == 0) {
+      LOGE("[OTA][URL] A URL do OTA expirou (restam %ld s, margem %ld s): peça o OTA de novo pelo site.",
+           static_cast<long>(left), static_cast<long>(OTA_URL_EXPIRY_MARGIN_S));
+      s_otaJobFromBoot = false;
+      publishOrQueueAck(cmdId, "failed", "ota", 0, "ota_http_failed", "presigned_url_expired");
+      return;
+    } else {
+      LOGI("[OTA][URL] A URL do OTA vale por mais %ld s.", static_cast<long>(left));
+    }
+  }
+
   bool valveCurrentlyOn = false;
   uint32_t dummyOff = 0;
   valveReadStateAtomic(valveCurrentlyOn, dummyOff);
@@ -522,11 +560,17 @@ void executePendingOtaJobIfAny() {
        static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
        static_cast<unsigned long>(esp_get_minimum_free_heap_size()));
 
-  publishOrQueueAck(cmdId, "started", "ota", 0, nullptr, nullptr);
-  flushAckQueueTick();
-  for (int i = 0; i < 5; i++) {
-    if (client.connected()) client.loop();
-    vTaskDelay(pdMS_TO_TICKS(40));
+  if (!jobFromBoot) {
+    publishOrQueueAck(cmdId, "started", "ota", 0, nullptr, nullptr);
+    flushAckQueueTick();
+    for (int i = 0; i < 5; i++) {
+      if (client.connected()) client.loop();
+      vTaskDelay(pdMS_TO_TICKS(40));
+    }
+  } else {
+    // v5.30.6: o ACK "started" saiu antes do reinício limpo; não repete (evita 2 "iniciado" no histórico).
+    LOGI("[OTA][CLEAN-BOOT] Job retomado depois do reinício limpo (%u de %u reinício(s) usados).",
+         static_cast<unsigned>(jobCopy.cleanBoots), static_cast<unsigned>(OTA_CLEAN_BOOT_MAX));
   }
 
   LOGD("[OTA][NET] Liberando conexão TLS do MQTT para alocar buffer TLS de download S3...");
@@ -542,18 +586,50 @@ void executePendingOtaJobIfAny() {
        static_cast<long>(heapForHttps) - static_cast<long>(heapBefore),
        static_cast<unsigned long>(blockForHttps));
 
-  if (heapForHttps < OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES || blockForHttps < OTA_MIN_LARGEST_BLOCK_BYTES) {
-    if (!jobFromBoot && persistOtaBootJob(jobCopy)) {
-      // Plano B: reinicia e baixa logo após o Wi-Fi, antes do MQTT, com a memória limpa.
-      LOGW("[OTA][MEM] Memória insuficiente (livre=%lu < %lu ou bloco=%lu < %lu). Reiniciando para baixar com memória limpa...",
-           static_cast<unsigned long>(heapForHttps), static_cast<unsigned long>(OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES),
-           static_cast<unsigned long>(blockForHttps), static_cast<unsigned long>(OTA_MIN_LARGEST_BLOCK_BYTES));
+  // v5.30.6 (FW-MEM-3): OTA em BOOT LIMPO por padrão. O heap do ESP32 não se desfragmenta; o único
+  // "reset" de RAM é reiniciar. Medido em 08/12: 83,7 KB livres aqui contra ~201 KB logo após o boot;
+  // o handshake TLS com o S3 consome ~65 KB no pico. Sem cartão o reinício só acontece se faltar RAM
+  // (as leituras da RAM não teriam onde ficar). Limite de reinícios por job e tempo mínimo de URL.
+  const bool lowMem = heapForHttps < OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES || blockForHttps < OTA_MIN_LARGEST_BLOCK_BYTES;
+  otaclean::StartInput sin{};
+  sin.fromBoot = jobFromBoot;
+  sin.alwaysClean = OTA_CLEAN_BOOT_ALWAYS;
+  sin.sdOk = g_sdOk;
+  sin.lowMem = lowMem;
+  sin.pendingVerify = g_partitionNeedsVerify || g_appSelfTestPending;  // reiniciar agora = rollback
+  sin.cleanBoots = jobCopy.cleanBoots;
+  sin.maxCleanBoots = OTA_CLEAN_BOOT_MAX;
+  sin.urlLeftS = urlLeftNow();
+  sin.minLeftS = OTA_CLEAN_BOOT_MIN_URL_LEFT_S;
+  otaclean::StartAction startAction = otaclean::decideStart(sin);
+  if (startAction == otaclean::StartAction::CleanReboot) {
+    jobCopy.cleanBoots++;
+    if (persistOtaBootJob(jobCopy)) {
+      if (lowMem) {
+        LOGW("[OTA][MEM] Memória insuficiente (livre=%lu < %lu ou bloco=%lu < %lu). Reiniciando para baixar com memória limpa...",
+             static_cast<unsigned long>(heapForHttps), static_cast<unsigned long>(OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES),
+             static_cast<unsigned long>(blockForHttps), static_cast<unsigned long>(OTA_MIN_LARGEST_BLOCK_BYTES));
+      } else {
+        LOGI("[OTA][CLEAN-BOOT] Reiniciando para baixar com a memória limpa (padrão desde a 5.30.6): agora livre=%lu B, maior bloco=%lu B.",
+             static_cast<unsigned long>(heapForHttps), static_cast<unsigned long>(blockForHttps));
+      }
       valveApplyCommand(false, 0);
-      gracefulDrainBeforeOtaReboot("ota_memory_reboot");
+      gracefulDrainBeforeOtaReboot(lowMem ? "ota_memory_reboot" : "ota_clean_boot");
       delay(300);
       ESP.restart();
       return;
     }
+    jobCopy.cleanBoots--;
+    LOGW("[OTA][CLEAN-BOOT] Não consegui gravar o job na NVS; %s",
+         lowMem ? "sem RAM suficiente o download não pode seguir." : "baixando sem reiniciar.");
+  } else if (!jobFromBoot && OTA_CLEAN_BOOT_ALWAYS && !lowMem) {
+    LOGW("[OTA][CLEAN-BOOT] Baixando sem reiniciar (%s): livre=%lu B, maior bloco=%lu B.",
+         (g_partitionNeedsVerify || g_appSelfTestPending) ? "firmware atual ainda em observação" :
+         !g_sdOk ? "cartão indisponível" :
+         (jobCopy.cleanBoots >= OTA_CLEAN_BOOT_MAX ? "limite de reinícios do job" : "pouco tempo de URL"),
+         static_cast<unsigned long>(heapForHttps), static_cast<unsigned long>(blockForHttps));
+  }
+  if (lowMem) {
     LOGE("[OTA][ABORT] Memória insuficiente mesmo após liberar o MQTT%s (livre=%lu B, bloco=%lu B).",
          jobFromBoot ? " e com memória limpa" : "",
          static_cast<unsigned long>(heapForHttps), static_cast<unsigned long>(blockForHttps));
@@ -578,7 +654,11 @@ void executePendingOtaJobIfAny() {
   // espera a rede (até o prazo da URL pré-assinada) e pede só o que falta ("Range: bytes=N-").
   // O hash incremental continua valendo porque os bytes chegam em ordem. Se o servidor ignorar
   // o Range (200) ou o Content-Range não bater, recomeça do zero (nunca grava fora de ordem).
-  const uint32_t deadlineMs = tGlobalOtaStart + OTA_RESUME_BUDGET_MS;
+  // v5.30.6: prazo = o menor entre 480 s e o que a URL pré-assinada ainda vale (menos a margem).
+  uint32_t budgetMsNow = otaclean::budgetMs(OTA_RESUME_BUDGET_MS, urlLeftNow(), OTA_URL_EXPIRY_MARGIN_S);
+  if (budgetMsNow == 0) budgetMsNow = 1000UL;  // venceu durante a preparação: o laço termina com ota_deadline
+  LOGI("[OTA][URL] Prazo do download: %lu s.", static_cast<unsigned long>(budgetMsNow / 1000UL));
+  const uint32_t deadlineMs = tGlobalOtaStart + budgetMsNow;
   s_otaRadioRestartUsed = false;  // v5.30.2 (FW-MEM-4): vale por job de OTA
   mbedtls_sha256_context shaCtx;
   mbedtls_sha256_init(&shaCtx);
@@ -653,6 +733,43 @@ void executePendingOtaJobIfAny() {
       break;
     }
 
+    // v5.30.6 (FW-MEM-3): portão de RAM antes de cada RETOMADA. Cada sessão TLS que cai picota a RAM
+    // (08/12: maior bloco 43 KB -> 36,9 KB). Abaixo dos limites, se ainda houver reinício limpo e tempo
+    // de URL, grava o job, reinicia e baixa do zero (~1 min) em vez de arriscar o handshake.
+    if (attempt > 1) {
+      uint32_t fh = esp_get_free_heap_size();
+      uint32_t bk = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+      if (fh < OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES || bk < OTA_MIN_LARGEST_BLOCK_BYTES) {
+        if (otaclean::retryNeedsReboot(true, g_partitionNeedsVerify || g_appSelfTestPending,
+                                       jobCopy.cleanBoots, OTA_CLEAN_BOOT_MAX, urlLeftNow(),
+                                       OTA_CLEAN_BOOT_MIN_URL_LEFT_S)) {
+          jobCopy.cleanBoots++;
+          if (persistOtaBootJob(jobCopy)) {
+            LOGW("[OTA][MEM] Tentativa %lu: RAM picotada (livre=%lu B, maior bloco=%lu B). Reiniciando para baixar do zero "
+                 "com a memória limpa (%lu B serão baixados de novo).",
+                 static_cast<unsigned long>(attempt), static_cast<unsigned long>(fh), static_cast<unsigned long>(bk),
+                 static_cast<unsigned long>(totalWritten));
+            if (updateOpen) { Update.abort(); updateOpen = false; }
+            if (shaOpen) { mbedtls_sha256_free(&shaCtx); shaOpen = false; }
+            persistOtaInProgressNVS(nullptr);
+            g_otaInProgress = false;
+            valveApplyCommand(false, 0);
+            gracefulDrainBeforeOtaReboot("ota_memory_reboot");
+            delay(300);
+            ESP.restart();
+            return;
+          }
+          jobCopy.cleanBoots--;
+          LOGW("[OTA][MEM] Tentativa %lu: RAM baixa e não consegui gravar o job na NVS; tentando assim mesmo.",
+               static_cast<unsigned long>(attempt));
+        } else {
+          LOGW("[OTA][MEM] Tentativa %lu: RAM abaixo do ideal (livre=%lu B, maior bloco=%lu B) e sem reinício limpo "
+               "disponível; tentando assim mesmo.",
+               static_cast<unsigned long>(attempt), static_cast<unsigned long>(fh), static_cast<unsigned long>(bk));
+        }
+      }
+    }
+
     WiFiClientSecure otaTlsClient;
     otaTlsClient.setCACert(OTA_S3_CA_BUNDLE);
     otaTlsClient.setHandshakeTimeout(30);
@@ -688,10 +805,20 @@ void executePendingOtaJobIfAny() {
       http.addHeader("Range", rangeHdr);
     }
 
+    const uint32_t minBeforeGet = static_cast<uint32_t>(esp_get_minimum_free_heap_size());
     int httpCode = http.GET();
     LOGI("[OTA][HTTP] Resposta GET HTTP=%d em %lu ms (heap=%lu B)",
          httpCode, static_cast<unsigned long>(msNow() - tHttpStart),
          static_cast<unsigned long>(esp_get_free_heap_size()));
+    {  // v5.30.6 (FW-MEM-3): atribui o pico ao handshake (antes aparecia como "ponto=sensors")
+      const uint32_t minAfterGet = static_cast<uint32_t>(esp_get_minimum_free_heap_size());
+      if (minAfterGet < minBeforeGet) {
+        LOGI("[OTA][MEM] Tentativa %lu: o handshake TLS levou o mínimo de RAM de %lu B para %lu B.",
+             static_cast<unsigned long>(attempt), static_cast<unsigned long>(minBeforeGet),
+             static_cast<unsigned long>(minAfterGet));
+      }
+      heapMinWatchTick("ota_handshake");
+    }
 
     bool resumed = false;
     if (httpCode == 206 && totalWritten > 0) {
@@ -836,7 +963,8 @@ void executePendingOtaJobIfAny() {
       } else {
         if (contentLength == 0) break;
         if (timeReached(msNow(), lastByteMs + OTA_HTTP_TIMEOUT_MS)) {
-          LOGE("[OTA][STREAM] %lu ms sem receber bytes na tentativa %lu (total=%lu B); a próxima retoma deste ponto.",
+          // v5.30.6 (FW-LOG-4): aviso, não erro: a próxima tentativa retoma. Erro de verdade = FINAL-FAIL.
+          LOGW("[OTA][STREAM] %lu ms sem receber bytes na tentativa %lu (total=%lu B); a próxima retoma deste ponto.",
                static_cast<unsigned long>(OTA_HTTP_TIMEOUT_MS), static_cast<unsigned long>(attempt),
                static_cast<unsigned long>(totalWritten));
           finalFailReason = "ota_http_failed";
