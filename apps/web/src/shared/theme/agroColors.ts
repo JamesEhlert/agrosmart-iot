@@ -44,4 +44,6 @@ export const AgroColors = {
   sensorUv: '#8E24AA',
   sensorLight: '#FBC02D',
   sensorRain: '#546E7A',
+  /** v5.67.0 (SENS-01): pressão do ar (framboesa: ΔE >= 50 de todas as outras séries do gráfico). */
+  sensorPressure: '#D81B60',
 } as const;

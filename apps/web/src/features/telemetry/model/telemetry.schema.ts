@@ -8,6 +8,9 @@
  * PROPÓSITO: Desserialização defensiva e geração automática de alertas de integridade
  *            física dos periféricos do ESP32 (SPI MicroSD, I2C RTC, I2C AHT e ADC Solo).
  * CHANGELOG:
+ * - v5.67.0: (SENS-01/02) lê `sensors.pressure_hpa` (300..1100 hPa) e `sys.bmp_err`; avisos próprios
+ *            para barômetro sem leitura, umidade parada (`aht_hum_frozen`) e AHT x BMP discordando
+ *            (`aht_drift`), todos do firmware 5.31.0+.
  * - v5.64.0: lê `sys.ack_outbox_free` (firmware 5.30.3+).
  * - v5.62.0: (SD-3a, WEB-51) `parseStationStorage` e `parseStationRecovery`; alertas próprios para modo
  *            seguro, sensor do ar travado e perda na fila do cartão. Contador ausente = 0
@@ -61,6 +64,10 @@ function parseFiniteNumber(val: unknown, fallback = 0): number {
   return parsed !== null ? parsed : fallback;
 }
 
+/** v5.67.0: faixa física aceita para a pressão (igual ao firmware: 300 a 1100 hPa). */
+export const PRESSURE_MIN_HPA = 300;
+export const PRESSURE_MAX_HPA = 1100;
+
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
 }
@@ -99,6 +106,13 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   const corruptLines = parseOptionalInt(sys.corrupt_lines) ?? 0;
   const rainInterlocks = parseOptionalInt(sys.rain_interlocks) ?? 0;
   const healthStatus = typeof sys.health === 'string' ? sys.health : null;
+  // v5.67.0 (SENS-01): pressão só quando plausível (mesma faixa que o firmware aceita).
+  const pressureRaw = parseOptionalFloat(sensors.pressure_hpa);
+  const pressureHpa =
+    pressureRaw !== null && pressureRaw >= PRESSURE_MIN_HPA && pressureRaw <= PRESSURE_MAX_HPA
+      ? Math.round(pressureRaw * 100) / 100
+      : null;
+  const bmpErrors = Math.max(0, parseOptionalInt(sys.bmp_err) ?? 0);
 
   const hardwareAlerts: string[] = [];
   if (!sdOk) {
@@ -129,6 +143,22 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   if (recovery.ahtFrozen) {
     hardwareAlerts.push(
       'Sensor do ar com temperatura e umidade idênticas há 6 h: possivelmente travado (as leituras continuam sendo enviadas).',
+    );
+  }
+  // v5.67.0 (SENS-01/02): avisos do sensor de ar novo (AHT20 + BMP280, firmware 5.31.0+).
+  if (pressureHpa === null && bmpErrors > 0) {
+    hardwareAlerts.push(
+      'Barômetro (BMP280) sem leitura válida agora: confira os fios da plaquinha do sensor de ar (I2C).',
+    );
+  }
+  if (parseBoolWithDefault(sys.aht_hum_frozen, false)) {
+    hardwareAlerts.push(
+      'Umidade do ar parada há horas enquanto a temperatura varia: o sensor de umidade pode estar travado.',
+    );
+  }
+  if (parseBoolWithDefault(sys.aht_drift, false)) {
+    hardwareAlerts.push(
+      'As temperaturas do AHT20 e do BMP280 discordam há mais de 30 min: um dos sensores pode estar com defeito ou aquecido.',
     );
   }
   const storage = parseStationStorage(sys);
@@ -163,6 +193,8 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     rainRaw,
     rainPct,
     rainDetected,
+    pressureHpa,
+    bmpErrors,
     timestamp,
     fw: typeof sys.fw === 'string' && sys.fw.trim() ? sys.fw.trim().replace(/^[vV]/, '') : null,
     part: typeof sys.part === 'string' && sys.part.trim() ? sys.part.trim() : null,

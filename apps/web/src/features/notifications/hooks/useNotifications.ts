@@ -4,8 +4,10 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.42.0
+ * VERSÃO: v5.67.0 (tendência da pressão, mesma consulta do Monitor); v5.42.0
  * PROPÓSITO: Dados da central de notificações com custo baixo:
+ *            - tendência da pressão (v5.67.0): ~40 leituras de 3 h atrás a cada 10 min, só
+ *              com barômetro; mesma chave de cache do card do Monitor;
  *            - última leitura: mesmo cache do Monitor (sozinho, repete a cada 5 min);
  *            - histórico: até 25 registros das últimas 24 h, a cada 10 min (≈ 3.600
  *              leituras/dia com o site aberto o dia todo; nível gratuito: 50.000/dia);
@@ -22,6 +24,7 @@ import { subscribeToDeviceSchedules } from '../../schedules/api/scheduleReposito
 import { fetchActivityLogsPage } from '../../events/api/eventRepository';
 import { fetchOpenMeteoForecast } from '../../weather/api/weatherApi';
 import { useLatestTelemetry } from '../../telemetry/hooks/useLatestTelemetry';
+import { usePressureTrend } from '../../telemetry/hooks/usePressureTrend';
 import {
   AppNotification,
   buildNotifications,
@@ -46,6 +49,7 @@ function storage(): Storage | null {
 export function useNotifications(device: DeviceModel | null, isDemo: boolean) {
   const deviceId = device?.id ?? null;
   const { data: telemetry } = useLatestTelemetry(deviceId, { pollMs: TELEMETRY_POLL_MS });
+  const pressureTrend = usePressureTrend(deviceId, telemetry);
 
   const { data: recentLogs } = useQuery({
     queryKey: ['notifications', 'logs', deviceId],
@@ -85,8 +89,18 @@ export function useNotifications(device: DeviceModel | null, isDemo: boolean) {
   }, []);
 
   const list: AppNotification[] = useMemo(
-    () => buildNotifications({ device, telemetry, schedules, recentLogs: recentLogs ?? null, forecast, isDemo, nowMs }),
-    [device, telemetry, schedules, recentLogs, forecast, isDemo, nowMs],
+    () =>
+      buildNotifications({
+        device,
+        telemetry,
+        schedules,
+        recentLogs: recentLogs ?? null,
+        forecast,
+        isDemo,
+        nowMs,
+        pressureDeltaHpa: pressureTrend.deltaHpa,
+      }),
+    [device, telemetry, schedules, recentLogs, forecast, isDemo, nowMs, pressureTrend.deltaHpa],
   );
 
   const [read, setRead] = useState<ReadState>({ ids: [] });

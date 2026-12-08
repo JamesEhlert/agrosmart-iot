@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.57.0 (âncoras nos links); v5.42.0
+ * VERSÃO: v5.67.0 (chuva provável: pressão da estação x previsão); v5.57.0 (âncoras); v5.42.0
  * PROPÓSITO: Central de notificações (regras puras, testáveis). Junta o que o site JÁ lê,
  *            sem consulta nova cara: estado da estação (presença), última leitura (sensores,
  *            cartão SD, botão travado, memória de confirmações), firmware disponível,
@@ -23,6 +23,7 @@ import { findConflicts } from '../../schedules/model/scheduleInsights';
 import { isFailedLog, isSecurityLog, isSkippedWateringLog, isUnconfirmedLog } from '../../events/model/logFilters';
 import { isOtaEffectivelyActive, isOtaStale } from '../../firmware-update/model/otaLiveness';
 import { isOtaSupersededByInstalledFw } from '../../devices/model/device.schema';
+import { assessRainRisk, formatPressureDelta } from '../../telemetry/model/pressureTrend';
 
 export type NotificationSeverity = 'critical' | 'warning' | 'info' | 'success';
 
@@ -46,6 +47,8 @@ export interface NotificationInput {
   forecast: WeatherForecastData | null | undefined;
   isDemo: boolean;
   nowMs?: number;
+  /** v5.67.0 (FEAT-05): variação da pressão em 3 h (hPa); null/ausente sem barômetro ou sem 3 h de dados. */
+  pressureDeltaHpa?: number | null;
 }
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -224,6 +227,45 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
         });
       }
     });
+  }
+  // v5.67.0 (FEAT-05): queda da pressão medida NA estação cruzada com a previsão das próximas 6 h.
+  const risk = assessRainRisk({
+    deltaHpa: input.pressureDeltaHpa ?? null,
+    next6hProbPct: forecast?.next6h?.maxProbPct ?? null,
+  });
+  if (risk.level !== 'none') {
+    const fall = formatPressureDelta(risk.deltaHpa);
+    const ai = device.settings.enableWeatherControl;
+    const link = { to: '/monitor', label: 'Ver pressão e previsão', anchors: ['sensores-agora', 'agora-na-estacao'] };
+    if (risk.level === 'high') {
+      out.push({
+        id: 'state:prain:high',
+        severity: 'warning',
+        kind: 'state',
+        title: 'Chuva provável nas próximas horas',
+        body:
+          `A pressão do ar na estação caiu (${fall}) e a previsão dá ${risk.next6hProbPct}% de chance de chuva nas próximas 6 h. ` +
+          (ai
+            ? 'A IA climática está ligada: regas agendadas podem ser puladas.'
+            : 'Considere adiar a próxima rega.'),
+        at: null,
+        link,
+      });
+    } else {
+      out.push({
+        id: 'state:prain:watch',
+        severity: 'info',
+        kind: 'state',
+        title: 'Pressão do ar caindo rápido',
+        body:
+          `Caiu ${fall.replace(/^[−+±]/, '')} na estação. ` +
+          (risk.next6hProbPct !== null
+            ? `A previsão ainda dá só ${risk.next6hProbPct}% de chuva nas próximas 6 h, mas quedas assim costumam anteceder mudança de tempo.`
+            : 'Sem previsão do tempo para comparar (cadastre a localização da estação), mas quedas assim costumam anteceder mudança de tempo.'),
+        at: null,
+        link,
+      });
+    }
   }
   return out;
 }

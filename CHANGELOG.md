@@ -15,6 +15,22 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.67.0] — 2026-12-08
+
+### Added
+- Barometric pressure card (BMP280, firmware 5.31.0+) in place of the light card when the station has
+  a barometer, with the standard 3-hour pressure tendency (now minus the median of readings around
+  3 h ago; steady/slow/normal/fast bands). Light stays in charts, history and CSV.
+- "Rain likely" notification that crosses the station's own pressure drop with the Open-Meteo
+  hourly precipitation probability for the next 6 h (same request as the daily forecast). Small
+  drops are ignored because the atmospheric tide alone moves pressure 1-2 hPa a day.
+- Dedicated alerts for the new air sensor: barometer without a valid reading, humidity stuck, and
+  AHT20 vs BMP280 temperature drift.
+- Pressure chart series on its own right-hand axis; `Pressao_hPa` appended as the last CSV column.
+
+### Tests
+- 17 new tests; 10/10 mutants of the trend and rain-risk rules killed. 451 web tests in total.
+
 ## [fw 5.31.0] — 2026-12-08
 
 ### Added

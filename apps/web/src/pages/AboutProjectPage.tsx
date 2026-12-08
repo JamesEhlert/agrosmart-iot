@@ -66,6 +66,7 @@ import {
   GraduationCap,
   Gauge,
 } from 'lucide-react';
+import { AgroColors } from '../shared/theme/agroColors';
 import { FlowLanesDiagram } from '../features/about/FlowLanesDiagram';
 import { CommandTimeline } from '../features/about/CommandTimeline';
 import { DefenseLayersDiagram } from '../features/about/DefenseLayersDiagram';
@@ -269,7 +270,8 @@ const DECISIONS: ReadonlyArray<{ problem: string; decision: string; why: string 
 ];
 
 const SENSORS: ReadonlyArray<{ icon: ReactNode; name: string; text: string }> = [
-  { icon: <Thermometer className="w-4 h-4 text-[#FB8C00]" />, name: 'Temperatura e umidade do ar', text: 'sensor digital (I²C)' },
+  { icon: <Thermometer className="w-4 h-4 text-[#FB8C00]" />, name: 'Temperatura e umidade do ar', text: 'sensor digital AHT20 (I²C)' },
+  { icon: <Gauge className="w-4 h-4" style={{ color: AgroColors.sensorPressure }} />, name: 'Pressão do ar', text: 'barômetro BMP280; a queda em 3 h, cruzada com a previsão, avisa chuva provável' },
   { icon: <Sprout className="w-4 h-4 text-[#6D4C41]" />, name: 'Umidade do solo', text: 'sensor capacitivo calibrado (seco/encharcado)' },
   { icon: <Sun className="w-4 h-4 text-amber-600" />, name: 'Luminosidade', text: 'luz relativa de 0 a 100%' },
   { icon: <Sparkles className="w-4 h-4 text-[#8E24AA]" />, name: 'Índice UV', text: 'escala da OMS' },

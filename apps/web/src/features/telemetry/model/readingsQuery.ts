@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T21:30:00Z (UTC)
- * VERSÃO: v5.39.1
+ * VERSÃO: v5.67.0 (coluna Pressao_hPa no fim do CSV); v5.39.1
  * PROPÓSITO: Regras puras do Histórico de Leituras (F1.3): intervalos no fuso da estação
  *            (a API aceita janelas de até 90 dias), estimativa de quantidade pelo intervalo
  *            de envio, montagem do CSV (protegido contra CSV injection) e nome do arquivo.
@@ -128,6 +128,8 @@ export const CSV_HEADER = [
   'Firmware',
   'Particao',
   'RSSI_dBm',
+  // v5.67.0 (SENS-01): no FIM, para não mudar a posição das colunas de quem já usa o CSV.
+  'Pressao_hPa',
 ] as const;
 
 /**
@@ -154,6 +156,7 @@ export function buildTelemetryCsv(items: TelemetryModel[], tzOffsetHours: number
       escapeCsvCell(it.fw ?? ''),
       escapeCsvCell(it.part ?? ''),
       escapeCsvCell(it.rssi ?? ''),
+      it.pressureHpa !== null && it.pressureHpa !== undefined ? escapeCsvCell(it.pressureHpa.toFixed(2)) : '',
     ].join(','),
   );
   return `﻿${[CSV_HEADER.join(','), ...rows].join('\r\n')}\r\n`;

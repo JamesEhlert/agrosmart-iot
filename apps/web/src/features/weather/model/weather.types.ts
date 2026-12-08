@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-02T05:15:00-03:00
- * VERSÃO: v5.24.3
+ * VERSÃO: v5.67.0 (NextHoursForecast); v5.24.3
  * PROPÓSITO: Tipos e tradutor WMO para integração com a API meteorológica Open-Meteo.
  * =====================================================================================
  */
@@ -18,6 +18,13 @@ export interface DailyForecastItem {
   rainProbabilityMax: number;
 }
 
+/** v5.67.0 (FEAT-05): resumo das próximas 6 h (mesma consulta da Open-Meteo, campo `hourly`). */
+export interface NextHoursForecast {
+  hours: number;
+  maxProbPct: number;
+  sumMm: number;
+}
+
 export interface WeatherForecastData {
   currentTemp: number;
   currentWeatherCode: number;
@@ -25,6 +32,8 @@ export interface WeatherForecastData {
   todayMinTemp: number;
   todayRainProb: number;
   daily: DailyForecastItem[];
+  /** v5.67.0: null quando a resposta não trouxe as horas (o resto continua valendo). */
+  next6h?: NextHoursForecast | null;
 }
 
 export interface WmoWeatherInfo {

@@ -3,10 +3,14 @@
  * ARQUIVO: src/features/telemetry/components/SensorSummaryGrid.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-02T05:15:00-03:00
- * VERSÃO: v5.24.3
+ * DATA DE ATUALIZAÇÃO: 2026-12-08T22:00:00Z (UTC)
+ * VERSÃO: v5.67.0
  * PROPÓSITO: Grid responsivo dos 6 sensores ambientais e de solo (paridade visual e
  *            semântica com `sensor_cards.dart` do aplicativo Flutter).
+ * CHANGELOG:
+ * - v5.67.0: (SENS-01) com barômetro (BMP280, firmware 5.31.0+) o card de PRESSÃO DO AR,
+ *            com a tendência de 3 h, ocupa o lugar da luminosidade. A luminosidade continua
+ *            nos gráficos, no histórico e no CSV. Sem barômetro, nada muda.
  * =====================================================================================
  */
 
@@ -20,16 +24,30 @@ import {
   CloudRain,
   Cloud,
   AlertTriangle,
+  Gauge,
 } from 'lucide-react';
 import { TelemetryModel } from '../model/telemetry.types';
 import { SensorCapability } from '../../devices/model/device.types';
 import { AgroColors } from '../../../shared/theme/agroColors';
+import { describePressureTrend, PressureTrend } from '../model/pressureTrend';
+
+/** v5.67.0: faixa da barra de pressão (estação perto do nível do mar). */
+const PRESSURE_BAR_MIN_HPA = 960;
+const PRESSURE_BAR_MAX_HPA = 1060;
+
+/** v5.67.0: a estação tem barômetro se mandou pressão ou se o BMP280 falhou nesta sessão. */
+export function stationHasBarometer(t: TelemetryModel | null | undefined): boolean {
+  if (!t) return false;
+  return (t.pressureHpa !== null && t.pressureHpa !== undefined) || (t.bmpErrors ?? 0) > 0;
+}
 
 interface SensorSummaryGridProps {
   telemetry: TelemetryModel | null;
   isLoading: boolean;
   capabilities: SensorCapability[];
   targetSoilMoisture: number;
+  /** v5.67.0: tendência de 3 h da pressão (ausente = "em cálculo"). */
+  pressureTrend?: PressureTrend;
 }
 
 interface SensorCardItemProps {
@@ -40,6 +58,9 @@ interface SensorCardItemProps {
   accentColor: string;
   progressPct: number | null;
   isError?: boolean;
+  /** v5.67.0: explicação ao passar o mouse. */
+  hint?: string;
+  testId?: string;
 }
 
 function SensorCardItem({
@@ -50,12 +71,16 @@ function SensorCardItem({
   accentColor,
   progressPct,
   isError = false,
+  hint,
+  testId,
 }: SensorCardItemProps) {
   const clampedPct =
     progressPct !== null ? Math.max(0, Math.min(100, progressPct)) : null;
 
   return (
     <div
+      title={hint}
+      data-testid={testId}
       className={`bg-white rounded-2xl border p-3 sm:p-4 shadow-sm transition hover:shadow-md flex flex-col justify-between min-w-0 ${
         isError ? 'border-red-300 bg-red-50/20' : 'border-line'
       }`}
@@ -114,6 +139,7 @@ export function SensorSummaryGrid({
   isLoading,
   capabilities,
   targetSoilMoisture,
+  pressureTrend,
 }: SensorSummaryGridProps) {
   if (isLoading && !telemetry) {
     return (
@@ -186,7 +212,29 @@ export function SensorSummaryGrid({
     });
   }
 
-  if (capabilities.includes('light')) {
+  if (capabilities.includes('air') && stationHasBarometer(telemetry)) {
+    const p = telemetry.pressureHpa ?? null;
+    const falling = pressureTrend?.kind === 'falling' || pressureTrend?.kind === 'falling_fast';
+    cards.push({
+      icon: <Gauge className="w-6 h-6" />,
+      label: 'Pressão do Ar',
+      value: p !== null ? `${p.toFixed(0)} hPa` : 'ERRO I2C',
+      subLabel:
+        p !== null
+          ? describePressureTrend(pressureTrend ?? { kind: 'unknown', deltaHpa: null, label: '' })
+          : 'Barômetro BMP280 sem leitura agora',
+      accentColor: p === null ? AgroColors.error : falling ? AgroColors.info : AgroColors.sensorPressure,
+      progressPct:
+        p !== null
+          ? ((p - PRESSURE_BAR_MIN_HPA) / (PRESSURE_BAR_MAX_HPA - PRESSURE_BAR_MIN_HPA)) * 100
+          : null,
+      isError: p === null,
+      hint:
+        'Pressão medida na própria estação (BMP280), sem correção para o nível do mar. ' +
+        'O que importa é a tendência em 3 h: queda firme costuma anteceder chuva.',
+      testId: 'sensor-card-pressure',
+    });
+  } else if (capabilities.includes('light')) {
     cards.push({
       icon: <Sun className="w-6 h-6" />,
       label: 'Luminosidade',

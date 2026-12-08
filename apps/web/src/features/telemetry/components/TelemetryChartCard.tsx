@@ -4,9 +4,12 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T00:45:00-03:00
- * VERSÃO: v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
+ * VERSÃO: v5.67.0 (pressão do ar com eixo próprio); v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
  * PROPÓSITO: Gráfico analítico multi-série renderizado em HTML5 Canvas via Apache ECharts.
  * CHANGELOG:
+ * - v5.67.0: (SENS-01) série "Pressão do Ar" (hPa). Só aparece quando o período tem pressão
+ *            (firmware 5.31.0+ com BMP280). Junto de outras séries usa o eixo da DIREITA,
+ *            com escala própria: ~1010 hPa no mesmo eixo de 0-100% achataria tudo.
  * - v5.40.1: período inicial 6 h (antes 24 h).
  * - v5.25.0: [Auditorias 02 e 05]
  *            1. Corrigido desvio de 3h no filtro Calendário (`datetime-local`) usando
@@ -66,6 +69,10 @@ interface SensorSeriesConfig {
   defaultActive: boolean;
   isValidSample: (t: TelemetryModel) => boolean;
   getter: (t: TelemetryModel) => number;
+  /** v5.67.0: só mostra o chip se o período carregado tiver ao menos uma leitura válida. */
+  onlyWithData?: boolean;
+  /** v5.67.0: escala própria (eixo da direita quando há outras séries). */
+  ownAxis?: boolean;
 }
 
 /**
@@ -79,6 +86,7 @@ export const CHART_SERIES_COLORS = {
   light: '#C0A000',
   rain: '#00897B',
   uv: AgroColors.sensorUv,
+  pressure: AgroColors.sensorPressure,
 } as const;
 
 const SENSOR_SERIES: SensorSeriesConfig[] = [
@@ -111,6 +119,18 @@ const SENSOR_SERIES: SensorSeriesConfig[] = [
     defaultActive: false,
     isValidSample: (t) => t.ahtOk,
     getter: (t) => t.airTemp,
+  },
+  {
+    key: 'pressure',
+    capability: 'air',
+    label: 'Pressão do Ar',
+    unit: 'hPa',
+    color: CHART_SERIES_COLORS.pressure,
+    defaultActive: false,
+    isValidSample: (t) => t.pressureHpa !== null && t.pressureHpa !== undefined,
+    getter: (t) => t.pressureHpa ?? 0,
+    onlyWithData: true,
+    ownAxis: true,
   },
   {
     key: 'light',
@@ -167,17 +187,18 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
     toDateTimeLocalInputValue(new Date(), tzOffset),
   );
 
-  const availableSeries = useMemo(
-    () =>
-      SENSOR_SERIES.filter((s) =>
-        device.settings.capabilities.includes(s.capability),
-      ),
-    [device.settings.capabilities],
-  );
-
   const [activeKeys, setActiveKeys] = useState<string[]>(['soil']);
   const [autoScaleY, setAutoScaleY] = useState<boolean>(true);
   const [chartItems, setChartItems] = useState<TelemetryModel[]>([]);
+  const availableSeries = useMemo(
+    () =>
+      SENSOR_SERIES.filter(
+        (s) =>
+          device.settings.capabilities.includes(s.capability) &&
+          (!s.onlyWithData || chartItems.some((item) => s.isValidSample(item))),
+      ),
+    [device.settings.capabilities, chartItems],
+  );
   const [loadedDeviceId, setLoadedDeviceId] = useState<string | null>(null);
   const [coverageMeta, setCoverageMeta] = useState<{
     rawScannedCount: number;
@@ -359,10 +380,15 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
     }
 
     const activeConfigs = availableSeries.filter((s) => activeKeys.includes(s.key));
+    // v5.67.0: pressão no eixo da direita quando divide o gráfico com outras séries.
+    const useRightAxis = activeConfigs.some((c) => c.ownAxis) && activeConfigs.some((c) => !c.ownAxis);
+    const onlyOwnAxis = activeConfigs.every((c) => c.ownAxis);
+    const leftScale = autoScaleY || onlyOwnAxis;
 
     const seriesList: SeriesOption[] = activeConfigs.map((conf) => ({
       name: `${conf.label}${conf.unit ? ` (${conf.unit})` : ''}`,
       type: 'line' as const,
+      yAxisIndex: useRightAxis && conf.ownAxis ? 1 : 0,
       smooth: 0.25,
       connectNulls: false,
       showSymbol: chartItems.length <= 45,
@@ -438,19 +464,34 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
           lineStyle: { color: pal.axis },
         },
       },
-      yAxis: {
-        type: 'value' as const,
-        scale: autoScaleY,
-        min: autoScaleY ? undefined : 0,
-        splitLine: {
-          lineStyle: { color: pal.grid, type: 'dashed' as const },
+      yAxis: [
+        {
+          type: 'value' as const,
+          scale: leftScale,
+          min: leftScale ? undefined : 0,
+          splitLine: {
+            lineStyle: { color: pal.grid, type: 'dashed' as const },
+          },
+          axisLabel: {
+            color: pal.muted,
+            fontSize: 11,
+            fontWeight: 'bold' as const,
+          },
         },
-        axisLabel: {
-          color: pal.muted,
-          fontSize: 11,
-          fontWeight: 'bold' as const,
+        {
+          type: 'value' as const,
+          scale: true,
+          show: useRightAxis,
+          position: 'right' as const,
+          splitLine: { show: false },
+          axisLabel: {
+            color: CHART_SERIES_COLORS.pressure,
+            fontSize: 11,
+            fontWeight: 'bold' as const,
+            formatter: (v: number) => `${Math.round(v)}`,
+          },
         },
-      },
+      ],
       dataZoom: [
         {
           type: 'inside' as const,

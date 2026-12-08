@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-01T04:30:00Z (UTC)
- * VERSÃO: v5.56.0 (cabeçalho compacto no celular); v5.54.0 (âncora #controle-irrigacao); v5.51.0
+ * VERSÃO: v5.67.0 (card de pressão com tendência de 3 h; âncora #sensores-agora); v5.56.0 (cabeçalho compacto no celular); v5.54.0 (âncora #controle-irrigacao); v5.51.0
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
@@ -30,6 +30,7 @@ import {
 import { useSelectedDevice } from '../features/devices/hooks/useSelectedDevice';
 import { useLatestTelemetry } from '../features/telemetry/hooks/useLatestTelemetry';
 import { SensorSummaryGrid } from '../features/telemetry/components/SensorSummaryGrid';
+import { usePressureTrend } from '../features/telemetry/hooks/usePressureTrend';
 import { StationHealthCard } from '../features/telemetry/components/StationHealthCard';
 import { WeatherSummaryBanner } from '../features/weather/components/WeatherSummaryBanner';
 import { ValveControlCard } from '../features/irrigation/components/ValveControlCard';
@@ -53,6 +54,8 @@ export function MonitorPage() {
     error,
     refetch,
   } = useLatestTelemetry(selectedDevice?.id ?? null);
+  // v5.67.0 (SENS-01): mesma chave de cache do sininho (uma consulta serve aos dois).
+  const pressureTrend = usePressureTrend(selectedDevice?.id ?? null, telemetry);
 
   const refreshTimerRef = useRef<number | null>(null);
 
@@ -170,12 +173,15 @@ export function MonitorPage() {
           </p>
         </div>
       ) : (
-        <SensorSummaryGrid
-          telemetry={telemetry ?? null}
-          isLoading={isLoading}
-          capabilities={selectedDevice.settings.capabilities}
-          targetSoilMoisture={selectedDevice.settings.targetMoisture}
-        />
+        <div id="sensores-agora" className="scroll-mt-40">
+          <SensorSummaryGrid
+            telemetry={telemetry ?? null}
+            isLoading={isLoading}
+            capabilities={selectedDevice.settings.capabilities}
+            targetSoilMoisture={selectedDevice.settings.targetMoisture}
+            pressureTrend={pressureTrend}
+          />
+        </div>
       )}
 
       {/* 4. Seção Inferior em Duas Colunas no Desktop: Controle de Válvula + Saúde FreeRTOS */}

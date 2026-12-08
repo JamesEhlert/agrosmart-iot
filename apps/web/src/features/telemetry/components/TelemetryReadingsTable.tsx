@@ -46,7 +46,9 @@ import {
   ChevronsLeft,
   Info,
   X,
+  Gauge,
 } from 'lucide-react';
+import { AgroColors } from '../../../shared/theme/agroColors';
 import { DeviceModel } from '../../devices/model/device.types';
 import { fetchTelemetryHistory } from '../api/telemetryApi';
 import { TelemetryModel } from '../model/telemetry.types';
@@ -88,6 +90,7 @@ const LEGEND: ReadonlyArray<{ icon: JSX.Element; name: string; text: string }> =
   { icon: <Thermometer className="w-4 h-4 text-[#FB8C00]" />, name: 'Temperatura do ar', text: 'Sensor AHT, em °C. “ERRO I2C” = o sensor não respondeu naquela leitura.' },
   { icon: <Droplets className="w-4 h-4 text-[#1E88E5]" />, name: 'Umidade do ar', text: 'Sensor AHT, em %. Valores presos em 100% podem ser condensação no sensor.' },
   { icon: <Sprout className="w-4 h-4 text-[#6D4C41]" />, name: 'Umidade do solo', text: 'Sensor capacitivo calibrado entre “seco” (0%) e “encharcado” (100%). “FALHA” = leitura fora da faixa elétrica válida.' },
+  { icon: <Gauge className="w-4 h-4" style={{ color: AgroColors.sensorPressure }} />, name: 'Pressão do ar', text: 'Barômetro BMP280, em hPa, medida na estação (sem correção ao nível do mar). Vai no CSV, coluna Pressao_hPa; nos gráficos, com a tendência.' },
   { icon: <Sun className="w-4 h-4 text-amber-600" />, name: 'Luz solar', text: 'Luminosidade relativa, de 0% (escuro) a 100% (sol pleno).' },
   { icon: <Sparkles className="w-4 h-4 text-[#8E24AA]" />, name: 'Índice UV', text: 'Radiação ultravioleta na escala da OMS (0–2 baixo, 3–5 moderado, 6+ alto).' },
   { icon: <CloudRain className="w-4 h-4 text-info" />, name: 'Chuva', text: 'Quanto da placa de chuva está molhada. “Chuva ativa” = acima do limiar: a rega é bloqueada.' },

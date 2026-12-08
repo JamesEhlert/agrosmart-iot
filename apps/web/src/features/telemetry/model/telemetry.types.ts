@@ -8,6 +8,8 @@
  * PROPÓSITO: Contratos TypeScript do pacote de Telemetria (Schema V2) gerado pelo
  *            ESP32 (v5.22.3) e retornado pela Lambda `AgroSmart_V5_GetTelemetry`.
  * CHANGELOG:
+ * - v5.67.0: (SENS-01/02) `pressureHpa` (BMP280, firmware 5.31.0+) e `bmpErrors`; opcionais para não
+ *            quebrar leituras antigas nem os testes que montam o modelo à mão.
  * - v5.64.0: `StationProtections.ackOutboxFree` (vagas reaproveitáveis do outbox, firmware 5.30.3+).
  * - v5.62.0: (SD-3a, WEB-51) Tipos `StationStorage` (cartão de memória, firmware 5.30.0+) e `StationRecovery`
  *            (modo seguro, I²C, sensor travado, firmware 5.29.1+).
@@ -29,6 +31,10 @@ export interface TelemetryModel {
   rainRaw: number;
   rainPct: number;
   rainDetected: boolean;
+  /** v5.67.0 (SENS-01): pressão na estação em hPa (BMP280); null sem barômetro ou leitura inválida. */
+  pressureHpa?: number | null;
+  /** v5.67.0: falhas de leitura do BMP280 desde o boot (0 quando a versão não envia). */
+  bmpErrors?: number;
   timestamp: Date;
 
   // 2. Métricas de Observabilidade e Saúde FreeRTOS (Bloco 'sys' - Schema V2)

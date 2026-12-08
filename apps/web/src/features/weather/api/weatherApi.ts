@@ -7,19 +7,40 @@
  * VERSÃO: v5.25.0
  * PROPÓSITO: Consulta a previsão hiperlocal atual e de 7 dias na API Open-Meteo.
  * CHANGELOG:
+ * - v5.67.0: (FEAT-05) pede também `hourly=precipitation_probability,precipitation` só das
+ *            próximas 6 h (`forecast_hours=6`), na MESMA consulta. Se essas horas faltarem,
+ *            `next6h` fica null e o resto da previsão continua valendo (nunca derruba o banner).
  * - v5.25.0: [Auditoria 04 - CL-1] Valida a presença e finitude dos campos `current` e
  *            `daily` antes de converter, impedindo que respostas vazias ou parciais
  *            fabriquem `0°C` e `WMO 0 (Céu Limpo)`.
  * =====================================================================================
  */
 
-import { DailyForecastItem, WeatherForecastData } from '../model/weather.types';
+import { DailyForecastItem, NextHoursForecast, WeatherForecastData } from '../model/weather.types';
+
+export const NEXT_HOURS = 6;
 
 function parseFiniteMetric(val: unknown): number | null {
   if (val === undefined || val === null || typeof val === 'boolean') return null;
   if (typeof val === 'string' && !val.trim()) return null;
   const n = Number(val);
   return Number.isFinite(n) ? n : null;
+}
+
+/** v5.67.0: maior chance e soma de chuva nas próximas horas; null se nada válido veio. */
+export function parseNextHours(hourly: unknown, hours = NEXT_HOURS): NextHoursForecast | null {
+  if (typeof hourly !== 'object' || hourly === null || Array.isArray(hourly)) return null;
+  const h = hourly as Record<string, unknown>;
+  const probs = Array.isArray(h.precipitation_probability) ? h.precipitation_probability.slice(0, hours) : [];
+  const mms = Array.isArray(h.precipitation) ? h.precipitation.slice(0, hours) : [];
+  const p = probs.map(parseFiniteMetric).filter((x): x is number => x !== null);
+  const m = mms.map(parseFiniteMetric).filter((x): x is number => x !== null);
+  if (p.length === 0) return null;
+  return {
+    hours,
+    maxProbPct: Math.max(0, Math.min(100, Math.round(Math.max(...p)))),
+    sumMm: Math.round(m.reduce((acc, x) => acc + Math.max(0, x), 0) * 10) / 10,
+  };
 }
 
 export async function fetchOpenMeteoForecast(
@@ -39,6 +60,7 @@ export async function fetchOpenMeteoForecast(
     `?latitude=${latitude}&longitude=${longitude}` +
     `&current=temperature_2m,weather_code` +
     `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max` +
+    `&hourly=precipitation_probability,precipitation&forecast_hours=${NEXT_HOURS}` +
     `&timezone=auto`;
 
   const response = await fetch(url, { signal });
@@ -110,5 +132,6 @@ export async function fetchOpenMeteoForecast(
     todayMinTemp: dailyItems[0].minTemp,
     todayRainProb: dailyItems[0].rainProbabilityMax,
     daily: dailyItems,
+    next6h: parseNextHours(root.hourly),
   };
 }
