@@ -8,6 +8,10 @@
  * PROPÓSITO: Modelo e tradutores semânticos para a linha do tempo de auditoria
  *            (`devices/{deviceId}/history`).
  * CHANGELOG:
+ * - v5.66.0 (WEB-06): motivos da projeção do convidado (`history_guest`, AckToFirestore 5.35.0 /
+ *            Scheduler_Logic 5.31.0): `station_busy`, `telemetry_unavailable`, `soil_sensor_fault`,
+ *            `soil_already_wet`, `rain_forecast`, `schedule_skipped`, `demo_pass_expired`,
+ *            `demo_cooldown`, `demo_quota_exhausted`.
  * - v5.62.0: (WEB-51) motivo `station_unstable` (modo seguro por reinícios em série) traduzido
  *            e tratado como alerta.
  * - v5.51.0 (2026-12-01 UTC): `stationTzOffset` = fuso da estação NO MOMENTO do evento
@@ -436,6 +440,25 @@ export function translateEventReason(reason?: string | null): string {
       return 'Ajuste recusado pela estação: valor fora da faixa permitida';
     case 'empty_local_config':
       return 'Ajuste vazio: nada a aplicar';
+    // v5.66.0 (WEB-06): motivos da projeção do convidado
+    case 'station_busy':
+      return 'Estação ocupada com manutenção: ação bloqueada';
+    case 'telemetry_unavailable':
+      return 'Leituras da estação indisponíveis ou antigas: agenda não executada por segurança';
+    case 'soil_sensor_fault':
+      return 'Sensor de solo com falha (cabo desligado ou em curto): agenda não executada';
+    case 'soil_already_wet':
+      return 'Solo já estava úmido o bastante: agenda não executada';
+    case 'rain_forecast':
+      return 'Previsão de chuva: agenda cancelada pela inteligência climática';
+    case 'schedule_skipped':
+      return 'Agenda não executada pela proteção automática';
+    case 'demo_pass_expired':
+      return 'Passe de convidado encerrado: agenda pausada';
+    case 'demo_cooldown':
+      return 'Limite de espera do convidado entre irrigações';
+    case 'demo_quota_exhausted':
+      return 'Cota de irrigação do convidado esgotada';
     default:
       return humanizeReasonCode(reason.trim());
   }

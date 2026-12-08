@@ -20,6 +20,11 @@ export function classifyAuditEvent(log: ActivityLogModel) {
     log.eventCode === 'CMD_NO_ACK_TIMEOUT'
   ) return 'unconfirmed';
   if (log.type === 'skipped') {
+    // v5.66.0 (WEB-06): a projeção do convidado traz o motivo como código (texto gerado).
+    const r = (log.reason ?? '').toLowerCase();
+    if (r === 'raining_now') return 'weather_sensor';
+    if (r === 'rain_forecast') return 'weather_forecast';
+    if (r === 'soil_already_wet') return 'wet_soil';
     if (log.source === 'weather_ai' && message.startsWith('ignorado: sensor físico')) return 'weather_sensor';
     if (log.source === 'weather_ai' && message.startsWith('cancelado: alta chance de chuva')) return 'weather_forecast';
     if (/^ignorado: solo já h[úû]mido|^ignorado: solo já úmido/.test(message)) return 'wet_soil';

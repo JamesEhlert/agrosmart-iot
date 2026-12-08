@@ -303,7 +303,8 @@ export async function runAdaptiveDeletion(
   const total = ids.length;
   const report = () => opts.onProgress?.(deleted.length + denied.length, total);
   const queue: string[][] = [];
-  const size = Math.max(1, Math.min(opts.initialBatch ?? 40, 450));
+  // v5.66.0 (WEB-06): teto 240 — cada id gera 2 exclusões (log + cópia do convidado).
+  const size = Math.max(1, Math.min(opts.initialBatch ?? 40, 240));
   for (let i = 0; i < ids.length; i += size) queue.push(ids.slice(i, i + size));
   while (queue.length > 0) {
     if (opts.signal?.aborted) break;

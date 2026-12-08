@@ -6,6 +6,7 @@
  * PROPÓSITO: Página própria "Logs & Auditoria" (antes era uma sub-aba de Agendamentos):
  *            linha do tempo de comandos, confirmações (ACK), agendas, proteções, OTA e
  *            alertas de segurança. Exclusão só para o titular.
+ * v5.66.0 (WEB-06): o convidado vê só os acionamentos da válvula (projeção `history_guest`).
  * =====================================================================================
  */
 
@@ -27,7 +28,11 @@ export function LogsPage() {
       <PageHeader
         icon={<ScrollText className="w-5 h-5" />}
         title="Logs & auditoria"
-        description={<>Comandos, confirmações da estação (ACK <InfoTip k="ack" />), agendas, proteções e alertas</>}
+        description={
+          isDemoUser
+            ? <>Acionamentos da válvula: comandos, agendas e botão da estação, com o resultado confirmado pela estação (ACK <InfoTip k="ack" />)</>
+            : <>Comandos, confirmações da estação (ACK <InfoTip k="ack" />), agendas, proteções e alertas</>
+        }
         station={{ name: selectedDevice.settings.deviceName, id: selectedDevice.id }}
         actions={
           <span
@@ -42,7 +47,7 @@ export function LogsPage() {
       />
 
       <div id="registro-eventos" className="scroll-mt-40">
-        <EventsTimeline device={selectedDevice} canManage={!isDemoUser} />
+        <EventsTimeline device={selectedDevice} canManage={!isDemoUser} guestView={isDemoUser} />
       </div>
     </div>
   );

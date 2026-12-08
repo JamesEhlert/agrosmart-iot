@@ -14,6 +14,7 @@
  *   - operation: texto com cara de número de operação → busca exata no servidor em todo
  *                o histórico.
  * Cancelamento por "geração": respostas atrasadas de um filtro antigo são descartadas.
+ * v5.66.0 (WEB-06): `guest` → lê a projeção sanitizada `history_guest` (regras v5.33.0).
  * =====================================================================================
  */
 
@@ -65,6 +66,8 @@ export interface LogBrowserParams {
   order: LogOrder;
   category: LogCategoryKey;
   search: string;
+  /** v5.66.0 (WEB-06): sessão de convidado. */
+  guest?: boolean;
 }
 
 function errorText(err: unknown): string {
@@ -74,15 +77,16 @@ function errorText(err: unknown): string {
   return 'Não foi possível carregar os registros. Tente “Atualizar”.';
 }
 
-export function useLogBrowser({ deviceId, range, order, category, search }: LogBrowserParams) {
+export function useLogBrowser({ deviceId, range, order, category, search, guest = false }: LogBrowserParams) {
   const trimmed = search.trim();
   const operationId = looksLikeOperationId(trimmed) ? trimmed : null;
   const mode: BrowseMode = operationId ? 'operation' : category !== 'all' || trimmed !== '' ? 'scan' : 'server';
 
   const [reloadStamp, setReloadStamp] = useState(0);
   const rangeKey = rangeKeyOf(range);
-  const serverKey = `${deviceId}|${rangeKey}|${order}|${reloadStamp}`;
-  const scanKey = `${deviceId}|${rangeKey}|${reloadStamp}`;
+  const coll = guest ? 'g' : 'h';
+  const serverKey = `${coll}|${deviceId}|${rangeKey}|${order}|${reloadStamp}`;
+  const scanKey = `${coll}|${deviceId}|${rangeKey}|${reloadStamp}`;
   const countKey = scanKey;
 
   const [pageIndex, setPageIndex] = useState(0);
@@ -94,7 +98,7 @@ export function useLogBrowser({ deviceId, range, order, category, search }: LogB
   const total = countState.key === countKey ? countState.total : null;
   useEffect(() => {
     let alive = true;
-    countActivityLogsInRange(deviceId, range)
+    countActivityLogsInRange(deviceId, range, guest)
       .then((n) => alive && setCountState({ key: countKey, total: n }))
       .catch(() => alive && setCountState({ key: countKey, total: null }));
     return () => {
@@ -130,6 +134,7 @@ export function useLogBrowser({ deviceId, range, order, category, search }: LogB
           since: range.from,
           until: range.to,
           order,
+          guest,
         });
         if (serverKeyRef.current !== key) return;
         setPagesState((prev) => {
@@ -179,6 +184,7 @@ export function useLogBrowser({ deviceId, range, order, category, search }: LogB
             since: range.from,
             until: range.to,
             order: 'desc',
+            guest,
           });
           if (gen !== scanGenRef.current) return;
           docs = [...docs, ...res.logs];
@@ -212,13 +218,13 @@ export function useLogBrowser({ deviceId, range, order, category, search }: LogB
 
   // ---------- Modo operation ----------
   const [opState, setOpState] = useState<{ key: string; logs: ActivityLogModel[] | null }>({ key: '', logs: null });
-  const opKey = `${deviceId}|${operationId ?? ''}|${reloadStamp}`;
+  const opKey = `${coll}|${deviceId}|${operationId ?? ''}|${reloadStamp}`;
   const opLogs = opState.key === opKey ? opState.logs : null;
   useEffect(() => {
     if (!operationId) return undefined;
     let alive = true;
     setError(null);
-    findActivityLogsByOperationId(deviceId, operationId)
+    findActivityLogsByOperationId(deviceId, operationId, guest)
       .then((logs) => alive && setOpState({ key: opKey, logs }))
       .catch((err) => {
         if (!alive) return;

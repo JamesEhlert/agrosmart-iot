@@ -9,10 +9,32 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 | Web app (React + TypeScript) | `web-v` | `apps/web/` |
 | Scheduler (AWS Lambda, Python) | `sched-v` | `cloud/aws/lambdas/AgroSmart_Scheduler_Logic/` |
 | Station firmware (ESP32) | `fw-v` | `firmware/station/` |
+| Firestore rules | `rules-v` | `cloud/firebase/firestore.rules` |
 
 This repository is generated from a private repository by an allowlist-based exporter with
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
+
+## [Guest history — web 5.66.0, rules 5.33.0, ack 5.35.0, scheduler 5.31.0] — 2026-12-08
+
+### Security
+- Guest sessions no longer read the full audit history (security alerts, firmware update
+  details, configuration changes, internal identifiers and error texts). They read a separate,
+  sanitized projection (`history_guest`) built by an allowlist: only valve actions (app, guest,
+  schedule and the station button) with their confirmed outcome, plus skipped schedules.
+- The projection is written by the backend in the same transaction as the full history entry;
+  messages are generated from codes, never copied. A projection failure never blocks the
+  command acknowledgement or the schedule.
+- Firestore rules: full history is owner-only; the projection is readable by the owner and by an
+  active guest session of that station, and nobody can write it from a client.
+
+### Changed
+- Web app: guest log pages and notifications read the projection; owner deletions remove the
+  guest copy in the same batch.
+
+### Tests
+- 21 backend tests (allowlist, exclusions, sanitization, same-transaction writes, failure
+  isolation), 14 new rules tests in the emulator and 10 web tests.
 
 ## [SendCommand 5.40.0] — 2026-12-08
 

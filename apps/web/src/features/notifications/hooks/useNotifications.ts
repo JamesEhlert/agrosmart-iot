@@ -11,6 +11,7 @@
  *              leituras/dia com o site aberto o dia todo; nível gratuito: 50.000/dia);
  *            - agendas: escuta em tempo real (só lê de novo quando mudam);
  *            - previsão: mesmo cache do banner de clima (10 min).
+ * v5.66.0 (WEB-06): o convidado lê o histórico da projeção sanitizada (`history_guest`).
  * =====================================================================================
  */
 
@@ -48,10 +49,15 @@ export function useNotifications(device: DeviceModel | null, isDemo: boolean) {
   const { data: telemetry } = useLatestTelemetry(deviceId, { pollMs: TELEMETRY_POLL_MS });
 
   const { data: recentLogs } = useQuery({
-    queryKey: ['notifications', 'logs', deviceId],
+    queryKey: ['notifications', 'logs', deviceId, isDemo ? 'guest' : 'owner'],
     queryFn: async () => {
       if (!deviceId) return [];
-      const res = await fetchActivityLogsPage({ deviceId, pageSize: 25, since: new Date(Date.now() - 24 * 3600 * 1000) });
+      const res = await fetchActivityLogsPage({
+        deviceId,
+        pageSize: 25,
+        since: new Date(Date.now() - 24 * 3600 * 1000),
+        guest: isDemo,
+      });
       return res.logs;
     },
     enabled: Boolean(deviceId),

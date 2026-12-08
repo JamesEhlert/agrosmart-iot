@@ -2,12 +2,16 @@
  * =====================================================================================
  * ARQUIVO: src/features/events/api/eventRepository.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
- * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Bloco 3 — Resiliencia a commands/ restrito)
- * DATA DE ATUALIZAÇÃO: 2026-11-21T08:20:00Z (UTC)
- * VERSÃO: v5.37.0
+ * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (WEB-06 — historico do convidado)
+ * DATA DE ATUALIZAÇÃO: 2026-12-08T12:00:00Z (UTC)
+ * VERSÃO: v5.66.0
  * PROPÓSITO: Consulta paginada por cursor (`startAfter`) na subcoleção
  *            `devices/{deviceId}/history` e leitura pontual protegida de `commands/{id}`.
  * CHANGELOG:
+ * - v5.66.0 (2026-12-08 UTC, WEB-06): o convidado le `history_guest` (projecao sanitizada
+ *   gravada pelas Lambdas; regras do Firestore v5.33.0 negam `history` a ele). Todas as
+ *   consultas recebem `guest`. A exclusao do titular apaga tambem a copia do convidado
+ *   (mesmo id), no mesmo lote.
  * - v5.37.0 (2026-11-24 UTC, WEB-12): intervalo com fim (`until`) e ordem (`asc`/`desc`)
  *   no servidor; contagem do intervalo (`countActivityLogsInRange`); busca direta por
  *   número de operação (`findActivityLogsByOperationId`, campo `command_id`). Índices
@@ -45,6 +49,11 @@ import {
 import { DeletionSummary, isDeletionProtected, runAdaptiveDeletion } from '../model/logFilters';
 import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
 
+/** v5.66.0 (WEB-06): colecao lida — o convidado so tem acesso a projecao sanitizada. */
+export function historyCollectionName(guest: boolean): 'history' | 'history_guest' {
+  return guest ? 'history_guest' : 'history';
+}
+
 export interface ActivityLogsPageResponse {
   logs: ActivityLogModel[];
   lastDoc: QueryDocumentSnapshot<DocumentData> | null;
@@ -64,9 +73,11 @@ export async function fetchActivityLogsPage(params: {
   until?: Date | null;
   /** v5.37.0: 'desc' (padrão) = mais recentes primeiro; 'asc' = mais antigos primeiro. */
   order?: 'asc' | 'desc';
+  /** v5.66.0 (WEB-06): sessão de convidado → `history_guest`. */
+  guest?: boolean;
 }): Promise<ActivityLogsPageResponse> {
   const pageSize = params.pageSize ?? 20;
-  const colRef = collection(firestoreDb, 'devices', params.deviceId, 'history');
+  const colRef = collection(firestoreDb, 'devices', params.deviceId, historyCollectionName(Boolean(params.guest)));
 
   const constraints: QueryConstraint[] = [];
   if (params.since) constraints.push(where('timestamp', '>=', Timestamp.fromDate(params.since)));
@@ -94,12 +105,13 @@ export async function fetchActivityLogsPage(params: {
 export async function countActivityLogsInRange(
   deviceId: string,
   range: { from: Date | null; to: Date | null },
+  guest = false,
 ): Promise<number> {
   const constraints: QueryConstraint[] = [];
   if (range.from) constraints.push(where('timestamp', '>=', Timestamp.fromDate(range.from)));
   if (range.to) constraints.push(where('timestamp', '<', Timestamp.fromDate(range.to)));
   const snap = await getCountFromServer(
-    query(collection(firestoreDb, 'devices', deviceId, 'history'), ...constraints),
+    query(collection(firestoreDb, 'devices', deviceId, historyCollectionName(guest)), ...constraints),
   );
   return snap.data().count;
 }
@@ -111,10 +123,11 @@ export async function countActivityLogsInRange(
 export async function findActivityLogsByOperationId(
   deviceId: string,
   operationId: string,
+  guest = false,
 ): Promise<ActivityLogModel[]> {
   const snap = await getDocs(
     query(
-      collection(firestoreDb, 'devices', deviceId, 'history'),
+      collection(firestoreDb, 'devices', deviceId, historyCollectionName(guest)),
       where('command_id', '==', operationId.trim()),
       limit(50),
     ),
@@ -151,7 +164,12 @@ const historyCol = (deviceId: string) => collection(firestoreDb, 'devices', devi
 
 async function commitDeletion(deviceId: string, ids: string[]): Promise<void> {
   const batch = writeBatch(firestoreDb);
-  for (const id of ids) batch.delete(doc(firestoreDb, 'devices', deviceId, 'history', id));
+  // v5.66.0 (WEB-06): o log e a cópia do convidado (mesmo id) saem juntos; apagar uma cópia
+  // que não existe é permitido. Lote de até 240 ids = 480 exclusões (< 500 do Firestore).
+  for (const id of ids) {
+    batch.delete(doc(firestoreDb, 'devices', deviceId, 'history', id));
+    batch.delete(doc(firestoreDb, 'devices', deviceId, 'history_guest', id));
+  }
   await batch.commit();
 }
 
