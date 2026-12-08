@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/tasks/task_network_storage.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
- * REVISÃO: 2026-12-06 UTC (v5.28.0)
+ * REVISÃO: 2026-12-08 UTC (v5.30.5 FW-LOG-3: DNS do endpoint conferido antes do MQTT; log de quedas
+ *          longas resumido — reinícios do rádio e "sem MQTT" — com core/log_gate.h)
+ * REVISÃO ANTERIOR: 2026-12-06 UTC (v5.28.0)
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
  * CHANGELOG 2026-12-07 (v5.30.1):
@@ -38,6 +40,7 @@
 #include "config/system_types.h"
 #include "core/ack_outbox.h"
 #include "core/command_parser.h"
+#include "core/log_gate.h"
 #include "core/time_math.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
@@ -144,6 +147,8 @@ void taskNetworkStorage(void* pvParameters) {
   uint32_t lastSoftWifiResetMs = netDisconnectedSinceMs;
   bool     valveOfflineFailsafeApplied = false;
   uint32_t lastSupervisorLogMs = 0;
+  loggate::Gate radioGate;  // v5.30.5 (FW-LOG-3): reinícios do rádio numa queda
+  loggate::Gate dnsGate;    // v5.30.5 (FW-LOG-3): DNS do endpoint sem resposta antes do MQTT
   uint32_t lastPresenceHeartbeatMs = 0;
   bool     birthConfirmed = false;
 
@@ -192,8 +197,12 @@ void taskNetworkStorage(void* pvParameters) {
         uint32_t offlineElapsedMs = nowLoopMs - netDisconnectedSinceMs;
         // v5.30.1 (FW-LOG-2): o 1º aviso só depois de NET_SUPERVISOR_FIRST_LOG_MS (o boot
         // e o OTA reconectam em poucos segundos; "sem sessão há 0s" era ruído).
+        // v5.30.5 (FW-LOG-3): a cada 30 s nos 2 primeiros minutos, depois a cada 5 min.
+        const uint32_t supEveryMs = loggate::supervisorEveryMs(offlineElapsedMs, NET_SUPERVISOR_LOG_EVERY_MS,
+                                                               NET_SUPERVISOR_LOG_FAST_WINDOW_MS,
+                                                               NET_SUPERVISOR_LOG_SLOW_EVERY_MS);
         if (offlineElapsedMs >= NET_SUPERVISOR_FIRST_LOG_MS &&
-            (lastSupervisorLogMs == 0 || timeReached(nowLoopMs, lastSupervisorLogMs + NET_SUPERVISOR_LOG_EVERY_MS))) {
+            (lastSupervisorLogMs == 0 || timeReached(nowLoopMs, lastSupervisorLogMs + supEveryMs))) {
           lastSupervisorLogMs = nowLoopMs;
           LOGW("[NET][SUPERVISOR] Sem sessão MQTT há %lus (softReset=%lus | rebootFinal=%lus) | wifiStatus=%d freeHeap=%lu B maxBlock=%lu B",
                static_cast<unsigned long>(offlineElapsedMs / 1000UL),
@@ -281,20 +290,37 @@ void taskNetworkStorage(void* pvParameters) {
 
       bool graceElapsed = timeReached(msNow(), lastWifiBeginMs + WIFI_ASSOC_GRACE_MS);
       if (graceElapsed && backoffCanTry(wifiB)) {
-        LOGW("[NET] Reiniciando rádio Wi-Fi STA (SSID=%.3s***)...", WIFI_SSID);
         WiFi.disconnect(true);
         vTaskDelay(pdMS_TO_TICKS(100));
         WiFi.mode(WIFI_STA);
         WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
         lastWifiBeginMs = msNow();
-        backoffOnFail(wifiB, 5000, 30000);
+        uint32_t waitMs = backoffOnFailQuiet(wifiB, 5000, 30000);
+        // v5.30.5 (FW-LOG-3): a recuperação é a mesma; o log de uma queda longa é resumido.
+        uint32_t omitted = 0;
+        if (loggate::hit(radioGate, lastWifiBeginMs, NET_LOG_BURST, NET_LOG_SUMMARY_EVERY_MS, omitted)) {
+          if (omitted == 0) {
+            LOGW("[NET] Reiniciando rádio Wi-Fi STA (SSID=%.3s***) | reinício %lu desta queda | próxima tentativa em %lu ms",
+                 WIFI_SSID, static_cast<unsigned long>(radioGate.total), static_cast<unsigned long>(waitMs));
+          } else {
+            LOGW("[NET] Wi-Fi ainda fora: %lu reinícios do rádio nesta queda (%lu sem linha desde o último aviso) | próxima tentativa em %lu ms",
+                 static_cast<unsigned long>(radioGate.total), static_cast<unsigned long>(omitted),
+                 static_cast<unsigned long>(waitMs));
+          }
+        }
       }
     } else {
       if (!g_wifiConnected) {
         backoffReset(wifiB);
         g_wifiConnected = true;
         g_wifiConnectedSinceMs = msNow();
-        LOGI("[NET] Wi-Fi conectado! RSSI=%d dBm", WiFi.RSSI());
+        uint32_t radioRestarts = loggate::reset(radioGate);  // v5.30.5 (FW-LOG-3)
+        if (radioRestarts > 0) {
+          LOGI("[NET] Wi-Fi conectado! RSSI=%d dBm (depois de %lu reinício(s) do rádio)", WiFi.RSSI(),
+               static_cast<unsigned long>(radioRestarts));
+        } else {
+          LOGI("[NET] Wi-Fi conectado! RSSI=%d dBm", WiFi.RSSI());
+        }
         LOGD("[NET] IP local=%s", WiFi.localIP().toString().c_str());
         requestAsyncNTP();
         lastNtpRequestMs = msNow();
@@ -355,7 +381,30 @@ void taskNetworkStorage(void* pvParameters) {
       if (!client.connected()) {
         g_mqttConnected = false;
         birthConfirmed = false;
+        // v5.30.5 (FW-LOG-3): roteador que acabou de ligar já entrega IP mas ainda não responde
+        // DNS (08/12 01:21:59Z: "MQTT connect falhou: state=-2" e conexão 1,8 s depois). Confere o
+        // DNS do endpoint ANTES de abrir a sessão: sem resposta, espera sem gastar session_seq nem
+        // montar o TLS, com aviso (não erro). O core do ESP32 ainda imprime a própria linha
+        // "[E][WiFiGeneric] DNS Failed"; essa não dá para silenciar.
+        bool dnsReady = true;
         if (backoffCanTry(mqttB)) {
+          IPAddress awsIp;
+          if (WiFi.hostByName(AWS_IOT_ENDPOINT, awsIp) != 1) {
+            dnsReady = false;
+            uint32_t waitMs = backoffOnFailQuiet(mqttB, 2000, 25000);
+            uint32_t omitted = 0;
+            if (loggate::hit(dnsGate, msNow(), NET_LOG_BURST, NET_LOG_SUMMARY_EVERY_MS, omitted)) {
+              LOGW("[AWS] DNS do endpoint ainda sem resposta (Wi-Fi conectado há %lus; roteador ligando?): MQTT espera %lu ms (consulta %lu%s).",
+                   static_cast<unsigned long>((msNow() - g_wifiConnectedSinceMs) / 1000UL),
+                   static_cast<unsigned long>(waitMs), static_cast<unsigned long>(dnsGate.total),
+                   omitted ? ", avisos resumidos" : "");
+            }
+          } else if (dnsGate.total > 0) {
+            LOGI("[AWS] DNS do endpoint respondeu depois de %lu consulta(s) sem resposta.",
+                 static_cast<unsigned long>(loggate::reset(dnsGate)));
+          }
+        }
+        if (dnsReady && backoffCanTry(mqttB)) {
           g_mqttReconnects++;
           uint32_t nextSess = ++g_mqttSessionSeq;
 

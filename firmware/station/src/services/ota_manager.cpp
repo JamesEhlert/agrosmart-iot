@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/ota_manager.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
- * REVISÃO: 2026-11-22 UTC
+ * REVISÃO: 2026-12-08 UTC (v5.30.5 FW-OTA-6: a espera do Wi-Fi não gasta tentativa de download)
+ * REVISÃO ANTERIOR: 2026-11-22 UTC
  * PROPÓSITO: Implementação do gerenciador de partições Flash, Self-Test pós-boot,
  *            Rollback de emergência com motivo persistido (`ota_rbwhy`), bloqueio
  *            de versão problemática (`ota_badver`) e download OTA HTTPS S3 com
@@ -629,6 +630,12 @@ void executePendingOtaJobIfAny() {
     if (!waitWifiForOtaRetry(remaining < OTA_WIFI_WAIT_RESUME_MS ? remaining : OTA_WIFI_WAIT_RESUME_MS)) {
       safeCopy(finalFailError, sizeof(finalFailError), "wifi_lost_during_ota");
       finalFailReason = "ota_http_failed";
+      // v5.30.5 (FW-OTA-6): esperar o Wi-Fi não é tentativa de download (em 08/12 a "Tentativa 2"
+      // nunca abriu HTTP e a próxima já foi a 3). O número volta; o limite real é o prazo do OTA.
+      LOGW("[OTA][NET-RECOVERY] Wi-Fi não voltou nesta espera: a tentativa %lu não foi gasta (prazo em %lu s).",
+           static_cast<unsigned long>(attempt),
+           static_cast<unsigned long>(timeReached(msNow(), deadlineMs) ? 0UL : (deadlineMs - msNow()) / 1000UL));
+      attempt--;
       continue;
     }
 

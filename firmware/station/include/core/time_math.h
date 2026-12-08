@@ -4,7 +4,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/time_math.h
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-14 UTC
+ * REVISÃO: 2026-12-08 UTC (v5.30.5: backoffOnFailQuiet)
+ * REVISÃO ANTERIOR: 2026-11-14 UTC
  * PROPÓSITO: Funções puras de tempo (comparação anti-rollover de millis(), validação
  *            de epoch Unix, teto de segurança da válvula e Backoff com Jitter).
  * ===================================================================================
@@ -40,4 +41,5 @@ uint32_t jitter(uint32_t baseMs);
 uint32_t backoffDelay(uint32_t baseMs, uint32_t maxMs, uint32_t attempt);
 bool backoffCanTry(const BackoffState& b);
 void backoffOnFail(BackoffState& b, uint32_t baseMs, uint32_t maxMs);
+uint32_t backoffOnFailQuiet(BackoffState& b, uint32_t baseMs, uint32_t maxMs);  // v5.30.5: sem log; devolve a espera
 void backoffReset(BackoffState& b);

@@ -7,6 +7,10 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-08 (v5.30.5):
+ * - Fallback FW_VERSION "5.30.5". FW-LOG-3: NET_LOG_BURST, NET_LOG_SUMMARY_EVERY_MS,
+ *   NET_SUPERVISOR_LOG_FAST_WINDOW_MS, NET_SUPERVISOR_LOG_SLOW_EVERY_MS (log de quedas longas
+ *   resumido; a recuperação continua igual). FW-OTA-6 sem constantes novas.
  * CHANGELOG 2026-12-08 (v5.30.4):
  * - Fallback FW_VERSION "5.30.4". FW-BTN-2 (proteção do botão do display): DISP_TAP_MIN_INTERVAL_MS,
  *   DISP_TAP_WINDOW_MAX, DISP_TAP_WINDOW_MS, DISP_TAP_PAUSE_MS, DISP_BURST_QUIET_MS, DISP_BURST_MAX_MS.
@@ -95,7 +99,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.30.4"
+  #define FW_VERSION "5.30.5"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -206,6 +210,12 @@ static constexpr uint32_t NET_WIFI_SOFT_RESET_EVERY_MS  = 300000UL;             
 static constexpr uint32_t NET_SUPERVISOR_MAX_OFFLINE_MS = 6UL * 3600UL * 1000UL; // 6h sem MQTT força reboot limpo como último recurso
 static constexpr uint32_t NET_SUPERVISOR_FIRST_LOG_MS   = 30000UL;               // v5.30.1 (FW-LOG-2): nada de "sem MQTT há 0s" no boot
 static constexpr uint32_t NET_SUPERVISOR_LOG_EVERY_MS   = 30000UL;               // Loga diagnóstico do supervisor a cada 30s quando desconectado
+// v5.30.5 (FW-LOG-3): quedas longas. 30 s nos 2 primeiros minutos, depois 5 min; os 3 primeiros
+// reinícios do rádio/esperas de DNS de uma queda saem um a um, depois 1 resumo a cada 5 min.
+static constexpr uint32_t NET_SUPERVISOR_LOG_FAST_WINDOW_MS = 120000UL;
+static constexpr uint32_t NET_SUPERVISOR_LOG_SLOW_EVERY_MS  = 300000UL;
+static constexpr uint32_t NET_LOG_BURST                     = 3;
+static constexpr uint32_t NET_LOG_SUMMARY_EVERY_MS          = 300000UL;
 static constexpr uint32_t PRESENCE_HEARTBEAT_EVERY_MS   = 300000UL;              // Reenvia presença online a cada 5 min (cura perda de Birth)
 static constexpr uint8_t  PRESENCE_QOS                  = 1;
 static constexpr bool     PRESENCE_RETAIN               = true;

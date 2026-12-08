@@ -4,12 +4,18 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_PresenceToFirestore/AgroSmart_V5_Pres
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 & 3 — F1.2, F3.1, F3.3)
 DATA DE CRIACAO: 2026-02-18 06:30
-ULTIMA ATT: 2026-12-07T19:00:00Z (UTC)
-VERSAO: v5.29.0 (PRES-01: nova tentativa da transacao em disputa do Firestore)
+ULTIMA ATT: 2026-12-08T02:00:00Z (UTC)
+VERSAO: v5.29.1 (FW-09: texto do historico do boot pos-OTA com acentos)
 =====================================================================================
 PROPÓSITO ARQUITETURAL:
 Função AWS Lambda acionada pela IoT Rule `AgroSmart_V5_PresenceToFirestore` sempre que
 uma estação ESP32 publica no tópico MQTT `agrosmart/v5/+/presence`.
+
+CHANGELOG v5.29.1 (2026-12-08) - FW-09:
+- Dois textos do historico do OTA estavam sem acentos: "Self-Test aprovado apos observacao de
+  estabilidade" e "Firmware vX iniciou; observacao de estabilidade em andamento". Agora com
+  "após" e "observação". So o texto muda; o documento `history/ota-boot-{cmd}` e a logica sao os mesmos
+  (o `transaction.set` com o mesmo id regrava a mensagem identica numa repeticao).
 
 CHANGELOG v5.29.0 (2026-12-07) - PRES-01:
 - Caso real: 4 erros em 7 dias (01/12, 05/12, 06/12, 07/12 15:40:50Z), todos
@@ -141,7 +147,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "PresenceToFirestore",
-        "fw_backend": "v5.29.0",
+        "fw_backend": "v5.29.1",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -560,7 +566,7 @@ def _apply_presence_and_ota_audit_transactional(
                             "status": "started",
                             "result": "pending",
                             "reason": "ota_observing",
-                            "message": f"Firmware v{reported_fw} iniciou; observacao de estabilidade em andamento",
+                            "message": f"Firmware v{reported_fw} iniciou; observação de estabilidade em andamento",
                             "timestamp": now_server,
                             "updated_at": now_server,
                             "details": {
@@ -729,7 +735,7 @@ def _apply_presence_and_ota_audit_transactional(
                 history_ref = doc_ref.collection("history").document(f"ota-boot-{cmd_id}")
                 msg = (
                     f"Boot confirmado no novo firmware v{reported_fw} "
-                    f"(Self-Test aprovado apos observacao de estabilidade)"
+                    f"(Self-Test aprovado após observação de estabilidade)"
                 )
                 transaction.set(
                     history_ref,

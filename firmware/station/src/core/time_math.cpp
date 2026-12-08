@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/core/time_math.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-14 UTC
+ * REVISÃO: 2026-12-08 UTC (v5.30.5: backoffOnFailQuiet, sem log)
+ * REVISÃO ANTERIOR: 2026-11-14 UTC
  * PROPÓSITO: Implementação do Backoff Exponencial com Jitter (75% a 125%).
  * ===================================================================================
  */
@@ -29,10 +30,17 @@ bool backoffCanTry(const BackoffState& b) {
   return timeReached(msNow(), b.nextTryMs);
 }
 
-void backoffOnFail(BackoffState& b, uint32_t baseMs, uint32_t maxMs) {
+// v5.30.5 (FW-LOG-3): mesma conta do backoffOnFail, sem a linha de log (quem chama resume o log
+// de quedas longas com core/log_gate.h). Devolve a espera escolhida.
+uint32_t backoffOnFailQuiet(BackoffState& b, uint32_t baseMs, uint32_t maxMs) {
   uint32_t d = backoffDelay(baseMs, maxMs, b.attempt);
   b.attempt++;
   b.nextTryMs = msNow() + d;
+  return d;
+}
+
+void backoffOnFail(BackoffState& b, uint32_t baseMs, uint32_t maxMs) {
+  uint32_t d = backoffOnFailQuiet(b, baseMs, maxMs);
   LOGW("[BACKOFF] próxima tentativa em %lums (attempt=%lu)",
        static_cast<unsigned long>(d), static_cast<unsigned long>(b.attempt));
 }

@@ -14,6 +14,29 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.30.5] — 2026-12-08
+
+### Fixed
+- Firmware: right after the router comes back, the endpoint's DNS is checked before opening the
+  MQTT session; while DNS is not ready the station waits with a warning instead of logging a
+  failed connection (and does not consume a session number).
+- Firmware: waiting for Wi-Fi during an OTA no longer consumes a download attempt; the OTA
+  deadline remains the real limit.
+- Cloud (presence Lambda): OTA history messages are now properly accented in Portuguese.
+
+### Changed
+- Firmware: long network outages are logged in summary form (the first three radio restarts one
+  by one, then one summary line every 5 minutes; the "no MQTT session" warning every 30 s for two
+  minutes, then every 5 minutes). Recovery behaviour is unchanged.
+
+### Added
+- Cloud: an alarm when the IoT rule fails to store telemetry in DynamoDB, an end-to-end alarm
+  test, and an idempotent tool that re-inserts only the readings missing from the table
+  (conditional writes; never overwrites).
+
+### Tests
+- Firmware host tests for the log summarising rule (19 checks, 5 mutants killed).
+
 ## [fw 5.30.4 + web 5.65.0] — 2026-12-08
 
 ### Added
