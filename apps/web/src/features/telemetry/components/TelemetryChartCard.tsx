@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T00:45:00-03:00
- * VERSÃO: v5.67.0 (pressão do ar com eixo próprio); v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
+ * VERSÃO: v5.67.1 (rótulos do eixo da pressão sem repetição); v5.67.0 (pressão do ar com eixo próprio); v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
  * PROPÓSITO: Gráfico analítico multi-série renderizado em HTML5 Canvas via Apache ECharts.
  * CHANGELOG:
  * - v5.67.0: (SENS-01) série "Pressão do Ar" (hPa). Só aparece quando o período tem pressão
@@ -88,6 +88,16 @@ export const CHART_SERIES_COLORS = {
   uv: AgroColors.sensorUv,
   pressure: AgroColors.sensorPressure,
 } as const;
+
+/**
+ * v5.67.1: rótulo do eixo da pressão. Arredondar para inteiro repetia o número em passos de
+ * 0,5 hPa ("1012, 1012, 1011, 1011"); agora mostra a casa decimal só quando existe.
+ */
+export function formatPressureAxis(v: number): string {
+  if (!Number.isFinite(v)) return '';
+  const r = Math.round(v * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
 
 const SENSOR_SERIES: SensorSeriesConfig[] = [
   {
@@ -488,7 +498,7 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
             color: CHART_SERIES_COLORS.pressure,
             fontSize: 11,
             fontWeight: 'bold' as const,
-            formatter: (v: number) => `${Math.round(v)}`,
+            formatter: formatPressureAxis,
           },
         },
       ],

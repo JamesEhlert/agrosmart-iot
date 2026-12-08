@@ -43,6 +43,8 @@
 :where(.dark) .bg-red-50\/70{background-color:rgb(57 19 19 / 0.7)}
 :where(.dark) .bg-red-500\/20{background-color:rgb(237 45 45 / 0.2)}
 :where(.dark) .bg-red-600{background-color:rgb(204 33 33)}
+:where(.dark) .bg-rose-100{background-color:rgb(57 19 22)}
+:where(.dark) .bg-rose-50\/70{background-color:rgb(57 19 22 / 0.7)}
 :where(.dark) .bg-sky-100{background-color:rgb(28 37 48)}
 :where(.dark) .bg-sky-50{background-color:rgb(28 37 48)}
 :where(.dark) .bg-sky-50\/70{background-color:rgb(28 37 48 / 0.7)}
@@ -86,6 +88,7 @@
 :where(.dark) .border-red-200{border-color:rgb(104 39 39)}
 :where(.dark) .border-red-200\/60{border-color:rgb(104 39 39 / 0.6)}
 :where(.dark) .border-red-300{border-color:rgb(104 39 39)}
+:where(.dark) .border-rose-200\/70{border-color:rgb(104 39 47 / 0.7)}
 :where(.dark) .border-sky-200\/60{border-color:rgb(39 81 104 / 0.6)}
 :where(.dark) .border-sky-300{border-color:rgb(43 130 171)}
 :where(.dark) .border-slate-200{border-color:rgb(38 49 61)}

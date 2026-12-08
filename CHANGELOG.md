@@ -15,7 +15,16 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
-## [web 5.67.0] — 2026-12-08
+## [web 5.67.1] — 2026-12-08
+
+### Changed
+- Readings history (list, cards and table) shows barometric pressure instead of light for readings
+  that have a barometer; older readings keep showing light. Light stays in the CSV and charts.
+
+### Fixed
+- The pressure chart axis no longer repeats labels (it rounded 0.5 hPa ticks to integers).
+
+
 
 ### Added
 - Barometric pressure card (BMP280, firmware 5.31.0+) in place of the light card when the station has

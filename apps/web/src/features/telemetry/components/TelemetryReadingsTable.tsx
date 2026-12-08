@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T21:30:00Z (UTC)
- * VERSÃO: v5.58.0 (MOB-06: lista compacta, padrão no celular); v5.40.1
+ * VERSÃO: v5.67.1 (pressão do ar no lugar da luz quando a leitura tem barômetro); v5.58.0 (MOB-06: lista compacta, padrão no celular); v5.40.1
  * PROPÓSITO: Histórico de leituras do DynamoDB com período (atalhos ou datas), páginas de
  *            50 (Anterior/Próxima com o cursor assinado `next_token`) e exportação CSV do
  *            período inteiro (titular e Demo), protegida contra CSV injection.
@@ -49,6 +49,7 @@ import {
   Gauge,
 } from 'lucide-react';
 import { AgroColors } from '../../../shared/theme/agroColors';
+import { stationHasBarometer } from './SensorSummaryGrid';
 import { DeviceModel } from '../../devices/model/device.types';
 import { fetchTelemetryHistory } from '../api/telemetryApi';
 import { TelemetryModel } from '../model/telemetry.types';
@@ -207,6 +208,8 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
 
   const current = pages[pageIndex];
   const pageItems = current?.items ?? [];
+  // v5.67.1: com barômetro na página, a coluna da tabela mostra a pressão no lugar da luz.
+  const pageHasPressure = pageItems.some((it) => stationHasBarometer(it));
   const firstNumber = pageIndex * READINGS_PAGE_SIZE + 1;
   const hasNext = Boolean(current?.nextToken);
   const interval = typicalIntervalMs(pages[0]?.items ?? []);
@@ -543,7 +546,11 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                         <CompactValue icon={<Thermometer className="w-3.5 h-3.5 text-warning" />} label="Temperatura do ar" value={item.ahtOk ? `${item.airTemp.toFixed(1)}°C` : 'Erro'} bad={!item.ahtOk} />
                         <CompactValue icon={<Droplets className="w-3.5 h-3.5 text-sky-600" />} label="Umidade do ar" value={item.ahtOk ? `${item.airHumidity.toFixed(0)}%` : 'Erro'} bad={!item.ahtOk} />
                         <CompactValue icon={<Sprout className="w-3.5 h-3.5 text-amber-800" />} label="Umidade do solo" value={item.soilFault ? 'Falha' : `${item.soilMoisture.toFixed(0)}%`} bad={item.soilFault} />
-                        <CompactValue icon={<Sun className="w-3.5 h-3.5 text-amber-600" />} label="Luz" value={`${item.lightLevel.toFixed(0)}%`} />
+                        {stationHasBarometer(item) ? (
+                          <CompactValue icon={<Gauge className="w-3.5 h-3.5" style={{ color: AgroColors.sensorPressure }} />} label="Pressão do ar" value={formatPressureCell(item.pressureHpa)} bad={item.pressureHpa === null || item.pressureHpa === undefined} />
+                        ) : (
+                          <CompactValue icon={<Sun className="w-3.5 h-3.5 text-amber-600" />} label="Luz" value={`${item.lightLevel.toFixed(0)}%`} />
+                        )}
                         <CompactValue icon={<Sparkles className="w-3.5 h-3.5 text-purple-600" />} label="Índice UV" value={`UV ${item.uvIndex.toFixed(1)}`} />
                         <CompactValue
                           icon={item.rainDetected ? <CloudRain className="w-3.5 h-3.5 text-info" /> : <Cloud className="w-3.5 h-3.5 text-ink-muted" />}
@@ -663,19 +670,35 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                     </div>
                   </div>
 
-                  <div className="px-2.5 py-2 sm:p-2.5 rounded-xl bg-yellow-50/70 border border-yellow-200/70 flex items-center gap-2.5">
-                    <div className="hidden sm:block p-2 rounded-lg bg-yellow-100 text-amber-600">
-                      <Sun className="w-4 h-4" />
+                  {stationHasBarometer(item) ? (
+                    <div className="px-2.5 py-2 sm:p-2.5 rounded-xl bg-rose-50/70 border border-rose-200/70 flex items-center gap-2.5">
+                      <div className="hidden sm:block p-2 rounded-lg bg-rose-100" style={{ color: AgroColors.sensorPressure }}>
+                        <Gauge className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-bold uppercase text-ink-muted block">
+                          Pressão do ar
+                        </span>
+                        <span className="text-sm font-extrabold text-ink tabular-nums">
+                          {formatPressureCell(item.pressureHpa)}
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[11px] font-bold uppercase text-ink-muted block">
-                        Luz Solar
-                      </span>
-                      <span className="text-sm font-extrabold text-ink">
-                        {item.lightLevel.toFixed(0)}%
-                      </span>
+                  ) : (
+                    <div className="px-2.5 py-2 sm:p-2.5 rounded-xl bg-yellow-50/70 border border-yellow-200/70 flex items-center gap-2.5">
+                      <div className="hidden sm:block p-2 rounded-lg bg-yellow-100 text-amber-600">
+                        <Sun className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-bold uppercase text-ink-muted block">
+                          Luz Solar
+                        </span>
+                        <span className="text-sm font-extrabold text-ink">
+                          {item.lightLevel.toFixed(0)}%
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div className="px-2.5 py-2 sm:p-2.5 rounded-xl bg-purple-50/70 border border-purple-200/60 flex items-center gap-2.5">
                     <div className="hidden sm:block p-2 rounded-lg bg-purple-100 text-[#8E24AA]">
@@ -741,7 +764,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                   <th className="py-3.5 px-4" title="Temperatura do ar (sensor AHT)">Temp. Ar</th>
                   <th className="py-3.5 px-4">Umid. Ar</th>
                   <th className="py-3.5 px-4">Umid. Solo</th>
-                  <th className="py-3.5 px-4">Luz</th>
+                  <th className="py-3.5 px-4">{pageHasPressure ? 'Pressão' : 'Luz'}</th>
                   <th className="py-3.5 px-4">Índice UV</th>
                   <th className="py-3.5 px-4">Chuva</th>
                   <th className="py-3.5 px-4">Firmware</th>
@@ -770,9 +793,19 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                     <td className="py-3.5 px-4 whitespace-nowrap font-extrabold text-[#6D4C41]">
                       {item.soilFault ? 'FALHA' : `${item.soilMoisture.toFixed(0)}%`}
                     </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap font-bold text-amber-700">
-                      {item.lightLevel.toFixed(0)}%
-                    </td>
+                    {pageHasPressure ? (
+                      <td
+                        className="py-3.5 px-4 whitespace-nowrap font-bold tabular-nums"
+                        style={{ color: AgroColors.sensorPressure }}
+                        title={stationHasBarometer(item) ? undefined : 'Leitura sem barômetro (firmware anterior à 5.31.0); a luminosidade continua no CSV e nos gráficos'}
+                      >
+                        {formatPressureCell(item.pressureHpa)}
+                      </td>
+                    ) : (
+                      <td className="py-3.5 px-4 whitespace-nowrap font-bold text-amber-700">
+                        {item.lightLevel.toFixed(0)}%
+                      </td>
+                    )}
                     <td className="py-3.5 px-4 whitespace-nowrap font-bold text-[#8E24AA]">
                       UV {item.uvIndex.toFixed(1)}
                     </td>
@@ -838,6 +871,11 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
 }
 
 // ---------- v5.58.0 (MOB-06): lista compacta (regras em model/readingsView.ts) ----------
+/** v5.67.1: pressão do histórico com 1 casa ("1010.9 hPa"); sem leitura válida = "—". */
+export function formatPressureCell(p: number | null | undefined): string {
+  return p === null || p === undefined || !Number.isFinite(p) ? '—' : `${p.toFixed(1)} hPa`;
+}
+
 function CompactValue({ icon, label, value, bad, tone }: { icon: ReactNode; label: string; value: string; bad?: boolean; tone?: string }) {
   return (
     <div className="flex items-center gap-1 min-w-0" title={label}>

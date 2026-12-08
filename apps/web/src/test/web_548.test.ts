@@ -22,7 +22,8 @@ describe('WEB-548 última versão da V5', () => {
   });
   it('WEB-548-04 MOB-06 leituras compactas: ícones só a partir de sm', () => {
     const t = src('features/telemetry/components/TelemetryReadingsTable.tsx');
-    expect((t.match(/hidden sm:block p-2 rounded-lg/g) ?? []).length).toBe(6);
+    // 5.67.1: 7 no código (6 cartões na tela; pressão OU luz, conforme a leitura tem barômetro)
+    expect((t.match(/hidden sm:block p-2 rounded-lg/g) ?? []).length).toBe(7);
   });
   it('WEB-548-05 MOB-08 filtros da agenda ocupam a largura no celular', () => {
     const t = src('features/schedules/components/ScheduleList.tsx');
