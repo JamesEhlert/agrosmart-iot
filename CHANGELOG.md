@@ -14,6 +14,21 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [SendCommand 5.40.0] — 2026-12-08
+
+### Security
+- Command API: per-user request limit on `POST /command` (owner 30/min, guest 12/min per guest
+  session), stored as fixed 60 s windows in DynamoDB with conditional updates (atomic under
+  concurrency, TTL cleanup). Turning the valve OFF is only refused in an obvious flood (3x the limit).
+- Command API: at most 6 configuration changes per station per minute.
+- Rejections return HTTP 429 with `reason`, `retry_after_sec` and `Retry-After`, before any
+  database write or MQTT publish. If DynamoDB fails, a per-container in-memory limiter takes over.
+- Guest account: resolved only by its configured UID; the legacy lookup by e-mail address was removed.
+
+### Tests
+- 17 new backend tests (limits, windows, OFF allowance, guest sessions, in-memory fallback,
+  rejection before any database access, guest account resolution); 8 mutants killed.
+
 ## [fw 5.30.6] — 2026-12-08
 
 ### Changed

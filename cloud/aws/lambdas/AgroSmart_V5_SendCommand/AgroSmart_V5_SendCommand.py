@@ -4,9 +4,28 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-07T18:00:00Z (UTC)
-VERSAO: v5.39.0 — OTA só para estação pronta (online e estável há 30 s)
+ULTIMA ATUALIZACAO: 2026-12-08T05:00:00Z (UTC)
+VERSAO: v5.40.0 — limite de pedidos por usuário e de ajustes por estação; Demo só por UID
 =====================================================================================
+CHANGELOG v5.40.0 (2026-12-08, backlog API-01 / API-04 / SC-01):
+- API-01: limite de pedidos `POST /command` POR USUÁRIO (antes só a vazão global do API Gateway).
+  Janela fixa de 60 s no DynamoDB `AgroSmart_RateLimit_V5` (chave `cmd_user:<sha256(uid)[:16]>:<minuto>`;
+  no Usuário Teste o sujeito é UID + sessão do passe, porque a conta Demo é uma só;
+  mesma técnica do resgate de passe: `UpdateItem` + `ConditionExpression`, atômico sob concorrência;
+  TTL `expires_at`). Titular: `USER_CMD_PER_MIN_OWNER` (30); Usuário Teste: `USER_CMD_PER_MIN_DEMO` (12).
+  DESLIGAR nunca é barrado pelo limite normal: só acima de `USER_OFF_FLOOD_FACTOR` (3) × o limite
+  (inundação; a válvula já recebeu dezenas de DESLIGAR). Conta só pedidos que passaram na validação.
+- API-04: teto de ajustes `action="config"` POR ESTAÇÃO: `DEVICE_CONFIG_PER_MIN` (6) por minuto
+  (chave `cfg_dev:<device_id>:<minuto>`). Em 08/12, 14 trocas do display pelo site em 90 s.
+- Recusa: HTTP 429 `reason=user_rate_limited|config_rate_limited`, `retry_after_sec` (até o próximo
+  minuto) e `Retry-After`, mensagem em português. Nada é gravado no Firestore nem publicado no MQTT.
+- Falha do DynamoDB: cai para um limitador em RAM por container (log WARN `cmd_rate_limit_fallback_ram`),
+  igual ao resgate de passe. Qualquer limite em 0 desliga a regra (sem novo deploy).
+- SC-01: sai o caminho legado que procurava a conta Demo pelo e-mail (`DEMO_PRIMARY_EMAIL`,
+  `get_user_by_email`). A conta Demo é resolvida só por `DEMO_AUTH_UID`; sem a variável, o resgate
+  responde "Conta de demonstração indisponível." e registra ERROR `demo_auth_uid_env_missing`
+  (uma vez por container). O deploy confere a variável antes de aplicar.
+- On/off, config, OTA, Demo, contrato MQTT e Firestore: inalterados.
 CHANGELOG v5.39.0 (2026-12-07, achado ACK-03/WEB-49 de 06/12):
 - Caso real: o 2º pedido de OTA de 06/12 foi publicado às 06:07:05.4Z e a estação caiu 0,6 s
   depois (LWT 06:07:06.0Z, reset manual). A sessão MQTT da placa é limpa: o pedido se perdeu,
@@ -215,7 +234,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.39.0",
+        "fw_backend": "v5.40.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -328,6 +347,14 @@ DEMO_ON_COOLDOWN_SEC = _env_int("DEMO_ON_COOLDOWN_SEC", 60, min_val=0)
 DEVICE_ON_BURST = _env_int("DEVICE_ON_BURST", 6, min_val=0, max_val=60)
 DEVICE_ON_REFILL_SEC = _env_int("DEVICE_ON_REFILL_SEC", 30, min_val=5, max_val=3600)
 DEVICE_GUARD_MAX_SKEW_MS = 60_000
+
+# v5.40.0 (API-01 / API-04): limites em janela fixa de 60 s no DynamoDB. 0 desliga a regra.
+USER_CMD_PER_MIN_OWNER = _env_int("USER_CMD_PER_MIN_OWNER", 30, min_val=0, max_val=600)
+USER_CMD_PER_MIN_DEMO = _env_int("USER_CMD_PER_MIN_DEMO", 12, min_val=0, max_val=600)
+USER_OFF_FLOOD_FACTOR = _env_int("USER_OFF_FLOOD_FACTOR", 3, min_val=1, max_val=20)
+DEVICE_CONFIG_PER_MIN = _env_int("DEVICE_CONFIG_PER_MIN", 6, min_val=0, max_val=120)
+CMD_RATE_WINDOW_SEC = 60
+MAX_TRACKED_RATE_KEYS = 2000
 DEMO_MAX_ON_SECONDS_PER_SESSION = _env_int("DEMO_MAX_ON_SECONDS_PER_SESSION", 1800, min_val=1)
 MIN_DEMO_PASS_MINUTES = 5
 DEMO_MAX_PASS_MINUTES = _env_int(
@@ -386,7 +413,7 @@ DEMO_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 DEMO_AUTH_UID_RE = re.compile(r"^[A-Za-z0-9]{1,128}$")
 _DEMO_AUTH_UID_RAW = os.getenv("DEMO_AUTH_UID", "").strip()
 DEMO_AUTH_UID = _DEMO_AUTH_UID_RAW if DEMO_AUTH_UID_RE.match(_DEMO_AUTH_UID_RAW) else ""
-DEMO_PRIMARY_EMAIL = os.getenv("DEMO_PRIMARY_EMAIL", "demo@agrosmart.com").strip() or "demo@agrosmart.com"
+# v5.40.0 (SC-01): sem DEMO_PRIMARY_EMAIL; a conta Demo é resolvida só pelo UID.
 
 _GENERIC_CLAIM_DENIED_MSG = "Código de convite inválido, expirado ou já utilizado."
 _GENERIC_DEMO_UNAVAILABLE_MSG = "Conta de demonstração indisponível."
@@ -489,6 +516,8 @@ _demo_auth_uid_env_warned: bool = False
 
 # Fallback local em RAM (janela deslizante de 60 s do rate limit de IP) usado só se o DynamoDB falhar
 _ip_claim_attempt_tracker: Dict[str, List[float]] = {}
+# v5.40.0: contador em RAM (por container) usado só se o DynamoDB falhar. Chave -> (janela, contagem)
+_ram_rate_windows: Dict[str, Tuple[int, int]] = {}
 
 
 # =====================================================================================
@@ -930,6 +959,121 @@ def _consume_ip_claim_attempt(source_ip: str) -> bool:
             ip_hash=ip_hash,
         )
         return _consume_ram_ip_claim_attempt(ip_hash)
+
+
+def _rate_window(now_epoch: int) -> Tuple[int, int]:
+    """Janela fixa de `CMD_RATE_WINDOW_SEC`: devolve (número da janela, segundos até a próxima)."""
+    window = now_epoch // CMD_RATE_WINDOW_SEC
+    retry_after = CMD_RATE_WINDOW_SEC - (now_epoch % CMD_RATE_WINDOW_SEC)
+    return window, max(1, int(retry_after))
+
+
+def _hash_rate_subject(raw: str) -> str:
+    """Identificador estável e curto para a chave do limite (nunca grava o UID por inteiro)."""
+    return hashlib.sha256(str(raw).encode("utf-8")).hexdigest()[:16]
+
+
+def _consume_ram_rate_window(rl_key: str, window: int, max_count: int) -> bool:
+    """Plano B em RAM (por container) para `_consume_rate_window` quando o DynamoDB falha."""
+    if len(_ram_rate_windows) >= MAX_TRACKED_RATE_KEYS:
+        for k in [k for k, v in _ram_rate_windows.items() if v[0] < window]:
+            _ram_rate_windows.pop(k, None)
+        while len(_ram_rate_windows) >= MAX_TRACKED_RATE_KEYS:
+            _ram_rate_windows.pop(next(iter(_ram_rate_windows)), None)
+    w, n = _ram_rate_windows.get(rl_key, (window, 0))
+    if w != window:
+        n = 0
+    if n >= max_count:
+        _ram_rate_windows[rl_key] = (window, n)
+        return False
+    _ram_rate_windows[rl_key] = (window, n + 1)
+    return True
+
+
+def _consume_rate_window(prefix: str, subject: str, max_count: int, now_epoch: int) -> Tuple[bool, int]:
+    """
+    v5.40.0 (API-01 / API-04): consome 1 unidade da janela de 60 s de `prefix:subject`.
+      - `UpdateItem` com `ConditionExpression` (atômico sob concorrência), TTL `expires_at`;
+      - `ConditionalCheckFailedException` -> (False, segundos até a próxima janela);
+      - outro erro do DynamoDB (ou tabela não configurada) -> limitador em RAM, log WARN.
+    `max_count <= 0` desliga (sempre permite, sem tocar no DynamoDB).
+    """
+    window, retry_after = _rate_window(now_epoch)
+    if max_count <= 0:
+        return True, retry_after
+    rl_key = f"{prefix}:{subject}:{window}"
+    if not RATE_LIMIT_TABLE:
+        _log("WARN", "cmd_rate_limit_fallback_ram", reason="rate_limit_table_unconfigured", kind=prefix)
+        return _consume_ram_rate_window(rl_key, window, max_count), retry_after
+    ttl_epoch = (window + 2) * CMD_RATE_WINDOW_SEC
+    try:
+        ddb_client.update_item(
+            TableName=RATE_LIMIT_TABLE,
+            Key={"rl_key": {"S": rl_key}},
+            UpdateExpression=(
+                "ADD attempt_count :one "
+                "SET expires_at = if_not_exists(expires_at, :exp), last_attempt_epoch = :now"
+            ),
+            ConditionExpression="attribute_not_exists(attempt_count) OR attempt_count < :max",
+            ExpressionAttributeValues={
+                ":one": {"N": "1"},
+                ":max": {"N": str(int(max_count))},
+                ":exp": {"N": str(ttl_epoch)},
+                ":now": {"N": str(int(now_epoch))},
+            },
+        )
+        return True, retry_after
+    except ClientError as exc:
+        err_code = exc.response.get("Error", {}).get("Code", "") if hasattr(exc, "response") else ""
+        if err_code == "ConditionalCheckFailedException":
+            return False, retry_after
+        _log("WARN", "cmd_rate_limit_fallback_ram", reason="dynamodb_client_error",
+             error_code=err_code or "unknown", kind=prefix)
+        return _consume_ram_rate_window(rl_key, window, max_count), retry_after
+    except Exception as exc:
+        _log("WARN", "cmd_rate_limit_fallback_ram", reason="dynamodb_unexpected_error",
+             error_type=type(exc).__name__, kind=prefix)
+        return _consume_ram_rate_window(rl_key, window, max_count), retry_after
+
+
+def _user_command_limit(action: str, is_demo: bool) -> int:
+    """Teto da janela para este pedido. DESLIGAR só é barrado em inundação (fator × limite)."""
+    base = USER_CMD_PER_MIN_DEMO if is_demo else USER_CMD_PER_MIN_OWNER
+    if base <= 0:
+        return 0
+    if action == "off":
+        return base * USER_OFF_FLOOD_FACTOR
+    return base
+
+
+def _check_command_rate_limits(
+    user_id: str,
+    device_id: str,
+    action: str,
+    is_demo: bool,
+    now_epoch: Optional[int] = None,
+) -> Optional[Tuple[str, int]]:
+    """
+    v5.40.0: aplica API-01 (por usuário) e API-04 (`config` por estação), nesta ordem.
+    Devolve None se pode seguir, ou (reason, retry_after_sec) para responder HTTP 429.
+    """
+    now_epoch = int(time.time()) if now_epoch is None else int(now_epoch)
+    user_max = _user_command_limit(action, is_demo)
+    ok, retry_after = _consume_rate_window("cmd_user", _hash_rate_subject(user_id), user_max, now_epoch)
+    if not ok:
+        return "user_rate_limited", retry_after
+    if action == "config":
+        ok, retry_after = _consume_rate_window("cfg_dev", device_id, DEVICE_CONFIG_PER_MIN, now_epoch)
+        if not ok:
+            return "config_rate_limited", retry_after
+    return None
+
+
+def _rate_limited_message(reason: str, retry_sec: int, is_demo: bool) -> str:
+    if reason == "config_rate_limited":
+        return (f"Muitos ajustes seguidos nesta estação. Aguarde {retry_sec} s para o próximo ajuste.")
+    prefix = "Modo Usuário Teste: " if is_demo else ""
+    return f"{prefix}Muitos pedidos em pouco tempo. Aguarde {retry_sec} s e tente de novo."
 
 
 def parse_json_body(event: dict[str, Any]) -> dict[str, Any]:
@@ -1596,8 +1740,8 @@ def _resolve_demo_uid_only() -> str:
     Firestore antes de validar o código de convite (Fase 1C):
       - Se `DEMO_AUTH_UID` estiver presente e válida (`^[A-Za-z0-9]{1,128}$`), consulta
         apenas `fb_auth.get_user(uid)` (nunca `get_user_by_email`);
-      - Caso contrário, usa fallback por `DEMO_PRIMARY_EMAIL` emitindo o aviso
-        `WARN demo_auth_uid_env_missing` uma única vez por container (sem PII).
+      - v5.40.0 (SC-01): sem `DEMO_AUTH_UID` válida não há mais busca por e-mail; registra
+        `ERROR demo_auth_uid_env_missing` uma única vez por container (sem PII) e recusa.
     Nunca inclui endereços de e-mail em mensagens de erro ou exceções.
     """
     global _cached_demo_account_uid, _demo_auth_uid_env_warned
@@ -1628,39 +1772,12 @@ def _resolve_demo_uid_only() -> str:
 
         raise RuntimeError(_GENERIC_DEMO_UNAVAILABLE_MSG)
 
-    # Fallback legado por e-mail quando DEMO_AUTH_UID está ausente ou inválida (aviso único por container)
+    # v5.40.0 (SC-01): sem caminho legado por e-mail. Sem DEMO_AUTH_UID válida, a conta Demo fica
+    # indisponível (erro registrado uma vez por container, sem PII) até a variável ser configurada.
     if not _demo_auth_uid_env_warned:
         _demo_auth_uid_env_warned = True
-        _log(
-            "WARN",
-            "demo_auth_uid_env_missing",
-            fallback="email_lookup",
-        )
-
-    demo_uid = _cached_demo_account_uid
-    if demo_uid and fb_auth is not None:
-        try:
-            cached_rec = fb_auth.get_user(demo_uid)
-            if not cached_rec or getattr(cached_rec, "disabled", False):
-                _cached_demo_account_uid = None
-                demo_uid = None
-        except Exception:
-            _cached_demo_account_uid = None
-            demo_uid = None
-
-    if not demo_uid and fb_auth is not None:
-        try:
-            user_record = fb_auth.get_user_by_email(DEMO_PRIMARY_EMAIL)
-            if user_record and getattr(user_record, "uid", None) and not getattr(user_record, "disabled", False):
-                demo_uid = str(user_record.uid).strip()
-                _cached_demo_account_uid = demo_uid
-        except Exception as auth_lookup_err:
-            _log("WARN", "demo_auth_lookup_failed", error_type=type(auth_lookup_err).__name__)
-
-    if not demo_uid:
-        raise RuntimeError(_GENERIC_DEMO_UNAVAILABLE_MSG)
-
-    return demo_uid
+        _log("ERROR", "demo_auth_uid_env_missing", action="configure_DEMO_AUTH_UID")
+    raise RuntimeError(_GENERIC_DEMO_UNAVAILABLE_MSG)
 
 
 def _sync_demo_user_profile_after_claim(db: Any, demo_uid: str, device_id: str) -> None:
@@ -3499,6 +3616,34 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
 
         if (REQUIRE_AUTH or ENFORCE_DEVICE_OWNERSHIP) and not user_id:
             return build_response(401, {"message": "Unauthorized"}, event)
+
+        # v5.40.0 (API-01 / API-04): limite por usuário e de ajustes por estação, ANTES de
+        # qualquer leitura/escrita no Firestore ou publicação MQTT.
+        if user_id:
+            # Usuário Teste: a conta Demo é uma só; o limite vale por sessão (passe) de convidado.
+            rate_subject = f"{user_id}:{caller_demo_sid}" if caller_is_demo_jwt else str(user_id)
+            limited = _check_command_rate_limits(rate_subject, device_id, action, caller_is_demo_jwt)
+            if limited is not None:
+                limit_reason, retry_sec = limited
+                _log(
+                    "WARN",
+                    limit_reason,
+                    device_id=device_id,
+                    action=action,
+                    is_demo=caller_is_demo_jwt,
+                    user_hash=_hash_rate_subject(rate_subject)[:8],
+                    retry_after=retry_sec,
+                )
+                return build_response(
+                    429,
+                    {
+                        "message": _rate_limited_message(limit_reason, retry_sec, caller_is_demo_jwt),
+                        "reason": limit_reason,
+                        "retry_after_sec": retry_sec,
+                    },
+                    event,
+                    extra_headers={"Retry-After": str(retry_sec)},
+                )
 
         ota_meta_for_firestore: Optional[dict[str, Any]] = None
         config_meta_for_firestore: Optional[dict[str, Any]] = None
