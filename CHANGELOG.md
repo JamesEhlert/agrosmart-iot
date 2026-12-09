@@ -16,6 +16,14 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.2.1] — 2026-12-09
+
+### Security
+- Dependabot reported 8 advisories (1 critical, 7 high) in `websocket-driver` 0.7.5, a transitive
+  dependency of the Firebase SDK (`@firebase/database` → `faye-websocket`). The web app does not use the
+  Realtime Database and the package only runs on Node.js, so it is not in the browser bundle; it is
+  pinned to 0.8.3 anyway through `overrides` (`npm audit`: 0 vulnerabilities).
+
 ## [repo 1.2.0] — 2026-12-09
 
 ### Added
