@@ -5,6 +5,7 @@
 [![Cloud functions](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/lambdas.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/lambdas.yml)
 [![Firestore rules](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/firestore-rules.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/firestore-rules.yml)
 [![Secret scan](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml)
+[![Docs](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml)
 
 **Sistema de irrigação inteligente de ponta a ponta**: estação ESP32 em campo, back-end serverless na AWS IoT, Firebase e painel web em React, construído com foco em segurança e testado do microcontrolador ao navegador.
 
@@ -16,7 +17,7 @@
 1. **Veja funcionando:** abra a [página do projeto](https://agrosmart-v5.web.app/sobre). Um passe de convidado permite operar a estação real (temporário e revogável).
 2. **Rode os testes você mesmo:** cada parte do sistema tem uma suíte de testes de um comando só — veja [Rodar na sua máquina](#rodar-na-sua-máquina). Os selos acima rodam os mesmos comandos a cada versão.
 3. **Entenda as decisões:** [arquitetura](docs/architecture.md), [modelo de segurança](docs/security.md), [estratégia de testes](docs/testing.md) e os [registros de decisão](docs/adr/) (em inglês).
-4. **Veja as regras:** a [especificação do sistema](docs/especificacao/) — regras de negócio, papéis e permissões, modelo de dados e glossário, cada regra ligada ao código e ao teste que a prova.
+4. **Veja as regras e os contratos:** a [especificação do sistema](docs/especificacao/) — regras de negócio, papéis e permissões, modelo de dados e glossário, cada regra ligada ao código e ao teste que a prova — e os [contratos da API](docs/contratos/) (OpenAPI + AsyncAPI), conferidos contra o código no CI.
 
 ## O que faz
 - Mede temperatura e umidade do ar (AHT20), **pressão atmosférica** (BMP280), umidade do solo, luz, UV e chuva em tempo real.

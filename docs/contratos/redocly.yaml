@@ -1,0 +1,3 @@
+# Regras do Redocly para o openapi.yaml: o conjunto recomendado, sem excecoes.
+extends:
+  - recommended

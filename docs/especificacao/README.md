@@ -11,9 +11,11 @@ a prova.
 | [Modelo de dados](modelo-de-dados.md) | Coleções, tabelas, campos, ciclo de vida dos comandos, retenção. |
 | [Glossário](glossario.md) | O significado dos termos usados no projeto. |
 
-Próximos documentos (planejados): contratos legíveis por máquina da API REST (OpenAPI) e das
-mensagens MQTT (AsyncAPI), validados no CI; modos de falha e reação do sistema (FMEA) com runbooks;
-visão de arquitetura no modelo arc42 com diagramas C4.
+Contratos legíveis por máquina: [API REST (OpenAPI) e mensagens MQTT (AsyncAPI)](../contratos/),
+conferidos contra o código no CI.
+
+Próximos documentos (planejados): modos de falha e reação do sistema (FMEA) com runbooks; visão de
+arquitetura no modelo arc42 com diagramas C4.
 
 **Convenções**
 - Documentação em português; nomes de código, campos e tópicos ficam como estão no código.

@@ -1,0 +1,251 @@
+asyncapi: 3.0.0
+info:
+  title: AgroSmart V5 — Mensagens MQTT da estação
+  version: 5.31.0
+  description: |
+    Contrato das mensagens entre a **estação** (ESP32) e a nuvem, pelo AWS IoT Core. Este documento
+    descreve a estação: o que ela **envia** e o que ela **recebe**.
+
+    - Cada estação usa o próprio certificado X.509 (TLS mútuo) e uma política que só libera os
+      tópicos dela ([ADR 0001](../adr/0001-mqtt-mutual-tls-per-station.md)).
+    - Todos os tópicos começam com `agrosmart/v5/{device_id}/`.
+    - Comandos são idempotentes pelo `command_id` e vencem em `expires_at`; confirmações são
+      duráveis e só saem da fila da estação com o recibo
+      ([ADR 0002](../adr/0002-idempotent-commands-with-durable-ack.md)).
+    - Regras citadas (`RN-xxx`): [regras de negócio](../especificacao/regras-de-negocio.md).
+
+    Este arquivo é conferido contra o código no CI (`verificar_contratos.mjs`).
+  license:
+    name: Todos os direitos reservados
+    url: https://github.com/JamesEhlert/agrosmart-iot/blob/main/LICENSE
+defaultContentType: application/json
+
+servers:
+  awsIot:
+    host: '{iotEndpoint}:8883'
+    protocol: mqtt
+    protocolVersion: 3.1.1
+    description: AWS IoT Core, região us-east-2 (o endereço real não é publicado).
+    variables:
+      iotEndpoint:
+        default: YOUR_IOT_ENDPOINT.iot.us-east-2.amazonaws.com
+    security:
+      - $ref: '#/components/securitySchemes/certificadoDaEstacao'
+
+channels:
+  telemetria:
+    address: agrosmart/v5/{device_id}/telemetry
+    description: |
+      Leitura periódica (padrão 30 s, ajustável de 10 s a 1 h). Uma regra do IoT Core grava cada
+      mensagem no DynamoDB. Sem internet, as leituras ficam na fila do cartão e são reenviadas depois,
+      na ordem, com o mesmo `telemetry_seq` (nada perdido, nada repetido).
+    parameters:
+      device_id: { $ref: '#/components/parameters/device_id' }
+    messages:
+      leitura: { $ref: '#/components/messages/Leitura' }
+  comando:
+    address: agrosmart/v5/{device_id}/command
+    description: Comandos publicados pela Lambda SendCommand ou pelo agendador. A estação nunca publica aqui.
+    parameters:
+      device_id: { $ref: '#/components/parameters/device_id' }
+    messages:
+      comando: { $ref: '#/components/messages/Comando' }
+  confirmacao:
+    address: agrosmart/v5/{device_id}/ack
+    description: O que a estação fez com um comando, ou um evento local (botão físico, guarda de segurança).
+    parameters:
+      device_id: { $ref: '#/components/parameters/device_id' }
+    messages:
+      confirmacao: { $ref: '#/components/messages/Confirmacao' }
+  recibo:
+    address: agrosmart/v5/{device_id}/ack_receipt
+    description: |
+      A nuvem avisa que gravou uma confirmação. Publicado pela Lambda AckToFirestore **depois** de
+      gravar no Firestore. Só então a estação libera a vaga daquela confirmação.
+    parameters:
+      device_id: { $ref: '#/components/parameters/device_id' }
+    messages:
+      recibo: { $ref: '#/components/messages/Recibo' }
+  presenca:
+    address: agrosmart/v5/{device_id}/presence
+    description: |
+      Online/offline. `online` ao conectar e a cada 5 min; `offline` como "última vontade" (LWT) do
+      MQTT quando a conexão cai, e antes de reiniciar para um OTA.
+    parameters:
+      device_id: { $ref: '#/components/parameters/device_id' }
+    messages:
+      presenca: { $ref: '#/components/messages/Presenca' }
+
+operations:
+  enviarTelemetria:
+    action: send
+    channel: { $ref: '#/channels/telemetria' }
+    summary: A estação publica uma leitura.
+  receberComando:
+    action: receive
+    channel: { $ref: '#/channels/comando' }
+    summary: A estação recebe um comando, confere validade, idempotência e limites, e executa.
+  enviarConfirmacao:
+    action: send
+    channel: { $ref: '#/channels/confirmacao' }
+    summary: A estação confirma o andamento de um comando ou relata um evento local.
+  receberRecibo:
+    action: receive
+    channel: { $ref: '#/channels/recibo' }
+    summary: A estação recebe o recibo e libera a confirmação da fila durável.
+  enviarPresenca:
+    action: send
+    channel: { $ref: '#/channels/presenca' }
+    summary: A estação informa se está online.
+
+components:
+  securitySchemes:
+    certificadoDaEstacao:
+      type: X509
+      description: Um certificado por estação, emitido pelo AWS IoT Core. Nunca versionado.
+
+  parameters:
+    device_id:
+      description: Identificador da estação (nome da *thing* no IoT Core).
+
+  messages:
+    Leitura:
+      name: leitura
+      title: Leitura dos sensores
+      payload: { $ref: '#/components/schemas/Leitura' }
+    Comando:
+      name: comando
+      title: Comando para a estação
+      payload: { $ref: '#/components/schemas/Comando' }
+    Confirmacao:
+      name: confirmacao
+      title: Confirmação (ACK)
+      payload: { $ref: '#/components/schemas/Confirmacao' }
+    Recibo:
+      name: recibo
+      title: Recibo da confirmação
+      payload: { $ref: '#/components/schemas/Recibo' }
+    Presenca:
+      name: presenca
+      title: Presença
+      payload: { $ref: '#/components/schemas/Presenca' }
+
+  schemas:
+    Leitura:
+      type: object
+      required: [device_id, timestamp, telemetry_seq, sensors, sys]
+      properties:
+        device_id: { type: string }
+        timestamp: { type: integer, description: 'Época Unix (s), do relógio da estação.' }
+        telemetry_seq: { type: integer, description: 'Contador sem buracos; base da prova de "nada perdido, nada repetido".' }
+        telemetry_id: { type: string }
+        sensors:
+          type: object
+          properties:
+            air_temp: { type: number, description: '°C, 2 casas.' }
+            air_humidity: { type: number, description: '%, 2 casas.' }
+            soil_moisture: { type: number, minimum: 0, maximum: 100 }
+            soil_raw: { type: integer, description: Leitura bruta do ADC. }
+            soil_fault: { type: boolean, description: Falha elétrica no sensor de solo (o agendador não irriga). }
+            light_level: { type: number }
+            rain_raw: { type: integer }
+            rain_pct: { type: number }
+            rain_detected: { type: boolean, description: 'Obrigatório para o agendador (ausente = leitura inválida, RN-023).' }
+            uv_index: { type: number }
+            pressure_hpa: { type: number, description: Só aparece com barômetro e leitura válida. }
+        sys:
+          type: object
+          description: |
+            Saúde da estação: `fw` (versão), `part` (partição), `schema` (versão deste formato; hoje 3),
+            `health` (`ok` ou `alert`) e contadores. Desde o formato 3, um contador de erro só aparece
+            quando é maior que zero (ausente = 0).
+          required: [fw, schema, health]
+          properties:
+            fw: { type: string }
+            part: { type: string }
+            schema: { type: integer, const: 3 }
+            health: { type: string, enum: [ok, alert] }
+          additionalProperties: true
+
+    Comando:
+      type: object
+      required: [device_id, action, command_id, issued_at, expires_at]
+      properties:
+        device_id: { type: string }
+        action: { type: string, enum: ['on', 'off', config, ota] }
+        command_id: { type: string, maxLength: 47 }
+        duration: { type: integer, minimum: 0, maximum: 900, description: Segundos (só `on`). A estação corta em 900 s de qualquer jeito (RN-002). }
+        origin: { type: string, examples: [manual, schedule] }
+        issued_at: { type: integer }
+        expires_at: { type: integer, description: Depois disso a estação recusa (RN-004). }
+        cancel_command_id: { type: string, description: 'Em `off`, o comando ativo que deve ser cancelado.' }
+        telemetry_interval_ms: { type: integer, minimum: 10000, maximum: 3600000 }
+        soil_raw_dry: { type: integer, minimum: 100, maximum: 4080 }
+        soil_raw_wet: { type: integer, minimum: 100, maximum: 4080 }
+        display_mode: { type: string, enum: ['on', 'off', default_on, default_off] }
+        display_minutes: { type: integer, minimum: 1, maximum: 120 }
+        btn_irrig_min: { type: integer, minimum: 1, maximum: 15 }
+        version: { type: string, description: OTA. }
+        ota_url: { type: string, description: 'OTA: link de download com validade curta (10 min). Nunca registrado em log.' }
+        sha256: { type: string, description: OTA. }
+        file_size: { type: integer, description: OTA. }
+        sig: { type: string, description: 'OTA: assinatura ECDSA P-256 da imagem (RN-082).' }
+        sig_alg: { type: string, description: OTA. }
+      description: O comando inteiro cabe em 2.400 bytes (limite do firmware para OTA).
+
+    Confirmacao:
+      type: object
+      required: [device_id, command_id, status]
+      properties:
+        ack_protocol: { type: integer, const: 1 }
+        event_id: { type: string, description: Identificador da confirmação; o recibo responde a ele e repetições são reconhecidas. }
+        device_id: { type: string }
+        command_id: { type: string }
+        status:
+          type: string
+          enum: [received, started, done, failed]
+          description: '`received` só no OTA (começou a baixar); `started` = válvula abriu; `done` = terminou; `failed` = recusado ou interrompido por segurança.'
+        action: { type: string }
+        duration: { type: integer }
+        ts: { type: ['integer', 'null'], description: 'Quando aconteceu (época Unix, s).' }
+        reason:
+          type: string
+          description: Motivo, principalmente em `done` e `failed`.
+          examples: [duration_elapsed, manual_off, superseded_by_off, rain_interlock, local_button_stop, failsafe_guard_timer, valve_task_stall, power_unstable, ota_in_progress, invalid_payload, execution_unknown_after_reset]
+        error: { type: string }
+        interrupted_cmd_id: { type: string, description: O LIGAR que foi interrompido por este DESLIGAR. }
+        taps: { type: integer, description: Rajada do botão da tela (quantas trocas). }
+        taps_span_s: { type: integer }
+        taps_ignored: { type: integer }
+        evidence: { type: string, enum: [controller_report, unknown_after_reset] }
+
+    Recibo:
+      type: object
+      required: [action, ack_protocol, device_id, command_id, event_id, disposition]
+      properties:
+        action: { type: string, const: ack_receipt }
+        ack_protocol: { type: integer, const: 1 }
+        device_id: { type: string }
+        command_id: { type: string }
+        event_id: { type: string }
+        disposition:
+          type: string
+          enum: [committed, duplicate, conflict_recorded]
+          description: '`committed` gravado agora; `duplicate` já estava gravado (repetição); `conflict_recorded` conflito com um estado final já gravado, registrado para auditoria.'
+
+    Presenca:
+      type: object
+      required: [device_id, state]
+      properties:
+        device_id: { type: string }
+        state: { type: string, enum: [online, offline] }
+        kind: { type: string, examples: [birth, heartbeat, lwt, ota_reboot], description: "`birth` ao conectar, `heartbeat` a cada 5 min, `lwt` queda da conexão, `ota_reboot` antes de reiniciar para o OTA." }
+        fw: { type: string }
+        part: { type: string }
+        uptime_ms: { type: integer }
+        boot_id: { type: string }
+        boot_count: { type: integer }
+        session_seq: { type: integer, description: Conta as sessões MQTT do boot; a nuvem descarta presença antiga fora de ordem. }
+        reset_reason: { type: string }
+        ota_pending_verify: { type: boolean }
+        epoch: { type: integer }

@@ -52,6 +52,14 @@ production build fails if the initial JavaScript exceeds 300 KB gzip or any page
   guest pass (current and replaced session), intruder and anonymous contexts (R01–R51), including
   the rule that only the owner may delete audit history.
 
+## Documentation as tested code
+- **API contracts** ([`docs/contratos/`](contratos/)): the OpenAPI file is linted with Redocly and
+  the AsyncAPI file with the official parser. A checker reads constants straight from the Lambdas and
+  the firmware (accepted actions, duration limits, ID patterns, setting ranges, telemetry query limits,
+  MQTT topics, receipt dispositions) and fails if the contract disagrees. It was itself tested with
+  deliberately wrong contracts.
+- **Links:** every internal link of every Markdown file, including `#anchors`, is checked.
+
 ## How strong are the tests? Mutation checks
 Before a release, the rules that matter are broken on purpose (a threshold moved, a comparison
 flipped, a branch removed) and the suite must fail. Recent examples:

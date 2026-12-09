@@ -16,6 +16,15 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.2.0] — 2026-12-09
+
+### Added
+- API contracts in `docs/contratos/`: OpenAPI 3.1 for the REST API and AsyncAPI 3.0 for the station's
+  MQTT messages.
+- A checker that reads constants from the Lambdas and the firmware and fails if the contracts disagree
+  (25 checks), plus an internal-link checker for all documentation.
+- New CI workflow **Docs** running both, with its badge in the README.
+
 ## [repo 1.1.0] — 2026-12-09
 
 ### Added

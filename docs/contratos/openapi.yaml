@@ -1,0 +1,465 @@
+openapi: 3.1.0
+info:
+  title: AgroSmart V5 — API REST
+  version: 5.40.0
+  summary: Comandos para a estação e leitura da telemetria.
+  description: |
+    API usada pelo site do AgroSmart. Fica no Amazon API Gateway (estágio `prod`) e chama duas
+    funções Lambda: **SendCommand** (`POST /command`, `POST /demo/claim`) e **GetTelemetry**
+    (`GET /telemetry`).
+
+    **Autenticação.** `/command` e `/telemetry` exigem `Authorization: Bearer <token do Firebase>`.
+    Um *Authorizer* confere o token antes da Lambda; a Lambda confere de novo se aquele usuário tem
+    direito àquela estação (contra IDOR/BOLA). `/demo/claim` não tem Authorizer: é a porta de entrada
+    do convidado e tem limites próprios (RN-051).
+
+    **Erros.** O corpo de erro sempre tem `message` (texto para a pessoa). Quando existe, `reason` é
+    um código estável para o programa e `retry_after_sec` diz quanto esperar. Erros internos nunca
+    trazem detalhes.
+
+    As regras citadas (`RN-xxx`) estão em
+    [regras de negócio](../especificacao/regras-de-negocio.md). Este arquivo é conferido contra o
+    código no CI (`verificar_contratos.mjs`).
+  license:
+    name: Todos os direitos reservados
+    url: https://github.com/JamesEhlert/agrosmart-iot/blob/main/LICENSE
+servers:
+  - url: https://{apiId}.execute-api.us-east-2.amazonaws.com/prod
+    description: Produção (o identificador real da API não é publicado).
+    variables:
+      apiId:
+        default: your-api-id
+        description: Identificador do API Gateway.
+tags:
+  - name: Comandos
+    description: Ações na estação (válvula, ajustes, OTA) e passes de convidado.
+  - name: Telemetria
+    description: Leituras dos sensores.
+  - name: Convidado
+    description: Resgate de passe temporário.
+security:
+  - firebaseIdToken: []
+
+paths:
+  /command:
+    post:
+      tags: [Comandos]
+      operationId: enviarComando
+      summary: Envia um comando para a estação ou gerencia o passe de convidado.
+      description: |
+        O campo `action` escolhe a operação:
+
+        | `action` | Quem | Efeito |
+        |---|---|---|
+        | `on` / `off` | titular e convidado | liga (com `duration`) ou desliga a válvula — RN-001 a RN-008 |
+        | `config` | titular | ajustes da estação — seção 7 das regras |
+        | `ota` | titular | instala a versão de firmware publicada — RN-080 a RN-082 |
+        | `generate_demo_pass` / `revoke_demo_pass` | titular | cria ou derruba o passe de convidado — RN-050 |
+
+        Um pedido aceito é **reservado no Firestore numa transação** e publicado no tópico MQTT
+        `agrosmart/v5/{device_id}/command` (veja o contrato MQTT). A resposta 200 significa
+        "publicado para a estação", não "executado": a execução chega depois, pela confirmação (ACK).
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Alternativa ao `command_id` no corpo para tornar o pedido idempotente (RN-003).
+          schema: { type: string, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/ComandoValvula'
+                - $ref: '#/components/schemas/ComandoConfig'
+                - $ref: '#/components/schemas/ComandoOta'
+                - $ref: '#/components/schemas/GerenciarPasse'
+              discriminator:
+                propertyName: action
+                mapping:
+                  'on': '#/components/schemas/ComandoValvula'
+                  'off': '#/components/schemas/ComandoValvula'
+                  config: '#/components/schemas/ComandoConfig'
+                  ota: '#/components/schemas/ComandoOta'
+                  generate_demo_pass: '#/components/schemas/GerenciarPasse'
+                  revoke_demo_pass: '#/components/schemas/GerenciarPasse'
+            examples:
+              ligar5min:
+                summary: Ligar a válvula por 5 minutos
+                value: { device_id: estacao-exemplo-01, action: 'on', duration: 300, command_id: app-1765000000000-ab12 }
+              desligar:
+                summary: Desligar (sempre aceito, cancela a operação ativa)
+                value: { device_id: estacao-exemplo-01, action: 'off' }
+              intervalo:
+                summary: Ajustar o intervalo da telemetria para 60 s
+                value: { device_id: estacao-exemplo-01, action: config, telemetry_interval_ms: 60000 }
+      responses:
+        '200':
+          description: Comando publicado, comando repetido (idempotente) ou passe gerado/revogado.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ComandoPublicado'
+                  - $ref: '#/components/schemas/ComandoRepetido'
+                  - $ref: '#/components/schemas/PasseGerado'
+                  - $ref: '#/components/schemas/PasseRevogado'
+        '400':
+          $ref: '#/components/responses/PedidoInvalido'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          description: |
+            Sem permissão: estação de outra pessoa, ação não permitida ao convidado, passe expirado
+            ou substituído, ou limite do convidado (duração por acionamento, cota da sessão).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erro' }
+              examples:
+                convidadoAjuste:
+                  value: { message: 'Modo Usuário Teste: Apenas acionamento e parada da válvula (on/off) são permitidos.' }
+                cotaEsgotada:
+                  value: { message: 'Modo Usuário Teste: a cota máxima de irrigação desta sessão (30 min) foi atingida.', reason: demo_quota_exhausted }
+        '404':
+          description: Estação não encontrada (só nas ações de passe).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erro' }
+        '409':
+          description: |
+            Conflito: válvula ocupada por outra operação (`locked_by`), OTA em andamento, `command_id`
+            já usado por outra pessoa ou com outros dados, ou OTA recusado (mesma versão, versão mais
+            antiga, estação não pronta, nenhuma versão publicada).
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ErroValvulaOcupada'
+                  - $ref: '#/components/schemas/Erro'
+        '429':
+          $ref: '#/components/responses/MuitosPedidos'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
+        '503':
+          $ref: '#/components/responses/Indisponivel'
+
+  /demo/claim:
+    post:
+      tags: [Convidado]
+      operationId: resgatarPasse
+      summary: Troca um passe de convidado por uma sessão.
+      description: |
+        Sem login. Devolve um *custom token* do Firebase com `is_demo`, `demo_sid` e `demo_device_id`,
+        que o site usa para entrar como convidado. O passe é de uso único (RN-050). Recusas têm
+        sempre a mesma mensagem genérica, para não revelar se o código existe (RN-051).
+        Respostas com `Cache-Control: no-store`.
+      security: []
+      parameters:
+        - name: X-Firebase-AppCheck
+          in: header
+          required: false
+          description: Token do App Check. Conferido e registrado; só é exigido se o modo `enforce` estiver ligado no servidor.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResgatePasse' }
+            example: { action: claim_demo_pass, device_id: estacao-exemplo-01, demo_pass_token: AGRO-XXXX-XXXX }
+      responses:
+        '200':
+          description: Passe aceito; sessão criada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessaoConvidado' }
+        '400':
+          $ref: '#/components/responses/PedidoInvalido'
+        '401':
+          description: App Check reprovado (só com o modo `enforce`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erro' }
+        '403':
+          description: Passe inválido, expirado ou já utilizado (mensagem genérica).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erro' }
+              example: { message: 'Código de convite inválido, expirado ou já utilizado.' }
+        '429':
+          $ref: '#/components/responses/MuitosPedidos'
+        '503':
+          $ref: '#/components/responses/Indisponivel'
+
+  /telemetry:
+    get:
+      tags: [Telemetria]
+      operationId: lerTelemetria
+      summary: Lê as leituras de uma estação.
+      description: |
+        Dois modos:
+        - **Últimas leituras:** sem janela de tempo; `limit` até 200, da mais nova para a mais antiga.
+        - **Janela de tempo:** `start_time` e `end_time` juntos (no máximo 90 dias); `limit` até 3000;
+          com `downsample`, devolve no máximo N pontos espalhados por igual (gráficos).
+        A posse da estação é conferida a cada pedido (convidado sem cache: revogação vale na hora).
+      parameters:
+        - name: device_id
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/DeviceId' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 3000, default: 50 }
+          description: Valores fora da faixa são ajustados para o limite do modo (200 ou 3000).
+        - name: start_time
+          in: query
+          description: Início da janela, época Unix em segundos. Exige `end_time`.
+          schema: { type: integer, minimum: 1 }
+        - name: end_time
+          in: query
+          description: Fim da janela, época Unix em segundos. Exige `start_time`.
+          schema: { type: integer, minimum: 1 }
+        - name: downsample
+          in: query
+          description: Número máximo de pontos (ajustado para 10…1500). Só vale com janela de tempo.
+          schema: { type: integer, minimum: 1 }
+        - name: next_token
+          in: query
+          description: Continuação devolvida pela resposta anterior. Vale só para o mesmo usuário, estação e janela.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Leituras encontradas (pode ser uma lista vazia).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaTelemetria' }
+        '400':
+          description: Parâmetro inválido (`error` explica).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErroTelemetria' }
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          description: Sem direito a esta estação.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erro' }
+        '500':
+          description: Erro interno, sem detalhes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErroTelemetria' }
+        '503':
+          $ref: '#/components/responses/Indisponivel'
+
+components:
+  securitySchemes:
+    firebaseIdToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token de login do Firebase (titular) ou token de sessão de convidado.
+
+  schemas:
+    DeviceId:
+      type: string
+      pattern: '^[A-Za-z0-9:_-]{1,80}$'
+      examples: [estacao-exemplo-01]
+    CommandId:
+      type: string
+      pattern: '^[A-Za-z0-9:_-]{1,47}$'
+      description: |
+        Identificador único do comando (RN-003). Opcional: sem ele o servidor gera um. Não pode começar
+        com prefixos reservados ao servidor (`sched-`, `demo-`, `man-`, `ota-boot`, `overflow-`, `loc-`).
+        Para o convidado o servidor sempre deriva o `command_id` da sessão.
+
+    ComandoValvula:
+      type: object
+      required: [device_id, action]
+      properties:
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+        action: { type: string, enum: ['on', 'off'] }
+        duration:
+          type: integer
+          minimum: 0
+          maximum: 900
+          description: Segundos. Obrigatório e ≥ 1 para `on` (convidado ≤ 300); ignorado em `off` (RN-002, RN-052).
+        command_id: { $ref: '#/components/schemas/CommandId' }
+    ComandoConfig:
+      type: object
+      description: |
+        Ajustes da estação, só do titular. Os ajustes de **sensores** (`telemetry_interval_ms`,
+        calibração do solo) e os **locais** (tela e botão) vão em comandos separados. Pelo menos um
+        campo é obrigatório. Limite: 6 por minuto por estação (RN-007).
+      required: [device_id, action]
+      properties:
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+        action: { type: string, const: config }
+        command_id: { $ref: '#/components/schemas/CommandId' }
+        telemetry_interval_ms: { type: integer, minimum: 10000, maximum: 3600000 }
+        soil_raw_dry: { type: integer, minimum: 100, maximum: 4080, description: 'Informar junto com `soil_raw_wet`; seco − úmido ≥ 100.' }
+        soil_raw_wet: { type: integer, minimum: 100, maximum: 4080 }
+        display_mode: { type: string, enum: ['on', 'off', default_on, default_off] }
+        display_minutes: { type: integer, minimum: 1, maximum: 120, description: 'Só com `display_mode: on` (e obrigatório nesse caso).' }
+        btn_irrig_min: { type: integer, minimum: 1, maximum: 15, description: Duração (min) do LIGAR pelo botão físico. }
+    ComandoOta:
+      type: object
+      description: Só do titular. A versão precisa ser a publicada para a estação; o arquivo é escolhido pelo servidor (RN-080).
+      required: [device_id, action, version]
+      properties:
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+        action: { type: string, const: ota }
+        version: { type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$' }
+        sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$', description: 'Opcional; se vier, precisa bater com a versão publicada.' }
+        command_id: { $ref: '#/components/schemas/CommandId' }
+    GerenciarPasse:
+      type: object
+      required: [device_id, action]
+      properties:
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+        action: { type: string, enum: [generate_demo_pass, revoke_demo_pass] }
+        duration_minutes: { type: integer, minimum: 5, maximum: 240, default: 60, description: Validade do passe (só em `generate_demo_pass`). }
+    ResgatePasse:
+      type: object
+      required: [action, device_id, demo_pass_token]
+      properties:
+        action: { type: string, const: claim_demo_pass }
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+        demo_pass_token: { type: string, pattern: '^AGRO-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$' }
+
+    ComandoPublicado:
+      type: object
+      required: [message, target, command_id, action, expires_at]
+      properties:
+        message: { type: string, examples: ['Comando enviado com sucesso'] }
+        target: { $ref: '#/components/schemas/DeviceId' }
+        command_id: { $ref: '#/components/schemas/CommandId' }
+        action: { type: string, enum: ['on', 'off', config, ota] }
+        cancel_command_id: { type: ['string', 'null'], description: 'Em `off`, o comando ativo que foi cancelado.' }
+        version: { type: ['string', 'null'] }
+        sha256: { type: ['string', 'null'] }
+        file_size: { type: ['integer', 'null'] }
+        expires_at: { type: integer, description: 'Época Unix (s). Depois disso a estação recusa o comando (RN-004).' }
+    ComandoRepetido:
+      type: object
+      description: O mesmo `command_id` com os mesmos dados; nada foi publicado de novo (RN-003).
+      required: [message, target, command_id, status]
+      properties:
+        message: { type: string, examples: ['Comando já existente (idempotent). Não foi republicado.'] }
+        target: { $ref: '#/components/schemas/DeviceId' }
+        command_id: { $ref: '#/components/schemas/CommandId' }
+        status: { type: string, description: Estado atual do comando (veja o ciclo de vida no modelo de dados). }
+    PasseGerado:
+      type: object
+      required: [ok, device_id, plain_code, token_hint, expires_epoch]
+      properties:
+        ok: { type: boolean, const: true }
+        message: { type: string }
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+        plain_code: { type: string, description: 'Código completo, mostrado uma única vez ao titular. O servidor guarda só o hash.' }
+        token_hint: { type: string, examples: ['AGRO-****-2345'] }
+        expires_epoch: { type: integer }
+        old_demo_schedules_paused: { type: integer }
+    PasseRevogado:
+      type: object
+      required: [ok, device_id]
+      properties:
+        ok: { type: boolean, const: true }
+        message: { type: string }
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+        old_demo_schedules_paused: { type: integer }
+    SessaoConvidado:
+      type: object
+      required: [ok, custom_token, demo_session_id, expires_epoch, device_id]
+      properties:
+        ok: { type: boolean, const: true }
+        message: { type: string }
+        custom_token: { type: string, description: Token para `signInWithCustomToken` do Firebase. }
+        demo_session_id: { type: string }
+        expires_epoch: { type: integer }
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+
+    Leitura:
+      type: object
+      description: Uma leitura da estação, como gravada no DynamoDB (veja o modelo de dados e o contrato MQTT).
+      required: [device_id, timestamp]
+      properties:
+        device_id: { $ref: '#/components/schemas/DeviceId' }
+        timestamp: { type: integer, description: Época Unix (s). }
+        telemetry_seq: { type: integer }
+        sensors: { type: object, additionalProperties: true }
+        sys: { type: object, additionalProperties: true }
+      additionalProperties: true
+    PaginaTelemetria:
+      type: object
+      required: [data, count]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Leitura' } }
+        count: { type: integer }
+        raw_scanned_count: { type: integer }
+        downsampled: { type: boolean }
+        truncated_by_1mb: { type: boolean }
+        partial_window: { type: boolean, description: 'Com `downsample`, a janela não coube numa consulta e veio só uma parte.' }
+        covered_start_ts: { type: ['integer', 'null'] }
+        covered_end_ts: { type: ['integer', 'null'] }
+        next_token: { type: ['string', 'null'] }
+
+    Erro:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+        reason:
+          type: string
+          description: Código estável para o programa.
+          examples: [demo_duration_limit, demo_quota_exhausted, demo_cooldown, device_rate_limited, user_rate_limited, config_rate_limited, app_check_failed]
+        retry_after_sec: { type: integer }
+    ErroValvulaOcupada:
+      type: object
+      required: [message, locked_by, retry_after_seconds]
+      properties:
+        message: { type: string }
+        locked_by: { type: string, description: 'Quem ocupa a válvula (ex.: `valve_open:schedule`, `ota_in_progress`).' }
+        retry_after_seconds: { type: integer }
+    ErroTelemetria:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+
+  responses:
+    PedidoInvalido:
+      description: Corpo ou campo inválido; `message` diz qual. Corpo acima de 16 KB também é recusado.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+          example: { message: duration acima do máximo permitido (900s) }
+    NaoAutenticado:
+      description: Sem token ou token inválido.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+          example: { message: Unauthorized }
+    MuitosPedidos:
+      description: Limite atingido (RN-006, RN-007, RN-051, RN-052). `Retry-After` diz quantos segundos esperar.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+    ErroInterno:
+      description: Erro interno, sem detalhes.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+          example: { message: Erro interno na Lambda }
+    Indisponivel:
+      description: Um serviço necessário (Firestore, emissão de token) está temporariamente fora; nada foi executado.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }

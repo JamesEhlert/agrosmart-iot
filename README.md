@@ -5,6 +5,7 @@
 [![Cloud functions](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/lambdas.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/lambdas.yml)
 [![Firestore rules](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/firestore-rules.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/firestore-rules.yml)
 [![Secret scan](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml)
+[![Docs](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml)
 [![Live demo](https://img.shields.io/badge/live-agrosmart--v5.web.app-2E7D32)](https://agrosmart-v5.web.app/sobre)
 ![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)
 
@@ -18,7 +19,7 @@
 1. **See it running:** open the [live project page](https://agrosmart-v5.web.app/sobre). A guest pass lets you operate the real station (temporary and revocable).
 2. **Run the tests yourself:** every part of the system has a one-command test suite — see [Run it on your machine](#run-it-on-your-machine). The badges above run the same commands on every release.
 3. **Read the reasoning:** [architecture](docs/architecture.md), [security model](docs/security.md), [testing strategy](docs/testing.md) and the [decision records](docs/adr/).
-4. **Check the rules:** the [system specification](docs/especificacao/) (in Portuguese) — business rules, roles and permissions, data model and glossary, each rule linked to the code that enforces it and the test that proves it.
+4. **Check the rules and contracts** (in Portuguese): the [system specification](docs/especificacao/) — business rules, roles and permissions, data model and glossary, each rule linked to the code that enforces it and the test that proves it — and the [API contracts](docs/contratos/) (OpenAPI + AsyncAPI), checked against the code in CI.
 
 ## Screenshots
 | Dashboard (desktop) | Operation audit (desktop) |
@@ -115,7 +116,9 @@ cloud/aws/lambdas/           AWS Lambda functions (Python) and the Firebase auth
 cloud/aws/tests/             Lambda unit tests (no AWS access)
 cloud/firebase/              Firestore security rules and their emulator test suite
 docs/                        Architecture, security, testing strategy and decision records
-.github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan
+docs/especificacao/          System specification: business rules, permissions, data model (Portuguese)
+docs/contratos/              API contracts: OpenAPI (REST) and AsyncAPI (MQTT), checked against the code
+.github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan, docs
 ```
 Secrets, certificates, account IDs and endpoints are **not** in this repository. Configuration values are placeholders, and `firmware/station/include/secrets.example.h` shows exactly what a real station needs.
 

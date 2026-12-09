@@ -1,0 +1,56 @@
+# Documentation: API contracts (OpenAPI + AsyncAPI) checked against the real code, and every internal
+# link of the documentation (files and #anchors).
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts-and-links:
+    name: Contracts and links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REDOCLY_TELEMETRY: "off"
+    defaults:
+      run:
+        shell: bash
+        working-directory: docs/contratos
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install validators (pinned versions)
+        run: npm install --no-audit --no-fund
+
+      - name: OpenAPI format (Redocly, recommended rules)
+        run: npx redocly lint openapi.yaml
+
+      - name: Contracts vs code (AsyncAPI parser + constants from Lambdas and firmware)
+        run: node verificar_contratos.mjs | tee "$RUNNER_TEMP/contratos.txt"
+
+      - name: Internal links of the documentation
+        run: node ../verificar_links.mjs ../..
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### API contracts"
+            echo '```'
+            tail -1 "$RUNNER_TEMP/contratos.txt" 2>/dev/null || echo "(not run)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

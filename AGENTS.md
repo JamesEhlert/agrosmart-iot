@@ -10,4 +10,6 @@ This repository is **generated automatically** from a private repository by a se
   - Firmware build: `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run`
   - Cloud functions: `python -m unittest discover -s cloud/aws/tests -p "test_*.py"`
   - Firestore rules: `bash cloud/firebase/rules-tests/run_testes.sh` (Java 21 + Node.js 22)
+  - Docs (contracts vs code, links): `cd docs/contratos && npm install && npx redocly lint openapi.yaml && node verificar_contratos.mjs && node ../verificar_links.mjs ../..`
+- Changing a limit, route, field or MQTT topic in code? Update `docs/contratos/` and `docs/especificacao/` in the same change (the Docs workflow fails otherwise).
 - Commit style: Conventional Commits (`feat(web): …`, `fix(fw): …`); tags per component (`web-vX.Y.Z`, `fw-vX.Y.Z`, `repo-vX.Y.Z` for repository-wide changes such as CI and docs).

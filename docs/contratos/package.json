@@ -1,0 +1,16 @@
+{
+  "name": "agrosmart-contratos",
+  "private": true,
+  "description": "Validacao dos contratos OpenAPI e AsyncAPI do AgroSmart V5 contra o codigo",
+  "type": "module",
+  "scripts": {
+    "lint:openapi": "redocly lint openapi.yaml",
+    "verificar": "node verificar_contratos.mjs",
+    "test": "npm run lint:openapi && npm run verificar"
+  },
+  "devDependencies": {
+    "@asyncapi/parser": "3.6.6",
+    "@redocly/cli": "2.88.0",
+    "yaml": "2.9.1"
+  }
+}
