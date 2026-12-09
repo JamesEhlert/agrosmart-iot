@@ -34,6 +34,8 @@ history contains release snapshots rather than every working commit.
 
 ## [repo 1.5.1] — 2026-12-09
 
+*Published together with cmd 5.41.0 (tag `cmd-v5.41.0`); there is no separate `repo-v1.5.1` tag.*
+
 ### Fixed
 - First CodeQL finding (medium, "replacement of a substring with itself") in
   `docs/contratos/verificar_contratos.mjs`: a `.replace()` that turned `\.` into `\.` was removed. The check
