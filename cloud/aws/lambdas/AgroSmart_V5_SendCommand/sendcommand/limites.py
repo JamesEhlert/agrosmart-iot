@@ -14,7 +14,7 @@ import time
 from typing import Any, Optional, Tuple
 
 from sendcommand.regras import _safe_nonneg_int
-from sendcommand.requisicao import _hash_ip, _hash_rate_subject
+from sendcommand.requisicao import _hash_rate_subject
 
 
 def _evaluate_demo_on_limits(
@@ -174,6 +174,7 @@ def _consume_ip_claim_attempt(
     MAX_IP_CLAIM_ATTEMPTS_PER_MIN,
     RATE_LIMIT_TABLE,
     _consume_ram_ip_claim_attempt,
+    _hash_ip,
     _log,
     ddb_client,
 ) -> bool:

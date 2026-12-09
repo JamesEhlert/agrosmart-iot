@@ -8,11 +8,15 @@ CODE-01 onda (a), SendCommand v5.41.0 (2026-12-09): funções movidas, sem mudar
 `lambda_function.py` (v5.40.0). O módulo principal as reexporta com o mesmo nome, então quem as
 chama (inclusive os testes) não muda. Regra deste pacote: nada aqui lê variável global do módulo
 principal nem fala com a rede.
+
+v5.43.0 (P-04): `_hash_ip` vira `_sha256_ip` (plano B) e entra `_hmac_ip`, que recebe a chave por parâmetro.
+O `_hash_ip` passou para o arquivo principal, que é quem lê a chave do SSM.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import math
 from typing import Any
 
@@ -60,9 +64,16 @@ def _extract_source_ip(event: dict[str, Any]) -> str:
     return "unknown"
 
 
-def _hash_ip(source_ip: str) -> str:
-    """Gera identificador pseudonimizado do IP (SHA-256 truncado) para chave de rate limit."""
+def _sha256_ip(source_ip: str) -> str:
+    """SHA-256 truncado do IP. Até a v5.42.0 era o pseudônimo do IP (`_hash_ip`); desde a v5.43.0 é só o
+    plano B quando a chave do HMAC não está disponível. Sozinho é reversível: o IPv4 tem só 2^32 valores (P-04)."""
     return hashlib.sha256(source_ip.encode("utf-8")).hexdigest()[:24]
+
+
+def _hmac_ip(source_ip: str, chave: bytes) -> str:
+    """HMAC-SHA256 do IP com chave secreta, truncado em 24 hex como antes (P-04, v5.43.0). Sem a chave,
+    ninguém refaz o pseudônimo de um IP: testar os 2^32 endereços não adianta."""
+    return hmac.new(chave, source_ip.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
 
 
 def _hash_rate_subject(raw: str) -> str:

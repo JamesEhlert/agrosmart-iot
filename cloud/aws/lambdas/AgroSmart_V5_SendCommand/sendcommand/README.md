@@ -11,7 +11,7 @@ produção e pouco ganho.
 |---|---|---|
 | `ambiente.py` | Leitura defensiva de variáveis de ambiente | v5.41.0 (onda a) |
 | `regras.py` | Regras puras de identidade e autoria: rota de resgate, *hash* da sessão do convidado, autoria de `command_id`, trava de resgate | v5.41.0 (onda a) |
-| `requisicao.py` | Leitura do evento HTTP (método, cabeçalhos, IP de origem), *hashes* para limites, conversões | v5.41.0 (onda a) |
+| `requisicao.py` | Leitura do evento HTTP (método, cabeçalhos, IP de origem), *hashes* para limites, conversões; desde a v5.43.0, o HMAC do IP (`_hmac_ip`, chave recebida por parâmetro) | v5.41.0 (onda a) |
 | `limites.py` | Limites de pedidos: janela por pessoa e por estação, tentativas de resgate por IP, cotas do convidado, balde de LIGAR da estação (RN-006, RN-007, RN-051, RN-052) | v5.42.0 (onda b) |
 | `ota.py` | Versão, assinatura ECDSA conferida no servidor, artefato no S3 com link temporário, prontidão da estação (RN-080 a RN-082) | v5.42.0 (onda b) |
 | `comandos.py` | Prefixos reservados, conflito de idempotência, trava da válvula, tópicos MQTT, código do passe | v5.42.0 (onda b) |
@@ -20,7 +20,7 @@ produção e pouco ganho.
 
 O arquivo principal ficou com o que **liga as peças**:
 - leitura do ambiente e constantes;
-- clientes da AWS e do Firebase;
+- clientes da AWS e do Firebase, e a chave do HMAC do IP (lida do SSM, v5.43.0);
 - log;
 - App Check;
 - passes de convidado e reserva atômica do comando no Firestore;

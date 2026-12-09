@@ -55,6 +55,32 @@ history contains release snapshots rather than every working commit.
   the backups bucket refuses non-TLS access, the rate-limit table is protected against deletion and the
   duplicate permission statements are gone (D-05, D-07 and the open items P-06 and P-10 updated).
 
+## [cmd 5.43.0] — 2026-12-09
+
+### Security
+- **The IP of someone trying to claim a guest pass is now pseudonymised with HMAC-SHA256 and a secret key.**
+  - **Where:** in the attempt counters (DynamoDB, about 2 minutes) and in the function's logs (30 days).
+  - **Why:** until 5.42.0 it was a plain SHA-256, which can be reversed by hashing all 2^32 IPv4
+    addresses (threat model P-04, LGPD O5).
+  - **The key:** 32 random bytes in an SSM SecureString (standard tier, `aws/ssm` key, no cost). It is
+    created by a provisioning script that never prints it, only the command function's role can read it,
+    and the function reads it once per container.
+- **Without the key** (missing parameter, no permission, SSM down, a short or invalid value), the limits
+  keep working exactly as before, with SHA-256. One warning is logged and the key is retried every 5
+  minutes, so no deployment order can break the guest-pass claim.
+- **The warm-up call now loads the key** and reports which pseudonym is in use (`"ip_hash": "hmac"` or
+  `"sha256"`), never the value.
+- **13 new unit tests** (`test_ip_hmac_v543.py`) cover:
+  - HMAC with the key, different from the old hash and from another key;
+  - one SSM read per container, and retry only after 5 minutes;
+  - every fallback reason;
+  - key and IP never logged;
+  - the DynamoDB counter key;
+  - the warm-up report.
+
+  The 93 characterization tests and 35 guard tests are unchanged.
+- **Still out of scope:** the raw IP stays in the API Gateway access log (30 days), recorded as LGPD-04.
+
 ## [cmd 5.42.0] — 2026-12-09
 
 ### Changed

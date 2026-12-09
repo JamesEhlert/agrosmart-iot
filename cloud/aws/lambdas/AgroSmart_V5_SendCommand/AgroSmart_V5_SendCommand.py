@@ -4,10 +4,25 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-09T07:30:00Z (UTC)
-VERSAO: v5.42.0 — CODE-01 onda (b): limites, respostas, visão do convidado, OTA e regras do comando
-        em módulos que recebem a configuração por parâmetro, sem mudar comportamento
+ULTIMA ATUALIZACAO: 2026-12-09T08:00:00Z (UTC)
+VERSAO: v5.43.0 — P-04: IP pseudonimizado com HMAC-SHA256 e chave secreta (SSM SecureString)
 =====================================================================================
+CHANGELOG v5.43.0 (2026-12-09, modelo de ameaças P-04 / LGPD O5):
+- O IP de quem tenta resgatar um passe vira HMAC-SHA256 com uma chave secreta, truncado em 24 hex como
+  antes, na chave do limite de tentativas (DynamoDB, ~2 min) e nos logs (30 dias). Antes era um SHA-256
+  simples, reversível testando os 2^32 endereços IPv4.
+- A chave fica no SSM (`/agrosmart/v5/ip-hmac-key`, SecureString, nível Standard, KMS aws/ssm: sem custo),
+  criada pelo pacote infra 2 com 32 bytes aleatórios que nunca são impressos. Só o papel desta função
+  pode lê-la. Ela é lida uma vez por container (`IP_HMAC_KEY_PARAM` troca o nome; vazio desliga).
+- Sem a chave (parâmetro ausente, sem permissão, SSM fora, chave curta ou inválida), o limite continua
+  igual com o SHA-256 da v5.42.0 e um WARN `ip_hmac_key_unavailable` sai uma vez; nova tentativa a cada
+  5 min. Nenhuma ordem de implantação quebra o resgate.
+- O aquecimento passa a carregar a chave e a dizer qual pseudônimo está em uso (`"ip_hash": "hmac"` ou
+  `"sha256"`), sem nunca mostrar o valor.
+- `sendcommand/requisicao.py`: `_hash_ip` vira `_sha256_ip` (plano B) e entra `_hmac_ip(ip, chave)`; o
+  `_hash_ip` passa para este arquivo (que lê a chave) e é injetado em `limites._consume_ip_claim_attempt`.
+- Efeito colateral aceito: na troca, os contadores de tentativas em andamento (no máximo 2 min) recomeçam.
+
 CHANGELOG v5.42.0 (2026-12-09, backlog CODE-01 passo 2, onda b):
 - 30 funções saem deste arquivo para 5 módulos novos de `sendcommand/`: `limites.py` (11), `ota.py` (8),
   `comandos.py` (5), `respostas.py` (4) e `demo_view.py` (2). Corpo idêntico, linha por linha.
@@ -226,9 +241,10 @@ from sendcommand.requisicao import (  # noqa: E402,F401
     _extract_source_ip,
     _get_headers,
     _get_http_method,
-    _hash_ip,
     _hash_rate_subject,
+    _hmac_ip,
     _rate_limited_message,
+    _sha256_ip,
     parse_int,
 )
 # CODE-01 onda (b), v5.42.0: módulos que recebem a configuração por parâmetro (ver sendcommand/README.md)
@@ -286,7 +302,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.42.0",
+        "fw_backend": "v5.43.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -619,6 +635,50 @@ def _purge_expired_ip_trackers(now_m: float) -> None:
     )
 
 
+# =====================================================================================
+# P-04 (v5.43.0): PSEUDÔNIMO DO IP COM HMAC-SHA256 E CHAVE SECRETA (SSM SecureString)
+# =====================================================================================
+# O IP entra nas chaves dos limites de tentativa (DynamoDB, ~2 min) e nos logs (30 dias). Um SHA-256
+# simples dele é reversível: basta testar os 2^32 endereços IPv4. Com HMAC e uma chave que só esta
+# função lê, o pseudônimo não pode ser refeito por quem não tem a chave. A chave fica no SSM (nível
+# Standard, KMS aws/ssm: sem custo) e é lida uma vez por container. Sem ela (parâmetro ausente, sem
+# permissão, SSM fora), o limite continua funcionando com o SHA-256 de antes e um WARN avisa uma vez.
+IP_HMAC_KEY_PARAM = os.getenv("IP_HMAC_KEY_PARAM", "/agrosmart/v5/ip-hmac-key").strip()
+IP_HMAC_RETRY_SEC = 300
+IP_HMAC_MIN_KEY_BYTES = 32
+_ip_hmac_state: dict[str, Any] = {"chave": None, "proxima_tentativa": 0.0, "avisado": False}
+
+
+def _ip_hmac_key() -> Optional[bytes]:
+    """Chave do HMAC do IP, lida do SSM uma vez por container. Falhou: nova tentativa em 5 min, sem travar o pedido."""
+    if _ip_hmac_state["chave"] is not None:
+        return _ip_hmac_state["chave"]
+    agora = time.monotonic()
+    if not IP_HMAC_KEY_PARAM or agora < _ip_hmac_state["proxima_tentativa"]:
+        return None
+    _ip_hmac_state["proxima_tentativa"] = agora + IP_HMAC_RETRY_SEC
+    try:
+        bruto = _agro_fetch_secret_or_ssm(IP_HMAC_KEY_PARAM, AWS_REGION, _DEFAULT_BOTO_CONFIG)["SecretString"]
+        chave = base64.b64decode(str(bruto).strip(), validate=True)
+        motivo = None if len(chave) >= IP_HMAC_MIN_KEY_BYTES else "key_too_short"
+    except Exception as exc:  # noqa: BLE001 — sem a chave, o limite segue com o SHA-256 de antes
+        chave, motivo = None, type(exc).__name__
+    if motivo is None:
+        _ip_hmac_state["chave"] = chave
+        _log("INFO", "ip_hmac_key_loaded", key_bytes=len(chave))
+        return chave
+    if not _ip_hmac_state["avisado"]:
+        _ip_hmac_state["avisado"] = True
+        _log("WARN", "ip_hmac_key_unavailable", reason=motivo, fallback="sha256")
+    return None
+
+
+def _hash_ip(source_ip: str) -> str:
+    """Pseudônimo do IP para limites e logs: HMAC-SHA256 com a chave secreta; sem a chave, o SHA-256 da v5.42.0."""
+    chave = _ip_hmac_key()
+    return _hmac_ip(source_ip, chave) if chave is not None else _sha256_ip(source_ip)
+
+
 def _consume_ram_ip_claim_attempt(ip_hash: str) -> bool:
     """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
     return _limites._consume_ram_ip_claim_attempt(
@@ -635,7 +695,7 @@ def _consume_ip_claim_attempt(source_ip: str) -> bool:
         source_ip,
         ClientError=ClientError, MAX_IP_CLAIM_ATTEMPTS_PER_MIN=MAX_IP_CLAIM_ATTEMPTS_PER_MIN,
         RATE_LIMIT_TABLE=RATE_LIMIT_TABLE,
-        _consume_ram_ip_claim_attempt=_consume_ram_ip_claim_attempt, _log=_log,
+        _consume_ram_ip_claim_attempt=_consume_ram_ip_claim_attempt, _hash_ip=_hash_ip, _log=_log,
         ddb_client=ddb_client,
     )
 
@@ -3236,6 +3296,11 @@ def lambda_handler(event, context):  # noqa: F811
                 except Exception as _e:  # nunca falha o aquecimento
                     _estado = "erro:" + type(_e).__name__
                 break
-        return {"warmup": "ok", "firestore": _estado,
+        # v5.43.0 (P-04): deixa pronta a chave do HMAC do IP e mostra se ela está em uso (nunca o valor).
+        try:
+            _ip = "hmac" if _ip_hmac_key() is not None else "sha256"
+        except Exception as _e:  # nunca falha o aquecimento
+            _ip = "erro:" + type(_e).__name__
+        return {"warmup": "ok", "firestore": _estado, "ip_hash": _ip,
                 "ms": int((_agrosmart_time.perf_counter() - _t0) * 1000)}
     return _agrosmart_handler_original(event, context)

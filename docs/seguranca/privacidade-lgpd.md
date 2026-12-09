@@ -59,7 +59,7 @@ etc.) é coletado.
 | O2 | Cadastro da estação | Coordenadas, nome, fuso | Previsão do tempo para as agendas; fuso das agendas | Execução do serviço (V) | Firestore (`devices/{id}.settings`) | Enquanto a estação existir | Dono; a Lambda do agendador. **Convidado vê só 1 casa decimal (~11 km)** (RN-054) |
 | O3 | Consulta da previsão do tempo | Coordenadas | Cancelar irrigação se a chuva for provável | Execução do serviço (V) | Enviadas à Open-Meteo em cada consulta; guardadas por hora só durante a execução | Nenhuma no AgroSmart | Agendador; a Open-Meteo recebe a coordenada |
 | O4 | Passe de convidado | Identificador da sessão, validade, contadores de tentativa | Dar acesso temporário e revogável | Legítimo interesse (IX): demonstrar o sistema a quem o titular convida | Firestore (`private/demo_auth`, ninguém lê pelo site) | Até 240 min de sessão; o registro fica até o próximo passe | Só o backend |
-| O5 | Limite de tentativas de resgate | IP como *hash* SHA-256 truncado | Barrar força bruta de passes (RN-051) | Legítimo interesse (IX): segurança | DynamoDB (`AgroSmart_RateLimit_V5`) e memória da Lambda | ~2 min (TTL); memória: até a Lambda reciclar | Só o backend |
+| O5 | Limite de tentativas de resgate | IP como HMAC-SHA256 com chave secreta, truncado (desde a 5.43.0; antes, SHA-256 simples) | Barrar força bruta de passes (RN-051) | Legítimo interesse (IX): segurança | DynamoDB (`AgroSmart_RateLimit_V5`) e memória da Lambda | ~2 min (TTL); memória: até a Lambda reciclar | Só o backend |
 | O6 | Comandos e histórico | UID ou sessão de quem pediu, papel, ação, horários, resultado | Auditoria: provar quem fez o quê; segurança | Legítimo interesse (IX) | Firestore (`commands`, `history`) | **Sem expiração hoje** (ver [pendências](#8-pendências)) | Dono (tudo); convidado (só leitura) |
 | O7 | Logs das funções | UID, sessão do convidado como *hash*, rota, resultado | Diagnóstico e detecção de abuso | Legítimo interesse (IX) | CloudWatch Logs (AWS) | **30 dias** (conferido no inventário) | Só o autor, com MFA |
 | O8 | Log de acesso da API | Dados da requisição (incluindo o IP de origem) | Segurança e diagnóstico | Legítimo interesse (IX) | CloudWatch Logs (AWS) | **30 dias** (conferido no inventário) | Só o autor, com MFA |
@@ -76,8 +76,9 @@ Por decisão de projeto (**minimização**, art. 6º, III):
   (o perfil antigo, se ainda tiver o campo, está na pendência LGPD-05), e desde a 5.40.0 a conta é
   encontrada só pelo identificador, nunca pelo e-mail.
 - Sem cookies de publicidade, sem rastreadores de terceiros, sem *analytics* no site.
-- O IP nunca é gravado em claro nas tabelas: só como *hash* e por ~2 minutos (O5). Em claro, ele aparece
-  apenas no log de acesso da API, que expira em 30 dias.
+- O IP nunca é gravado em claro nas tabelas: só como HMAC com chave secreta e por ~2 minutos (O5); nos
+  logs da função de comandos, o mesmo HMAC. Sem a chave, esse pseudônimo não pode ser refeito a partir de
+  um IP. Em claro, o IP aparece apenas no log de acesso da API, que expira em 30 dias.
 - As coordenadas exatas não aparecem para o convidado nem em logs.
 
 ## 5. Transferência internacional
@@ -96,7 +97,7 @@ Resumo do art. 46 aplicado ao projeto. O detalhe está no [modelo de ameaças](m
 | Criptografia em trânsito | HTTPS no site e na API; MQTT com TLS mútuo; buckets recusam acesso sem TLS |
 | Criptografia em repouso | Padrão da AWS e do Google em tabelas, buckets e parâmetros (SecureString) |
 | Controle de acesso | Regras do Firestore testadas (51 testes); posse da estação conferida no servidor; um papel IAM mínimo por função |
-| Pseudonimização | IP e sessão do convidado como *hash*; convidado sem dado de identificação |
+| Pseudonimização | IP como HMAC com chave secreta; sessão do convidado como *hash*; convidado sem dado de identificação |
 | Minimização na visão do convidado | Coordenadas arredondadas; nenhum dado do dono |
 | Registro e alerta | CloudTrail; 7 alarmes com aviso por e-mail (inclusive falha das regras do IoT); retenção de logs de 30 dias |
 | Contas administrativas | MFA na raiz e no administrador; nenhuma chave de acesso de longo prazo |
@@ -117,7 +118,7 @@ Pedidos: pelo canal do [SECURITY.md](../../SECURITY.md). Prazo de resposta adota
 
 | ID | O quê | Por quê | Status |
 |---|---|---|---|
-| P-04 | Trocar o *hash* simples do IP por HMAC com chave secreta | IPv4 tem poucas combinações; um SHA-256 simples pode ser revertido por tentativa | 🔲 (mesma pendência do [modelo de ameaças](modelo-de-ameacas.md#6-riscos-aceitos-e-pendências)) |
+| P-04 | Trocar o *hash* simples do IP por HMAC com chave secreta | IPv4 tem poucas combinações; um SHA-256 simples pode ser revertido por tentativa | ✅ Comandos 5.43.0 (2026-12-09) |
 | LGPD-01 | Expiração automática (TTL) dos comandos e do histórico no Firestore | Hoje não expiram; manter só o necessário para a auditoria | 🔲 planejado (FS-02) |
 | LGPD-02 | Expiração da telemetria bruta depois dos resumos diários | Não é dado pessoal, mas reduz custo e volume | 🔲 planejado (DATA-01) |
 | LGPD-03 | Página de privacidade no site (este conteúdo, resumido) | Transparência para o convidado antes de resgatar o passe | 🔲 |
