@@ -80,7 +80,9 @@ confere('duracao maxima (MAX_DURATION_SECONDS)', sch('ComandoValvula').propertie
 confere('padrao do device_id (DEVICE_ID_RE)', sch('DeviceId').pattern, rxPy(SC, 'DEVICE_ID_RE'));
 confere('padrao do command_id (COMMAND_ID_RE)', sch('CommandId').pattern, rxPy(SC, 'COMMAND_ID_RE'));
 confere('padrao do passe (DEMO_INVITE_PASS_RE)', sch('ResgatePasse').properties.demo_pass_token.pattern, rxPy(SC, 'DEMO_INVITE_PASS_RE'));
-confere('padrao da versao OTA (OTA_VERSION_RE)', sch('ComandoOta').properties.version.pattern.replace(/\\\./g, '\\.'), rxPy(SC, 'OTA_VERSION_RE').replace(/\(\[0-9\]\+\)/g, '[0-9]+'));
+// repo 1.5.1: tirado um .replace(/\\\./g, '\\.') que trocava um texto por ele mesmo (alerta do CodeQL);
+// o padrao do YAML ja chega com \. e o resultado da conferencia nao muda.
+confere('padrao da versao OTA (OTA_VERSION_RE)', sch('ComandoOta').properties.version.pattern, rxPy(SC, 'OTA_VERSION_RE').replace(/\(\[0-9\]\+\)/g, '[0-9]+'));
 const cfg = sch('ComandoConfig').properties;
 confere('intervalo da telemetria (MIN/MAX_TELEMETRY_INTERVAL_MS)', [cfg.telemetry_interval_ms.minimum, cfg.telemetry_interval_ms.maximum], [intPy(SC, 'MIN_TELEMETRY_INTERVAL_MS'), intPy(SC, 'MAX_TELEMETRY_INTERVAL_MS')]);
 confere('faixa do ADC do solo (SOIL_ADC_MIN/MAX_VALID)', [cfg.soil_raw_dry.minimum, cfg.soil_raw_dry.maximum], [intPy(SC, 'SOIL_ADC_MIN_VALID'), intPy(SC, 'SOIL_ADC_MAX_VALID')]);

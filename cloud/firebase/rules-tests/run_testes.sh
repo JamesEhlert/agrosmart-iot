@@ -11,9 +11,10 @@
 cd "$(dirname "$0")" || exit 1
 [ $# -eq 0 ] && set -- ../firestore.rules
 JV=$(java -version 2>&1 | awk -F'"' '/version/{print $2}' | cut -d. -f1)
-FT="firebase-tools@15"; [ "${JV:-0}" -lt 21 ] && FT="firebase-tools@13"
+# repo 1.5.1: versoes EXATAS (Scorecard Pinned-Dependencies) e npm ci com o lock versionado.
+FT="firebase-tools@15.38.1"; [ "${JV:-0}" -lt 21 ] && FT="firebase-tools@13.35.1"
 echo "Java ${JV:-?} -> $FT | Node $(node -v)"
-npm install --no-audit --no-fund --silent >/dev/null 2>&1 || { echo "ERRO: npm install falhou"; exit 1; }
+npm ci --no-audit --no-fund --silent >/dev/null 2>&1 || { echo "ERRO: npm ci falhou (package-lock.json em dia?)"; exit 1; }
 RC=0
 for R in "$@"; do
   echo; echo "=== Regras: $R ==="

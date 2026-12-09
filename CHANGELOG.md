@@ -7,6 +7,8 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 | Component | Tag prefix | Path in this repository |
 |---|---|---|
 | Web app (React + TypeScript) | `web-v` | `apps/web/` |
+| Command function (AWS Lambda, Python) | `cmd-v` | `cloud/aws/lambdas/AgroSmart_V5_SendCommand/` |
+| Acknowledgement function (AWS Lambda, Python) | `ack-v` | `cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/` |
 | Scheduler (AWS Lambda, Python) | `sched-v` | `cloud/aws/lambdas/AgroSmart_Scheduler_Logic/` |
 | Station firmware (ESP32) | `fw-v` | `firmware/station/` |
 | Firestore rules | `rules-v` | `cloud/firebase/firestore.rules` |
@@ -15,6 +17,33 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 This repository is generated from a private repository by an allowlist-based exporter with
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
+
+## [cmd 5.41.0] — 2026-12-09
+
+### Changed
+- The command function (`AgroSmart_V5_SendCommand`, ~4,100 lines in one file) starts its split into
+  modules inside the same Lambda (same name, handler, route, IAM role and settings). First wave: 19 pure
+  functions moved, without changing a line, to `sendcommand/ambiente.py`, `regras.py` and `requisicao.py`;
+  the main file re-exports them, so callers and tests are unchanged. Proof: the syntax tree of every moved
+  function is identical to 5.40.0 and the rest of the file is too, in the same order.
+- New guard tests (`test_sendcommand_modulos.py`, 7 tests): a module of the package may only import the
+  standard library, every moved name must be the same object in the main file, and no name the tests
+  patch may be moved (that comes in the next wave).
+- Deployment is now a ZIP with `lambda_function.py` and the `sendcommand/` folder, built reproducibly;
+  the stray `__pycache__` from earlier uploads is gone.
+
+## [repo 1.5.1] — 2026-12-09
+
+### Fixed
+- First CodeQL finding (medium, "replacement of a substring with itself") in
+  `docs/contratos/verificar_contratos.mjs`: a `.replace()` that turned `\.` into `\.` was removed. The check
+  is unchanged and still fails when the OTA version pattern in the contract drifts from the code (tested).
+
+### Security
+- `SECURITY.md`: response times (acknowledge in 3 business days, assessment in 7 days, fix for high or
+  critical issues in 30 days), coordinated disclosure and scope.
+- Firestore rules tests: `npm ci` with a committed lockfile and exact `firebase-tools` versions
+  (Scorecard *Pinned-Dependencies* pointed at `run_testes.sh`).
 
 ## [repo 1.5.0] — 2026-12-09
 

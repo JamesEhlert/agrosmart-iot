@@ -48,7 +48,7 @@ production build fails if the initial JavaScript exceeds 300 KB gzip or any page
 - **Lambdas** are loaded straight from their source files with fake `firebase_admin`, `boto3` and IoT
   clients. Suites cover per-user and per-station rate limits, OTA command robustness, the station
   presence handler and the display-button burst ACK.
-- **Characterization tests** (`cloud/aws/tests/caracterizacao/`, 93 tests, pytest) pin down what the
+- **Characterization tests** (`cloud/aws/tests/caracterizacao/`, 100 tests, pytest) pin down what the
   command function and the scheduler do today, before they are split into modules: command
   authorship and reserved prefixes, guest-pass claim and lockout, guest limits at their exact
   boundaries, OTA refusals (same version, downgrade, unknown version, missing or tampered signature),

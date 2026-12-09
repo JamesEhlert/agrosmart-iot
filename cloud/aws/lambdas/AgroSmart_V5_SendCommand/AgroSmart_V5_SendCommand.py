@@ -4,9 +4,21 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-08T05:00:00Z (UTC)
-VERSAO: v5.40.0 — limite de pedidos por usuário e de ajustes por estação; Demo só por UID
+ULTIMA ATUALIZACAO: 2026-12-09T06:00:00Z (UTC)
+VERSAO: v5.41.0 — CODE-01 onda (a): partes puras em módulos (`sendcommand/`), sem mudar comportamento
 =====================================================================================
+CHANGELOG v5.41.0 (2026-12-09, backlog CODE-01 passo 2, onda a):
+- 19 funções puras saem deste arquivo, sem mudar uma linha, para o pacote `sendcommand/` ao lado dele:
+  `ambiente.py` (leitura de variáveis de ambiente), `regras.py` (rota de resgate, hash da sessão do
+  convidado, autoria de `command_id`, trava de resgate) e `requisicao.py` (método, cabeçalhos, IP de
+  origem, hashes para limites, conversões). Este arquivo as reexporta com os mesmos nomes.
+- Critério de escolha: nenhuma delas lê global deste módulo nem é trocada pelos testes (os testes
+  trocam ~30 atributos daqui; esses ficam para a onda b, junto com os clientes e a configuração).
+- Prova de que nada mudou: a árvore sintática (AST) de cada função movida é idêntica à da v5.40.0 e o
+  resto do arquivo também (mesma ordem); 48 testes de unidade + 93 de caracterização verdes.
+- Deploy: o pacote passa a ser um ZIP com `lambda_function.py` + `sendcommand/`. Mesmo nome, handler,
+  rota, papel IAM, camada e variáveis.
+
 CHANGELOG v5.40.0 (2026-12-08, backlog API-01 / API-04 / SC-01):
 - API-01: limite de pedidos `POST /command` POR USUÁRIO (antes só a vazão global do API Gateway).
   Janela fixa de 60 s no DynamoDB `AgroSmart_RateLimit_V5` (chave `cmd_user:<sha256(uid)[:16]>:<minuto>`;
@@ -175,6 +187,35 @@ def _agro_fetch_secret_or_ssm(secret_id: str, region_name: str = "us-east-2", bo
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 
+# CODE-01 onda (a) (v5.41.0): partes puras em módulos do pacote `sendcommand/` (mesma Lambda, mesmo handler).
+# Na AWS o pacote fica ao lado do lambda_function.py; nos testes o arquivo é carregado pelo caminho, então a
+# pasta dele entra no sys.path. Os nomes são reexportados aqui: chamadas e testes continuam iguais.
+import sys as _sys
+_AQUI = os.path.dirname(os.path.abspath(__file__))
+if _AQUI not in _sys.path:
+    _sys.path.insert(0, _AQUI)
+from sendcommand.ambiente import _env_bool_default_true, _env_flag_default_true, _env_int  # noqa: E402,F401
+from sendcommand.regras import (  # noqa: E402,F401
+    _build_requested_by,
+    _derive_demo_command_id,
+    _evaluate_claim_lock,
+    _hash_demo_sid,
+    _is_demo_claim_route,
+    _is_same_command_author,
+    _safe_demo_sid_prefix,
+    _safe_nonneg_int,
+)
+from sendcommand.requisicao import (  # noqa: E402,F401
+    _command_id_from_idempotency_key,
+    _extract_source_ip,
+    _get_headers,
+    _get_http_method,
+    _hash_ip,
+    _hash_rate_subject,
+    _rate_limited_message,
+    parse_int,
+)
+
 # =====================================================================================
 # CONTEXTVARS E LOG ESTRUTURADO JSON COM CRONÔMETRO DE EXECUÇÃO (ELAPSED_MS)
 # =====================================================================================
@@ -193,16 +234,6 @@ _current_device_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextV
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
 _LOG_RANK = {"DEBUG": 10, "INFO": 20, "WARN": 30, "WARNING": 30, "ERROR": 40}
-
-
-def _safe_demo_sid_prefix(demo_sid: Optional[str]) -> Optional[str]:
-    """Retorna hash truncado (`h:<sha256[:8]>`) do `demo_sid` para correlação segura em log."""
-    if not isinstance(demo_sid, str):
-        return None
-    clean = demo_sid.strip()
-    if not clean:
-        return None
-    return "h:" + hashlib.sha256(clean.encode("utf-8")).hexdigest()[:8]
 
 
 def _log(level: str, event_name: str, **fields: Any) -> None:
@@ -234,59 +265,13 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.40.0",
+        "fw_backend": "v5.41.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         **{k: v for k, v in fields.items() if v is not None},
     }
     print(json.dumps(payload, ensure_ascii=False, default=str))
-
-
-def _env_int(
-    name: str,
-    default: int,
-    *,
-    min_val: Optional[int] = None,
-    max_val: Optional[int] = None,
-    clamp_max: bool = True,
-) -> int:
-    """
-    Lê variável de ambiente inteira com fallback seguro para valores inválidos ou abaixo
-    de `min_val`. Acima de `max_val`, prende em `max_val` quando `clamp_max=True` ou
-    retorna `default` quando `clamp_max=False`.
-    """
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        parsed = int(raw.strip())
-    except (TypeError, ValueError):
-        return default
-    if min_val is not None and parsed < min_val:
-        return default
-    if max_val is not None and parsed > max_val:
-        return max_val if clamp_max else default
-    return parsed
-
-
-def _env_flag_default_true(name: str) -> bool:
-    """
-    Lê flag booleana de transição com padrão `True`: apenas `"false"` (case-insensitive,
-    ignorando espaços) desliga; qualquer outro valor mantém ligado.
-    """
-    raw = os.getenv(name)
-    if raw is None:
-        return True
-    return raw.strip().lower() != "false"
-
-
-def _env_bool_default_true(name: str) -> bool:
-    """Lê flag booleana defensiva com padrão `True`; aceita "false", "0" ou "no" para desligar."""
-    raw = os.getenv(name)
-    if raw is None:
-        return True
-    return raw.strip().lower() not in ("false", "0", "no")
 
 
 # =====================================================================================
@@ -523,33 +508,6 @@ _ram_rate_windows: Dict[str, Tuple[int, int]] = {}
 # =====================================================================================
 # FUNÇÕES PURAS DE SEGURANÇA E REGRAS DE NEGÓCIO (A1, A2, M1, FASE 1C)
 # =====================================================================================
-def _is_demo_claim_route(event: Any) -> bool:
-    """
-    Identifica requisições destinadas à rota dedicada `POST /demo/claim` por
-    `event["resource"]` ou, na falta dele, por `event["requestContext"]["resourcePath"]`.
-    """
-    if not isinstance(event, dict):
-        return False
-    resource = event.get("resource")
-    if isinstance(resource, str) and resource.strip():
-        return resource.strip() == "/demo/claim"
-    rc = event.get("requestContext")
-    if isinstance(rc, dict):
-        res_path = rc.get("resourcePath")
-        if isinstance(res_path, str) and res_path.strip():
-            return res_path.strip() == "/demo/claim"
-    return False
-
-
-def _safe_nonneg_int(raw_val: Any, default: int = 0) -> int:
-    """Converte um valor armazenado em inteiro não-negativo de forma segura."""
-    if raw_val is None or isinstance(raw_val, bool):
-        return default
-    try:
-        val = int(raw_val)
-        return val if val >= 0 else default
-    except (TypeError, ValueError):
-        return default
 
 
 def _has_reserved_client_cmd_prefix(command_id: str) -> bool:
@@ -558,89 +516,6 @@ def _has_reserved_client_cmd_prefix(command_id: str) -> bool:
         return False
     lowered = command_id.strip().lower()
     return any(lowered.startswith(prefix) for prefix in RESERVED_CLIENT_CMD_PREFIXES)
-
-
-def _hash_demo_sid(demo_sid: str) -> str:
-    """Retorna o resumo SHA-256 truncado (16 chars hex) do identificador de sessão Demo."""
-    return hashlib.sha256(demo_sid.encode("utf-8")).hexdigest()[:16]
-
-
-def _derive_demo_command_id(demo_sid: str, device_id: str, client_key: str) -> str:
-    """
-    Deriva determinística e exclusivamente no servidor o `command_id` para chamadas Demo:
-    `demo-<sha256(demo_sid:device_id:client_key)[:24]>` (29 chars <= 47).
-    """
-    raw = f"{demo_sid}:{device_id}:{client_key}".encode("utf-8")
-    digest = hashlib.sha256(raw).hexdigest()[:24]
-    return f"demo-{digest}"
-
-
-def _build_requested_by(
-    user_id: Optional[str],
-    is_demo: bool,
-    demo_sid: str = "",
-) -> Optional[dict[str, Any]]:
-    """Constrói o objeto canônico `requested_by` gravado no documento do comando."""
-    if not user_id:
-        return None
-    if is_demo:
-        return {
-            "user_id": user_id,
-            "kind": "demo",
-            "demo_sid_hash": _hash_demo_sid(demo_sid),
-        }
-    return {
-        "user_id": user_id,
-        "kind": "owner",
-    }
-
-
-def _is_same_command_author(
-    existing_cmd: dict[str, Any],
-    caller_uid: Optional[str],
-    caller_is_demo: bool,
-    caller_demo_sid: str = "",
-) -> bool:
-    """
-    Verifica autoria de um comando já existente (A1):
-      - Exige `requested_by` preenchido (legados sem `requested_by` falham de propósito);
-      - Exige `requested_by.user_id == caller_uid`;
-      - Para Demo, exige também que `requested_by.demo_sid_hash` coincida com o hash
-        da sessão Demo atual;
-      - Para Titular, impede colisão com comandos marcados como `kind == "demo"`.
-    """
-    if not isinstance(existing_cmd, dict) or not caller_uid:
-        return False
-
-    req_by = existing_cmd.get("requested_by")
-    if not isinstance(req_by, dict):
-        return False
-
-    stored_uid = req_by.get("user_id")
-    if not isinstance(stored_uid, str) or not stored_uid.strip():
-        return False
-
-    if not hmac.compare_digest(stored_uid.strip(), caller_uid.strip()):
-        return False
-
-    stored_kind = str(req_by.get("kind") or "").strip().lower()
-    if caller_is_demo:
-        if stored_kind and stored_kind != "demo":
-            return False
-        stored_sid_hash = req_by.get("demo_sid_hash")
-        if (
-            not isinstance(stored_sid_hash, str)
-            or not stored_sid_hash.strip()
-            or not caller_demo_sid
-        ):
-            return False
-        expected_sid_hash = _hash_demo_sid(caller_demo_sid)
-        return hmac.compare_digest(stored_sid_hash.strip().lower(), expected_sid_hash)
-
-    if stored_kind == "demo":
-        return False
-
-    return True
 
 
 def _evaluate_demo_on_limits(
@@ -706,14 +581,6 @@ def _evaluate_device_on_bucket(
         retry_sec = max(1, -(-(refill_ms - credit) // 1000))
         return (False, int(retry_sec), None)
     return (True, 0, {"on_credit_ms": int(credit - refill_ms), "updated_ms": int(now_ms), "schema": 1})
-
-
-def _evaluate_claim_lock(auth_data: dict[str, Any], now: int) -> bool:
-    """Retorna True enquanto o passe estiver sob bloqueio temporário (`now < locked_until_epoch`)."""
-    if not isinstance(auth_data, dict):
-        return False
-    locked_until = _safe_nonneg_int(auth_data.get("locked_until_epoch"), 0)
-    return locked_until > 0 and now < locked_until
 
 
 def _next_claim_failure_state(auth_data: dict[str, Any], now: int) -> dict[str, Any]:
@@ -825,54 +692,6 @@ def build_response(
     }
 
 
-def _get_http_method(event: dict[str, Any]) -> str:
-    """Extrai o método HTTP tanto de eventos REST API v1 quanto HTTP API v2."""
-    if isinstance(event, dict) and "httpMethod" in event:
-        return event["httpMethod"] or ""
-    rc = (event or {}).get("requestContext", {}) if isinstance((event or {}).get("requestContext", {}), dict) else {}
-    http = (rc.get("http", {}) if isinstance(rc, dict) else {}) or {}
-    return http.get("method", "") or ""
-
-
-def _get_headers(event: dict[str, Any]) -> dict[str, str]:
-    """Normaliza todos os cabeçalhos HTTP para chaves em letras minúsculas."""
-    headers = (event or {}).get("headers", {}) if isinstance(event, dict) else {}
-    if not isinstance(headers, dict):
-        return {}
-    return {
-        k.lower(): v
-        for k, v in headers.items()
-        if isinstance(k, str) and isinstance(v, str)
-    }
-
-
-def _extract_source_ip(event: dict[str, Any]) -> str:
-    """
-    Extrai o endereço IP do cliente exclusivamente do `requestContext` autoritativo
-    do Amazon API Gateway (REST v1 `identity.sourceIp` ou HTTP v2 `http.sourceIp`).
-    """
-    if not isinstance(event, dict):
-        return "unknown"
-    rc = event.get("requestContext")
-    if isinstance(rc, dict):
-        ident = rc.get("identity")
-        if isinstance(ident, dict) and isinstance(ident.get("sourceIp"), str):
-            ip = ident["sourceIp"].strip()
-            if ip:
-                return ip
-        http_blk = rc.get("http")
-        if isinstance(http_blk, dict) and isinstance(http_blk.get("sourceIp"), str):
-            ip = http_blk["sourceIp"].strip()
-            if ip:
-                return ip
-    return "unknown"
-
-
-def _hash_ip(source_ip: str) -> str:
-    """Gera identificador pseudonimizado do IP (SHA-256 truncado) para chave de rate limit."""
-    return hashlib.sha256(source_ip.encode("utf-8")).hexdigest()[:24]
-
-
 def _purge_expired_ip_trackers(now_m: float) -> None:
     """Remove entradas de IPs com timestamps expirados (> 60 s da janela de IP) para evitar memory leak."""
     for ip_key in list(_ip_claim_attempt_tracker.keys()):
@@ -966,11 +785,6 @@ def _rate_window(now_epoch: int) -> Tuple[int, int]:
     window = now_epoch // CMD_RATE_WINDOW_SEC
     retry_after = CMD_RATE_WINDOW_SEC - (now_epoch % CMD_RATE_WINDOW_SEC)
     return window, max(1, int(retry_after))
-
-
-def _hash_rate_subject(raw: str) -> str:
-    """Identificador estável e curto para a chave do limite (nunca grava o UID por inteiro)."""
-    return hashlib.sha256(str(raw).encode("utf-8")).hexdigest()[:16]
 
 
 def _consume_ram_rate_window(rl_key: str, window: int, max_count: int) -> bool:
@@ -1069,13 +883,6 @@ def _check_command_rate_limits(
     return None
 
 
-def _rate_limited_message(reason: str, retry_sec: int, is_demo: bool) -> str:
-    if reason == "config_rate_limited":
-        return (f"Muitos ajustes seguidos nesta estação. Aguarde {retry_sec} s para o próximo ajuste.")
-    prefix = "Modo Usuário Teste: " if is_demo else ""
-    return f"{prefix}Muitos pedidos em pouco tempo. Aguarde {retry_sec} s e tente de novo."
-
-
 def parse_json_body(event: dict[str, Any]) -> dict[str, Any]:
     """
     Decodifica e valida o corpo JSON da requisição HTTP com limite estrito de bytes UTF-8.
@@ -1123,32 +930,6 @@ def parse_json_body(event: dict[str, Any]) -> dict[str, Any]:
         return parsed
     except json.JSONDecodeError:
         raise ValueError("Body não é um JSON válido")
-
-
-def parse_int(value: Any, default: int = 0) -> int:
-    """Converte um valor para inteiro rejeitando booleanos ou decimais fracionários."""
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        raise ValueError("Valor inválido (bool não permitido para inteiros)")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
-            raise ValueError("Valor decimal não permitido onde inteiro é esperado")
-        return int(value)
-    if isinstance(value, str):
-        v = value.strip()
-        if v == "":
-            return default
-        try:
-            f_val = float(v)
-            if not math.isfinite(f_val) or not f_val.is_integer():
-                raise ValueError("Valor decimal não permitido onde inteiro é esperado")
-            return int(f_val)
-        except ValueError:
-            pass
-    raise ValueError("Valor inválido para número inteiro")
 
 
 # =====================================================================================
@@ -1303,13 +1084,6 @@ def build_topics(device_id: str) -> dict[str, str]:
         "command_topic": f"{base}/{device_id}/command",
         "ack_topic": f"{base}/{device_id}/ack",
     }
-
-
-def _command_id_from_idempotency_key(device_id: str, key: str) -> str:
-    """Gera um `command_id` determinístico a partir do cabeçalho `Idempotency-Key`."""
-    raw = f"{device_id}:{key}".encode("utf-8")
-    h = hashlib.sha1(raw).hexdigest()[:16]
-    return f"man-{h}"
 
 
 def _extract_auth_details(event: dict[str, Any]) -> dict[str, str]:

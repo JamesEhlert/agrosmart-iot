@@ -1,0 +1,110 @@
+"""
+AgroSmart V5 — SendCommand — `sendcommand/requisicao.py`
+
+Leitura do evento HTTP do API Gateway (método, cabeçalhos, IP de origem), *hashes* de
+identificadores para limites e conversões de parâmetros. Sem rede, sem estado global.
+
+CODE-01 onda (a), SendCommand v5.41.0 (2026-12-09): funções movidas, sem mudar uma linha, do arquivo único
+`lambda_function.py` (v5.40.0). O módulo principal as reexporta com o mesmo nome, então quem as
+chama (inclusive os testes) não muda. Regra deste pacote: nada aqui lê variável global do módulo
+principal nem fala com a rede.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from typing import Any
+
+
+def _get_http_method(event: dict[str, Any]) -> str:
+    """Extrai o método HTTP tanto de eventos REST API v1 quanto HTTP API v2."""
+    if isinstance(event, dict) and "httpMethod" in event:
+        return event["httpMethod"] or ""
+    rc = (event or {}).get("requestContext", {}) if isinstance((event or {}).get("requestContext", {}), dict) else {}
+    http = (rc.get("http", {}) if isinstance(rc, dict) else {}) or {}
+    return http.get("method", "") or ""
+
+
+def _get_headers(event: dict[str, Any]) -> dict[str, str]:
+    """Normaliza todos os cabeçalhos HTTP para chaves em letras minúsculas."""
+    headers = (event or {}).get("headers", {}) if isinstance(event, dict) else {}
+    if not isinstance(headers, dict):
+        return {}
+    return {
+        k.lower(): v
+        for k, v in headers.items()
+        if isinstance(k, str) and isinstance(v, str)
+    }
+
+
+def _extract_source_ip(event: dict[str, Any]) -> str:
+    """
+    Extrai o endereço IP do cliente exclusivamente do `requestContext` autoritativo
+    do Amazon API Gateway (REST v1 `identity.sourceIp` ou HTTP v2 `http.sourceIp`).
+    """
+    if not isinstance(event, dict):
+        return "unknown"
+    rc = event.get("requestContext")
+    if isinstance(rc, dict):
+        ident = rc.get("identity")
+        if isinstance(ident, dict) and isinstance(ident.get("sourceIp"), str):
+            ip = ident["sourceIp"].strip()
+            if ip:
+                return ip
+        http_blk = rc.get("http")
+        if isinstance(http_blk, dict) and isinstance(http_blk.get("sourceIp"), str):
+            ip = http_blk["sourceIp"].strip()
+            if ip:
+                return ip
+    return "unknown"
+
+
+def _hash_ip(source_ip: str) -> str:
+    """Gera identificador pseudonimizado do IP (SHA-256 truncado) para chave de rate limit."""
+    return hashlib.sha256(source_ip.encode("utf-8")).hexdigest()[:24]
+
+
+def _hash_rate_subject(raw: str) -> str:
+    """Identificador estável e curto para a chave do limite (nunca grava o UID por inteiro)."""
+    return hashlib.sha256(str(raw).encode("utf-8")).hexdigest()[:16]
+
+
+def _rate_limited_message(reason: str, retry_sec: int, is_demo: bool) -> str:
+    if reason == "config_rate_limited":
+        return (f"Muitos ajustes seguidos nesta estação. Aguarde {retry_sec} s para o próximo ajuste.")
+    prefix = "Modo Usuário Teste: " if is_demo else ""
+    return f"{prefix}Muitos pedidos em pouco tempo. Aguarde {retry_sec} s e tente de novo."
+
+
+def parse_int(value: Any, default: int = 0) -> int:
+    """Converte um valor para inteiro rejeitando booleanos ou decimais fracionários."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError("Valor inválido (bool não permitido para inteiros)")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError("Valor decimal não permitido onde inteiro é esperado")
+        return int(value)
+    if isinstance(value, str):
+        v = value.strip()
+        if v == "":
+            return default
+        try:
+            f_val = float(v)
+            if not math.isfinite(f_val) or not f_val.is_integer():
+                raise ValueError("Valor decimal não permitido onde inteiro é esperado")
+            return int(f_val)
+        except ValueError:
+            pass
+    raise ValueError("Valor inválido para número inteiro")
+
+
+def _command_id_from_idempotency_key(device_id: str, key: str) -> str:
+    """Gera um `command_id` determinístico a partir do cabeçalho `Idempotency-Key`."""
+    raw = f"{device_id}:{key}".encode("utf-8")
+    h = hashlib.sha1(raw).hexdigest()[:16]
+    return f"man-{h}"
