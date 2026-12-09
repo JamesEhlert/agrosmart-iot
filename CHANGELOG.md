@@ -18,6 +18,29 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.6.0] — 2026-12-09
+
+### Added
+- **Failure modes and runbooks** (`docs/operacao/`, Portuguese).
+  - **FMEA:** 27 failure modes across the station, the OTA path and the cloud. Each one lists the effect,
+    the automatic reaction and the safe state it ends in, how it is detected, a severity/occurrence/detection
+    score and the evidence.
+  - **Main finding:** the three high-priority items share one cause, open-loop control. There is no flow
+    sensor, so a welded relay, a valve that never opened or a soil probe out of the ground go unnoticed.
+    The fix is recorded for V6.
+  - **10 runbooks:** triage of the 7 e-mail alarms, station offline, OTA rollback, faulty sensors, SD card,
+    weather API down, HTTP 429, station certificate rotation (key generated on the PC, OTA rollback as the
+    safety net), Lambda deploy rollback and replay of messages an IoT rule could not deliver.
+- **ADR 0006:** keep the API authorizer cache at 300 s. The authorizer only validates the token and grants
+  the whole stage; guest sessions and station ownership are checked by the functions on every request. The
+  cache's only real effect is that a token can pass the gateway for up to 5 minutes after it expires. The ADR
+  lists the conditions for revisiting the decision.
+
+### Changed
+- Threat model 1.2: P-01 decided (ADR 0006), P-11 now points to the certificate runbook, D-07 to the replay
+  runbook. Specification, troubleshooting guide and READMEs link to the new folder. The versioning table
+  showed the repository at 1.4.0; it now shows 1.6.0.
+
 ## [repo 1.5.3] — 2026-12-09
 
 ### Security

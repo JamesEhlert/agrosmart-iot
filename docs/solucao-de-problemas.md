@@ -1,7 +1,9 @@
 # Solução de problemas
 
 Guia por **sintoma**: o que você vê, a causa mais provável, como confirmar e o que fazer. As regras
-citadas (RN-xxx) estão em [regras de negócio](especificacao/regras-de-negocio.md).
+citadas (RN-xxx) estão em [regras de negócio](especificacao/regras-de-negocio.md). Para o lado do operador
+(o que fazer quando chega um alarme, como trocar o certificado, como desfazer um deploy), veja os
+[runbooks](operacao/README.md).
 
 Princípio que explica boa parte dos casos: **na dúvida, a estação não irriga.** Muitos "problemas"
 são proteções funcionando (válvula que fecha sozinha, comando recusado, agenda que pula). O histórico

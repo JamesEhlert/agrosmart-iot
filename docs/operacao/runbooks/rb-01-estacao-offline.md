@@ -1,0 +1,57 @@
+# RB-01 — Estação offline
+
+**Quando usar:**
+- o painel mostra a estação **offline**;
+- os comandos viram "sem confirmação";
+- as agendas pulam com "telemetria velha".
+
+**Falhas relacionadas:** FM-01, FM-02, FM-09 e FM-10 nos [modos de falha](../modos-de-falha.md).
+
+## O que já está garantido sem você fazer nada
+
+- **Válvula:** se estava aberta, fechou em até 3 min sem nuvem (RN-041).
+- **Comandos:** os que chegarem atrasados vencem em 120 s, e a estação não os executa (RN-004).
+- **Leituras:** vão para o cartão SD e serão enviadas na volta, em ordem e sem repetir. O cartão aguenta
+  até ~16 dias.
+- **Recuperação automática:**
+  - o rádio Wi-Fi reinicia a cada 5 min sem conexão;
+  - com 30 min de Wi-Fi bom e MQTT caído, a estação faz um reinício controlado (no máximo 3 por dia);
+  - com 6 h sem nuvem, faz um reinício limpo.
+
+**Não é preciso correr.** O risco real de uma queda longa é outro: as agendas não rodam e a planta fica
+sem água.
+
+## Passos
+
+1. **A queda é só desta estação?** Abra o site em outra rede (no celular, sem Wi-Fi). O site e a API
+   funcionando indicam que o problema é a estação ou a internet do local.
+2. **Desde quando?** O cartão de saúde no site mostra o último contato. Anote o horário em UTC.
+3. **Internet do local:** o roteador está ligado? Outro aparelho navega pela mesma rede?
+4. **A estação está ligada?** Display: um toque no botão do display acende a tela por 5 min. Sem
+   resposta = sem energia ou travada.
+5. **Com acesso à placa**, ligue o cabo USB e abra o monitor serial (115200 baud). Procure:
+
+   | Linha no serial | Significa | O que fazer |
+   |---|---|---|
+   | `[NET]` sem IP, tentando de novo | Wi-Fi fora do alcance ou senha trocada | Aproxime o roteador. A senha está compilada no firmware: trocá-la exige gravar um firmware novo |
+   | Wi-Fi ok, `[MQTT]` ou `[TLS]` falhando | Internet sem saída, DNS, ou certificado recusado | Teste a internet do roteador. Certificado: siga o [RB-07](rb-07-troca-de-certificado.md) |
+   | Reinícios com motivo *brownout* | Fonte fraca (FM-01) | Troque por uma fonte de 5 V 2 A de qualidade |
+   | Modo seguro de energia ou de travamentos | Proteção ativa por 30 min (RN-043) | Resolva a causa; o modo seguro sai sozinho |
+   | Relógio inválido | Bateria do RTC e NTP (FM-10) | Troque a bateria do RTC; a hora volta com a internet |
+
+6. **Último recurso: reinicie a placa** (botão EN ou desligar e ligar). A válvula começa fechada (RN-040),
+   e a fila do cartão sobrevive ao reinício.
+
+## Conferir a volta
+
+- O painel volta a **online**.
+- O gráfico do período da queda se preenche sozinho em alguns minutos. É a fila do cartão sendo
+  enviada (`[DRAIN]` no serial).
+- Se o buraco **não** se preencher, siga o [RB-04](rb-04-cartao-sd.md).
+- Agendas perdidas durante a queda **não** são executadas depois, de propósito. Se a planta precisar de
+  água, irrigue manualmente.
+
+## Limite conhecido
+
+Hoje não há aviso por e-mail de estação offline: a queda só é vista por quem abre o site (FM-09,
+prioridade Média). O aviso está no backlog.

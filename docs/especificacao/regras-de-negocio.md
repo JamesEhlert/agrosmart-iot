@@ -73,8 +73,8 @@ encerra a decisão e grava no histórico o motivo de a irrigação não ter acon
 
 ## 4. Segurança física da estação
 
-Detalhes de cada falha e da reação do sistema ficam no documento de modos de falha (planejado). Aqui ficam
-as regras que o usuário percebe.
+Detalhes de cada falha e da reação do sistema ficam nos [modos de falha](../operacao/modos-de-falha.md). Aqui
+ficam as regras que o usuário percebe.
 
 | ID | Regra | Onde é garantida | Prova |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 # Modelo de ameaças
 
-**Versão:** 1.1 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1) · **Método:** STRIDE por elemento do diagrama de
+**Versão:** 1.2 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1; 1.2: P-01 decidido no ADR 0006, ligações com os [modos de falha e runbooks](../operacao/README.md)) · **Método:** STRIDE por elemento do diagrama de
 fluxo de dados (DFD), seguindo as quatro perguntas do
 [OWASP Threat Modeling](https://owasp.org/www-community/Threat_Modeling):
 
@@ -174,7 +174,7 @@ flowchart LR
 | D-03 | Botão físico usado para encher a fila de confirmações | TB4 | Pausa de 30 s depois de 10 trocas em 60 s; um registro por rajada | CHANGELOG fw 5.30.4 | ✅ |
 | D-04 | Previsão do tempo fora do ar trava as agendas | Open-Meteo | Uma nova tentativa com prazo; se falhar, a agenda segue (as proteções são os sensores locais) | RN-032 | ✅ |
 | D-05 | Abuso vira fatura | Conta | Orçamento mensal de US$ 1 com aviso por e-mail; 7 alarmes com aviso (erros de qualquer Lambda, falhas das regras do IoT, 5XX e picos de 4XX da API, agendador parado, picos de recusas) | Inventário; pacote infra 1 (2026-12-09) | ✅ |
-| D-07 | Falha numa regra do IoT apaga leituras em silêncio | F11 | As 3 regras têm ação de erro que grava a mensagem original num log (30 dias), de onde ela pode ser reprocessada; um filtro de métrica conta cada falha e um alarme avisa por e-mail na primeira | Inventário; pacote infra 1 (2026-12-09) | ✅ |
+| D-07 | Falha numa regra do IoT apaga leituras em silêncio | F11 | As 3 regras têm ação de erro que grava a mensagem original num log (30 dias), de onde ela pode ser reprocessada; um filtro de métrica conta cada falha e um alarme avisa por e-mail na primeira; reprocessamento no [RB-09](../operacao/runbooks/rb-09-reprocessar-regra-iot.md) | Inventário; pacote infra 1 (2026-12-09) | ✅ |
 | D-06 | Internet cai e dados se perdem | F10 | Fila no cartão SD com confirmação; sem nuvem por 3 min com a válvula aberta, ela fecha | RN-041, RN-044; prova de 12,3 h | ✅ |
 
 ### E — Elevação de privilégio
@@ -182,7 +182,7 @@ flowchart LR
 | ID | Ameaça | Onde | Mitigação | Evidência | Status |
 |---|---|---|---|---|---|
 | E-01 | Convidado executa ação de titular (ajustes, OTA, passes) | F4 | Lista fechada de ações do convidado no servidor; limites de duração e de sessão | RN-052; [testes](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_30_0.py) | ✅ |
-| E-02 | Sessão de convidado revogada continua valendo | F3, F4 | Sessão conferida a cada acesso nas regras e nas funções; gerar um passe novo encerra o anterior | RN-050; R11, R12 | 🟡 ver P-01 (cache do autorizador) |
+| E-02 | Sessão de convidado revogada continua valendo | F3, F4 | Sessão conferida a cada acesso nas regras e nas funções; gerar um passe novo encerra o anterior | RN-050; R11, R12 | ✅ (cache do autorizador não interfere: [ADR 0006](../adr/0006-api-authorizer-cache-300s.md)) |
 | E-03 | Uma função comprometida alcança o resto da conta | TB3 | Um papel IAM por função, com ações e recursos exatos (uma tabela, um tópico, uma pasta do S3); nenhuma política com curinga de ação | Inventário (seção de papéis) | ✅ |
 | E-04 | Ferramentas antigas que apagam dados são acionadas | TB3 | As duas funções de manutenção antigas estão neutralizadas: concorrência reservada **0** (não executam) e papel sem permissão além de escrever log | Inventário | ✅ |
 | E-05 | Conta administrativa invadida | Conta | MFA na raiz e no usuário administrador; nenhuma chave de acesso de longo prazo; política de senha forte; IAM Access Analyzer ligado | Inventário | ✅ |
@@ -192,7 +192,7 @@ flowchart LR
 
 | ID | Risco | Decisão | Motivo | Próximo passo |
 |---|---|---|---|---|
-| P-01 | O autorizador guarda a decisão por **300 s** por token. A documentação antiga dizia 0 | 🔲 decidir | Para o titular, o próprio token do Firebase já vale até 1 h, então o cache não piora o caso. Para o convidado, as funções e as regras conferem a sessão a cada pedido, mas a decisão do Gateway sobre um passe antigo pode durar até 5 min | Medir o custo de TTL 0 (o autorizador roda ~340 vezes por dia, folgado no nível gratuito) e escolher; registrar num ADR |
+| P-01 | O autorizador guarda a decisão por **300 s** por token. A documentação antiga dizia 0 | ✅ decidido em 2026-12-09: manter ([ADR 0006](../adr/0006-api-authorizer-cache-300s.md)) | O autorizador só confere o próprio token (assinatura, emissor, validade) e libera o estágio inteiro; nunca lê a sessão. Quem confere a sessão do convidado e a posse da estação são as funções, a cada pedido. Efeito real do cache: um token pode passar pelo Gateway até 5 min depois de vencer (1 h 05 em vez de 1 h) | Rever se o App Check passar a barrar, se o autorizador passar a conferir revogação ou sessão, ou se a política deixar de cobrir o estágio inteiro |
 | P-02 | Acesso físico à estação permite ler o certificado e o Wi-Fi da memória | ⚠️ aceito | Sem Secure Boot e criptografia da flash ([ADR 0004](../adr/0004-signed-ota-without-secure-boot.md)) | Provisionar as credenciais na NVS e tirá-las do binário (SEC-09); revogar o certificado se a estação for roubada |
 | P-03 | Sem WAF e sem GuardDuty | ⚠️ aceito | Custam fora do nível gratuito; os limites por rota e por pessoa, os alarmes e o CloudTrail cobrem o porte do projeto | Reavaliar se houver mais de uma estação ou usuários reais |
 | P-04 | O IP nos limites de tentativa é um SHA-256 **sem chave secreta**; o espaço de IPv4 é pequeno o bastante para reverter | 🔲 aberto | Pseudonimização fraca | Trocar por HMAC com segredo do Parameter Store (mudança de produção, com deploy) |
@@ -201,7 +201,7 @@ flowchart LR
 | P-07 | Rotas legadas do passe ainda aceitas por padrão | 🔲 aberto | Compatibilidade com versões antigas do site | Medir uso nos logs e desligar (SC-05) |
 | P-08 | Chaves de contas de serviço de longa duração | ⚠️ aceito por ora | O Firebase Admin SDK fora do Google exige credencial; estão como SecureString com leitura mínima | Federação de identidade (sem chave) numa versão futura |
 | P-10 | Erros das regras do IoT iam para um log sem alarme | ✅ resolvido em 2026-12-09 | Os 5 alarmes de erro por função viraram 1 alarme da soma de erros de todas as Lambdas (que passou a cobrir também o autorizador); a vaga foi para o alarme das regras do IoT. Total: 7 de 10 alarmes gratuitos | — |
-| P-11 | Certificado da estação vale até 2049 | ⚠️ aceito | Validade longa é o padrão dos certificados emitidos pelo AWS IoT; a proteção real é poder **revogar** e trocar | Escrever o procedimento de troca de certificado (runbook do DOC-C) |
+| P-11 | Certificado da estação vale até 2049 | ⚠️ aceito | Validade longa é o padrão dos certificados emitidos pelo AWS IoT; a proteção real é poder **revogar** e trocar. Procedimento escrito: [RB-07](../operacao/runbooks/rb-07-troca-de-certificado.md) (chave gerada no PC, troca com volta automática pela OTA) | Ensaiar o RB-07 uma vez |
 | P-09 | App Check desligado | ⚠️ aceito | Ligado, ele bloqueava avaliadores com VPN ou bloqueadores; o código continua pronto | Religar se surgir abuso automatizado |
 
 ## 7. Como este documento é mantido
