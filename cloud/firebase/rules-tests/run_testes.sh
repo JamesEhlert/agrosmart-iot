@@ -5,6 +5,9 @@
 # Agora o firebase.json aponta para ./firestore.rules, uma COPIA feita aqui antes de cada rodada
 # (ignorada pelo git). Os testes tambem leem o arquivo escolhido (RULES_FILE).
 # Saida != 0 se algum teste falhar em qualquer arquivo (portao do CI).
+# repo 1.0.1 (09/12): "node --test tests/" (pasta) so funciona ate o Node 20; no Node 22 o node tenta
+# executar a pasta como arquivo ("test at tests:1:1") e a suite nem roda (1a execucao do CI publico).
+# Agora a lista de arquivos vai explicita (tests/*.test.mjs), o que vale em qualquer versao.
 cd "$(dirname "$0")" || exit 1
 [ $# -eq 0 ] && set -- ../firestore.rules
 JV=$(java -version 2>&1 | awk -F'"' '/version/{print $2}' | cut -d. -f1)
@@ -17,10 +20,10 @@ for R in "$@"; do
   [ -f "$R" ] || { echo "ERRO: arquivo de regras nao encontrado: $R"; RC=1; continue; }
   [ "$R" -ef firestore.rules ] || cp "$R" firestore.rules
   RULES_FILE="firestore.rules" npx --yes "$FT" emulators:exec --only firestore --project demo-agrosmart-rules \
-    "node --test --test-reporter=spec tests/" > /tmp/rules_run.log 2>&1
+    "node --test --test-reporter=spec tests/*.test.mjs" > /tmp/rules_run.log 2>&1
   E=$?
   grep -E '(✔|✖) R[0-9]{2}|ℹ (tests|pass|fail) ' /tmp/rules_run.log
-  grep -qE '(✔|✖) R[0-9]{2}' /tmp/rules_run.log || { echo "--- (sem resultados; ultimas linhas do log)"; tail -25 /tmp/rules_run.log; }
+  grep -qE '(✔|✖) R[0-9]{2}' /tmp/rules_run.log || { echo "--- (sem resultados; ultimas linhas do log)"; tail -60 /tmp/rules_run.log; }
   echo "exit=$E"; [ "$E" -ne 0 ] && RC=$E
 done
 exit $RC

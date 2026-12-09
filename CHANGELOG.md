@@ -16,6 +16,12 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.0.1] — 2026-12-09
+
+### Fixed
+- Firestore rules CI: Node.js 22 no longer runs a directory passed to `node --test`; the runner now
+  passes the test files explicitly (`tests/*.test.mjs`).
+
 ## [repo 1.0.0] — 2026-12-08
 
 Reproducible portfolio release: anyone can clone, build and run every test suite without a cloud
