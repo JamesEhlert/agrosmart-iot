@@ -1,5 +1,5 @@
-# Documentation: API contracts (OpenAPI + AsyncAPI) checked against the real code, and every internal
-# link of the documentation (files and #anchors).
+# Documentation: API contracts (OpenAPI + AsyncAPI) checked against the real code, every internal
+# link of the documentation (files and #anchors) and the syntax of every Mermaid diagram.
 name: Docs
 
 on:
@@ -44,6 +44,9 @@ jobs:
 
       - name: Internal links of the documentation
         run: node ../verificar_links.mjs ../..
+
+      - name: Mermaid diagrams (syntax, official mermaid parser)
+        run: node verificar_mermaid.mjs ../..
 
       - name: Summary
         if: always()

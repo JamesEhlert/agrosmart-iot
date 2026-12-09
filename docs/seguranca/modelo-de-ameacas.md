@@ -1,6 +1,6 @@
 # Modelo de ameaças
 
-**Versão:** 1.4 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1; 1.2: P-01 decidido no ADR 0006, ligações com os [modos de falha e runbooks](../operacao/README.md); 1.3: P-04 resolvido; 1.4: P-05 em andamento) · **Método:** STRIDE por elemento do diagrama de
+**Versão:** 1.5 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1; 1.2: P-01 decidido no ADR 0006, ligações com os [modos de falha e runbooks](../operacao/README.md); 1.3: P-04 resolvido; 1.4: P-05 em andamento; 1.5: alarme de estação offline, D-05) · **Método:** STRIDE por elemento do diagrama de
 fluxo de dados (DFD), seguindo as quatro perguntas do
 [OWASP Threat Modeling](https://owasp.org/www-community/Threat_Modeling):
 
@@ -173,7 +173,7 @@ flowchart LR
 | D-02 | Desgaste do relé por LIGAR repetido | F10 | Rajada de 6 e depois 1 a cada 30 s, no servidor **e** no firmware; DESLIGAR nunca barrado | RN-006 | ✅ |
 | D-03 | Botão físico usado para encher a fila de confirmações | TB4 | Pausa de 30 s depois de 10 trocas em 60 s; um registro por rajada | CHANGELOG fw 5.30.4 | ✅ |
 | D-04 | Previsão do tempo fora do ar trava as agendas | Open-Meteo | Uma nova tentativa com prazo; se falhar, a agenda segue (as proteções são os sensores locais) | RN-032 | ✅ |
-| D-05 | Abuso vira fatura | Conta | Orçamento mensal de US$ 1 com aviso por e-mail; 7 alarmes com aviso (erros de qualquer Lambda, falhas das regras do IoT, 5XX e picos de 4XX da API, agendador parado, picos de recusas) | Inventário; pacote infra 1 (2026-12-09) | ✅ |
+| D-05 | Abuso vira fatura | Conta | Orçamento mensal de US$ 1 com aviso por e-mail; 8 alarmes com aviso (erros de qualquer Lambda, falhas das regras do IoT, 5XX e picos de 4XX da API, agendador parado, picos de recusas, estação sem telemetria) | Inventário; pacotes infra 1 e infra 4 (2026-12-09) | ✅ |
 | D-07 | Falha numa regra do IoT apaga leituras em silêncio | F11 | As 3 regras têm ação de erro que grava a mensagem original num log (30 dias), de onde ela pode ser reprocessada; um filtro de métrica conta cada falha e um alarme avisa por e-mail na primeira; reprocessamento no [RB-09](../operacao/runbooks/rb-09-reprocessar-regra-iot.md) | Inventário; pacote infra 1 (2026-12-09) | ✅ |
 | D-06 | Internet cai e dados se perdem | F10 | Fila no cartão SD com confirmação; sem nuvem por 3 min com a válvula aberta, ela fecha | RN-041, RN-044; prova de 12,3 h | ✅ |
 

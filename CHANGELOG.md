@@ -18,42 +18,25 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
-## [repo 1.6.0] — 2026-12-09
+## [repo 1.8.0] — 2026-12-09
 
 ### Added
-- **Failure modes and runbooks** (`docs/operacao/`, Portuguese).
-  - **FMEA:** 27 failure modes across the station, the OTA path and the cloud. Each one lists the effect,
-    the automatic reaction and the safe state it ends in, how it is detected, a severity/occurrence/detection
-    score and the evidence.
-  - **Main finding:** the three high-priority items share one cause, open-loop control. There is no flow
-    sensor, so a welded relay, a valve that never opened or a soil probe out of the ground go unnoticed.
-    The fix is recorded for V6.
-  - **10 runbooks:** triage of the 7 e-mail alarms, station offline, OTA rollback, faulty sensors, SD card,
-    weather API down, HTTP 429, station certificate rotation (key generated on the PC, OTA rollback as the
-    safety net), Lambda deploy rollback and replay of messages an IoT rule could not deliver.
-- **ADR 0006:** keep the API authorizer cache at 300 s. The authorizer only validates the token and grants
-  the whole stage; guest sessions and station ownership are checked by the functions on every request. The
-  cache's only real effect is that a token can pass the gateway for up to 5 minutes after it expires. The ADR
-  lists the conditions for revisiting the decision.
+- **E-mail when the station goes silent** (failure mode FM-09). A CloudWatch alarm on the free
+  `AWS/IoT TopicMatch` metric of the telemetry rule fires after 15 minutes without a single reading and
+  sends a second e-mail when readings resume. Missing data counts as a problem, because a silent station
+  publishes no metric at all. It reuses the SNS topic of the other alarms: 8 of the 10 free alarms.
+  The FMEA detection score for FM-09 drops from 3 to 2; its priority stays Medium, because knowing about
+  the outage does not run the missed schedules. Runbooks RB-00 and RB-01 cover the new alarm and its
+  known limits (a telemetry interval above 10 minutes would cause false alarms; the metric sums every
+  station, which is fine for the single station deployed today).
+- **Mermaid check in CI.** Every ```` ```mermaid ```` block in the documentation (19 today) now goes
+  through the official Mermaid parser in the Docs workflow. A syntax slip such as a `;` inside a sequence
+  message used to reach the page as an error box; now it fails the build. Pinned in
+  `docs/contratos/package-lock.json` (mermaid 12.4.1, jsdom, DOMPurify; `npm audit`: 0).
 
 ### Changed
-- Threat model 1.2: P-01 decided (ADR 0006), P-11 now points to the certificate runbook, D-07 to the replay
-  runbook. Specification, troubleshooting guide and READMEs link to the new folder. The versioning table
-  showed the repository at 1.4.0; it now shows 1.6.0.
-
-## [repo 1.5.3] — 2026-12-09
-
-### Security
-- Dependabot flagged 2 advisories (1 high, 1 low) in `@grpc/grpc-js` 1.9.16, pulled in by the Firebase SDK in
-  the Firestore rules **tests** (`cloud/firebase/rules-tests/`), right after their lockfile was published in
-  repo 1.5.1. Both affect gRPC *servers* (certificate auth context, error messages); the tests are a gRPC
-  client talking to a local emulator, so there was no real exposure. Fixed anyway with an `overrides` entry
-  pinning 1.14.7, the same version the web app already uses (`npm audit`: 0).
-
-### Changed
-- Threat model 1.1: the AWS hardening package was applied — failures of the IoT rules now raise an alarm,
-  the backups bucket refuses non-TLS access, the rate-limit table is protected against deletion and the
-  duplicate permission statements are gone (D-05, D-07 and the open items P-06 and P-10 updated).
+- Changelog entries are back in newest-first order.
+- Threat model 1.5 (D-05: 8 alarms), FMEA 1.1, privacy notes and the arc42 risk table updated.
 
 ## [repo 1.7.0] — 2026-12-09
 
@@ -138,6 +121,43 @@ history contains release snapshots rather than every working commit.
   - every package name reachable from the main file, either as the same object or as a forwarding-only
     wrapper;
   - one behavioural check that patching a setting in the main file reaches the moved function.
+
+## [repo 1.6.0] — 2026-12-09
+
+### Added
+- **Failure modes and runbooks** (`docs/operacao/`, Portuguese).
+  - **FMEA:** 27 failure modes across the station, the OTA path and the cloud. Each one lists the effect,
+    the automatic reaction and the safe state it ends in, how it is detected, a severity/occurrence/detection
+    score and the evidence.
+  - **Main finding:** the three high-priority items share one cause, open-loop control. There is no flow
+    sensor, so a welded relay, a valve that never opened or a soil probe out of the ground go unnoticed.
+    The fix is recorded for V6.
+  - **10 runbooks:** triage of the 7 e-mail alarms, station offline, OTA rollback, faulty sensors, SD card,
+    weather API down, HTTP 429, station certificate rotation (key generated on the PC, OTA rollback as the
+    safety net), Lambda deploy rollback and replay of messages an IoT rule could not deliver.
+- **ADR 0006:** keep the API authorizer cache at 300 s. The authorizer only validates the token and grants
+  the whole stage; guest sessions and station ownership are checked by the functions on every request. The
+  cache's only real effect is that a token can pass the gateway for up to 5 minutes after it expires. The ADR
+  lists the conditions for revisiting the decision.
+
+### Changed
+- Threat model 1.2: P-01 decided (ADR 0006), P-11 now points to the certificate runbook, D-07 to the replay
+  runbook. Specification, troubleshooting guide and READMEs link to the new folder. The versioning table
+  showed the repository at 1.4.0; it now shows 1.6.0.
+
+## [repo 1.5.3] — 2026-12-09
+
+### Security
+- Dependabot flagged 2 advisories (1 high, 1 low) in `@grpc/grpc-js` 1.9.16, pulled in by the Firebase SDK in
+  the Firestore rules **tests** (`cloud/firebase/rules-tests/`), right after their lockfile was published in
+  repo 1.5.1. Both affect gRPC *servers* (certificate auth context, error messages); the tests are a gRPC
+  client talking to a local emulator, so there was no real exposure. Fixed anyway with an `overrides` entry
+  pinning 1.14.7, the same version the web app already uses (`npm audit`: 0).
+
+### Changed
+- Threat model 1.1: the AWS hardening package was applied — failures of the IoT rules now raise an alarm,
+  the backups bucket refuses non-TLS access, the rate-limit table is protected against deletion and the
+  duplicate permission statements are gone (D-05, D-07 and the open items P-06 and P-10 updated).
 
 ## [cmd 5.41.0] — 2026-12-09
 

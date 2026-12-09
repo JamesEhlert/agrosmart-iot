@@ -6,11 +6,15 @@
   "scripts": {
     "lint:openapi": "redocly lint openapi.yaml",
     "verificar": "node verificar_contratos.mjs",
-    "test": "npm run lint:openapi && npm run verificar"
+    "mermaid": "node verificar_mermaid.mjs ../..",
+    "test": "npm run lint:openapi && npm run verificar && npm run mermaid"
   },
   "devDependencies": {
     "@asyncapi/parser": "3.6.6",
     "@redocly/cli": "2.88.0",
+    "dompurify": "3.5.1",
+    "jsdom": "25.0.1",
+    "mermaid": "12.4.1",
     "yaml": "2.9.1"
   }
 }

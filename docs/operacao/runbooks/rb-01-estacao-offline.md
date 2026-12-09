@@ -1,6 +1,7 @@
 # RB-01 — Estação offline
 
 **Quando usar:**
+- chegou o e-mail do alarme `AgroSmart-V5-Estacao-Offline` (15 min sem telemetria);
 - o painel mostra a estação **offline**;
 - os comandos viram "sem confirmação";
 - as agendas pulam com "telemetria velha".
@@ -45,6 +46,7 @@ sem água.
 ## Conferir a volta
 
 - O painel volta a **online**.
+- Chega o e-mail de **OK** do alarme `AgroSmart-V5-Estacao-Offline` (em até 5 min depois da 1ª leitura).
 - O gráfico do período da queda se preenche sozinho em alguns minutos. É a fila do cartão sendo
   enviada (`[DRAIN]` no serial).
 - Se o buraco **não** se preencher, siga o [RB-04](rb-04-cartao-sd.md).
@@ -53,5 +55,10 @@ sem água.
 
 ## Limite conhecido
 
-Hoje não há aviso por e-mail de estação offline: a queda só é vista por quem abre o site (FM-09,
-prioridade Média). O aviso está no backlog.
+- O e-mail sai depois de **15 min** sem telemetria. Se o intervalo de telemetria da estação for
+  configurado acima de 10 min, o alarme avisa à toa: ajuste o intervalo ou a janela do alarme
+  (`tools/aws/infra4_aws.py`).
+- O alarme soma a telemetria de **todas** as estações. Com uma só (hoje), basta; com várias, a queda
+  de uma delas não apareceria. Aí será preciso uma métrica por estação.
+- O e-mail avisa, mas não resolve: as agendas continuam sem rodar até a estação voltar (FM-09 segue
+  com prioridade Média).

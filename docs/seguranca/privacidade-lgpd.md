@@ -99,7 +99,7 @@ Resumo do art. 46 aplicado ao projeto. O detalhe está no [modelo de ameaças](m
 | Controle de acesso | Regras do Firestore testadas (51 testes); posse da estação conferida no servidor; um papel IAM mínimo por função |
 | Pseudonimização | IP como HMAC com chave secreta; sessão do convidado como *hash*; convidado sem dado de identificação |
 | Minimização na visão do convidado | Coordenadas arredondadas; nenhum dado do dono |
-| Registro e alerta | CloudTrail; 7 alarmes com aviso por e-mail (inclusive falha das regras do IoT); retenção de logs de 30 dias |
+| Registro e alerta | CloudTrail; 8 alarmes com aviso por e-mail (inclusive falha das regras do IoT e estação sem telemetria); retenção de logs de 30 dias |
 | Contas administrativas | MFA na raiz e no administrador; nenhuma chave de acesso de longo prazo |
 | Repositório público | Exportador que barra e-mails, IPs, coordenadas e IDs antes de publicar |
 

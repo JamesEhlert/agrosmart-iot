@@ -392,7 +392,7 @@ flowchart TB
     LAMB["6 Lambdas ativas (Python 3.11 e Node.js)<br/>+ 2 ferramentas de manutenção inativas"]
     IOTC["IoT Core: 1 Thing, 1 certificado, 3 regras"]
     DATA["DynamoDB (2 tabelas) · S3 (3 buckets) · SSM"]
-    OBS["CloudWatch: logs 30 dias, 7 alarmes ·<br/>CloudTrail · Budgets · Device Defender"]
+    OBS["CloudWatch: logs 30 dias, 8 alarmes ·<br/>CloudTrail · Budgets · Device Defender"]
     EVB["EventBridge: agendador (1 min)<br/>e aquecimento da SendCommand (5 min)"]
   end
   subgraph GCP["Google Cloud · projeto agrosmart-v5"]
@@ -448,8 +448,8 @@ não perde a confirmação ([ADR 0002](../adr/0002-idempotent-commands-with-dura
 - **Logs:** JSON com `event_name`, sem token, e-mail, UID completo ou IP em claro.
 
 ### 8.4 Observabilidade
-7 alarmes com aviso por e-mail (erros de qualquer função, falha das regras do IoT, 5XX e picos de 4XX,
-agendador parado, picos de recusas), orçamento mensal, CloudTrail e auditoria diária do Device Defender.
+8 alarmes com aviso por e-mail (erros de qualquer função, falha das regras do IoT, 5XX e picos de 4XX,
+agendador parado, picos de recusas, estação 15 min sem telemetria), orçamento mensal, CloudTrail e auditoria diária do Device Defender.
 Cada alarme tem um caminho no [runbook de triagem](../operacao/runbooks/rb-00-alarme-recebido.md).
 
 ### 8.5 Falha segura
@@ -519,7 +519,7 @@ e [modos de falha](../operacao/modos-de-falha.md#7-onde-investir-o-que-a-anális
 |---|---|---|
 | **Malha aberta:** a estação não mede se a água saiu (relé colado, válvula que não abre, sensor de solo errado) | Alta | Sensor de vazão e conferência de plausibilidade para a V6; conferência manual no RB-03 |
 | Acesso físico à estação revela certificado e Wi-Fi | Aceito | Sem Secure Boot (ADR 0004); troca de certificado documentada (RB-07) |
-| Estação offline sem aviso por e-mail | Média | Visível no site; aviso no backlog |
+| Estação offline: as agendas param até ela voltar | Média | E-mail em 15 min (alarme `AgroSmart-V5-Estacao-Offline`); RB-01 |
 | Sem WAF e sem GuardDuty | Aceito | Custo; limites e alarmes cobrem o porte |
 | Contas de serviço antigas do Google | Em andamento | Leitura retirada das permissões e chaves já desativadas; apagar a partir de 12/12 |
 

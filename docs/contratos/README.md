@@ -27,15 +27,20 @@ O workflow **Docs** roda a cada mudança:
    errados (mudar 900 para 899, tirar uma ação, renomear um tópico): todos reprovaram.
 3. **Links:** [`../verificar_links.mjs`](../verificar_links.mjs) confere todos os links internos de toda a
    documentação, inclusive as âncoras (`#secao`).
+4. **Diagramas:** [`verificar_mermaid.mjs`](verificar_mermaid.mjs) passa cada bloco ` ```mermaid ` da
+   documentação pelo analisador oficial do Mermaid. Um erro de sintaxe (por exemplo, `;` dentro de uma
+   mensagem de diagrama de sequência) faria o GitHub mostrar um quadro de erro no lugar do desenho;
+   aqui ele reprova o CI antes de chegar à página.
 
 Rodar na sua máquina (Node.js 22):
 
 ```bash
 cd docs/contratos
-npm install
+npm ci
 npx redocly lint openapi.yaml
 node verificar_contratos.mjs
 node ../verificar_links.mjs ../..
+node verificar_mermaid.mjs ../..
 ```
 
 ## O que fica fora

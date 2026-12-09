@@ -3,7 +3,7 @@
 **Quando usar:** chegou um e-mail "ALARM" da AWS (CloudWatch) ou o aviso do orçamento mensal.
 **Tempo típico:** 5 a 15 min para descobrir a causa. **Risco dos passos 1 e 2:** nenhum (só leitura).
 
-## Os 7 alarmes e o que cada um quer dizer
+## Os 8 alarmes e o que cada um quer dizer
 
 | Alarme | Dispara quando | Primeira suspeita | Vá para |
 |---|---|---|---|
@@ -13,6 +13,7 @@
 | `AgroSmart-API-5XX` | A API devolveu 5 ou mais erros de servidor | Mesmo que erros das Lambdas | Passo 2 |
 | `AgroSmart-V5-APIGW-4XX-AbuseSpike` | Pico de recusas 4XX (40 ou mais) | Robô testando a API, ou o site em laço depois de uma sessão vencida | [RB-06](rb-06-limite-429.md) |
 | `AgroSmart-Pico-Tokens-Recusados` | 20 ou mais tokens recusados pelo autorizador | Tokens forjados ou vencidos em massa | Passo 2 com o autorizador |
+| `AgroSmart-V5-Estacao-Offline` | 15 min sem nenhuma telemetria da estação (e e-mail de OK quando volta) | Internet do local, energia ou estação travada | [RB-01](rb-01-estacao-offline.md) |
 | `AgroSmart-Pico-Resgates-Demo-Recusados` | 15 ou mais resgates de passe de convidado recusados | Tentativa de adivinhar passes (já barrada pelos limites, RN-051) | Passo 2 com a SendCommand |
 
 O **orçamento mensal** avisa quando o gasto previsto passa do limite combinado. Abuso que vira fatura
