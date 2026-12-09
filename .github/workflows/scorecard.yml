@@ -1,0 +1,51 @@
+# OpenSSF Scorecard: nota pública de boas práticas de segurança da cadeia de suprimentos
+# (Actions fixadas por SHA, permissões mínimas do token, política de segurança, varredura de
+# segredos, dependências vulneráveis...). O resultado aparece na aba Security e no selo do README.
+# Regras do Scorecard para publicar o resultado: sem env/defaults no workflow e no job, sem
+# permissões de escrita no nível do workflow, só os passos permitidos neste job.
+name: Scorecard
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "27 6 * * 1" # segundas, 06:27 UTC
+  branch_protection_rule:
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      security-events: write # enviar o SARIF para a aba Security
+      id-token: write        # publicar o resultado (selo) com identidade OIDC do GitHub
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run analysis
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+
+      - name: Keep the SARIF as an artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 30
+
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: results.sarif

@@ -1,0 +1,72 @@
+# Política de versões
+
+O AgroSmart é feito de partes que vão para lugares diferentes: o firmware vai para a placa por OTA,
+o site para o Firebase Hosting, cada Lambda para a AWS e as regras para o Firestore. Por isso **cada
+parte tem a sua própria versão**, e uma mudança só aumenta a versão da parte que mudou.
+
+## Componentes e onde a versão está escrita
+
+| Componente | Versão no ar (2026-12-09) | Tag | Onde a versão está no código |
+|---|---|---|---|
+| Firmware da estação | 5.31.0 | `fw-vX.Y.Z` | `FW_VERSION` em [`platformio.ini`](../firmware/station/platformio.ini) (valor de reserva em [`app_config.h`](../firmware/station/include/config/app_config.h)) |
+| Site (painel web) | 5.67.1 | `web-vX.Y.Z` | `version` em [`apps/web/package.json`](../apps/web/package.json); o build injeta como `__APP_VERSION__` |
+| Comandos (Lambda SendCommand) | 5.40.0 | `cmd-vX.Y.Z` | cabeçalho `VERSAO:` e campo `fw_backend` da resposta, em [`AgroSmart_V5_SendCommand.py`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) |
+| Confirmações (Lambda AckToFirestore) | 5.34.0 | `ack-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_V5_AckToFirestore.py`](../cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFirestore.py) |
+| Agendador (Lambda Scheduler_Logic) | 5.30.0 | `sched-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_Scheduler_Logic.py`](../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
+| Presença (Lambda PresenceToFirestore) | 5.29.1 | — | cabeçalho `VERSAO:` |
+| Leituras (Lambda GetTelemetry) | 5.27.0 | — | cabeçalho `VERSAO:` |
+| Autorizador (Lambda Node.js) | 5.32.0 | — | cabeçalho `VERSAO:` |
+| Regras do Firestore | 5.32.0 | `rules-vX.Y.Z` | comentário `VERSAO:` no topo de [`firestore.rules`](../cloud/firebase/firestore.rules) |
+| Repositório (CI, documentação, testes publicados) | 1.4.0 | `repo-vX.Y.Z` | [`CHANGELOG.md`](../CHANGELOG.md) |
+
+As tags `cmd-v`, `ack-v` e `rules-v` passaram a ser usadas a partir das versões 5.40.0, 5.35.0 e
+5.33.0. As Lambdas sem tag própria seguem a mesma regra de versão; a tag é criada na próxima mudança
+de cada uma. Uma tag que aparece no histórico mas não está na tabela marca uma versão que foi
+**revertida** (o motivo fica no CHANGELOG): o histórico não é reescrito.
+
+**Por que todas começam em 5:** é a quinta geração do sistema (V5). O número grande é compartilhado
+para deixar claro a que geração cada parte pertence; dentro da V5, cada parte anda no seu ritmo.
+
+## O que cada número significa (SemVer adaptado)
+
+O projeto segue o [Versionamento Semântico](https://semver.org/lang/pt-BR/): `MAIOR.MENOR.CORREÇÃO`.
+
+| Sobe | Quando | Exemplo real |
+|---|---|---|
+| **MAIOR** (5 → 6) | Muda a geração do sistema: contratos novos, outro repositório | V6 (planejada), com mais autonomia local |
+| **MENOR** (5.30 → 5.31) | Comportamento novo ou contrato ampliado, compatível com o resto | Firmware 5.31.0: barômetro BMP280 e monitor de bateria |
+| **CORREÇÃO** (5.30.5 → 5.30.6) | Defeito corrigido, sem comportamento novo | Firmware 5.30.6: coletas repetidas ao mudar o display pelo site |
+
+Para o **repositório** (`repo-v1.x`), a versão MENOR sobe quando entra documentação ou automação
+nova (por exemplo, 1.3.0: testes de caracterização) e a CORREÇÃO sobe para ajustes (1.3.1: versões
+das dependências de teste).
+
+## Regras de compatibilidade
+
+1. **O site novo tem de funcionar com a nuvem anterior.** As partes vão ao ar em momentos diferentes;
+   se o site depender de um campo novo da Lambda, ele trata a ausência do campo. A regra nasceu de um
+   incidente em que site e regras subiram fora de ordem (ver o CHANGELOG do repositório privado,
+   resumido em [Desafios e lições](../README.md#challenges-and-lessons-learned)).
+2. **Contratos mudam nos dois lados no mesmo pacote.** Mudou um limite, rota, campo ou tópico MQTT?
+   Atualize [`docs/contratos/`](contratos/) e a [especificação](especificacao/) juntos; o workflow
+   **Docs** reprova se o código e o contrato divergirem.
+3. **Firmware só avança.** O servidor recusa instalar a mesma versão ou uma mais antiga (RN-081 em
+   [regras de negócio](especificacao/regras-de-negocio.md#8-atualização-de-firmware-ota)), e a estação
+   volta sozinha para a versão anterior se a nova não se provar saudável.
+4. **Esquema de telemetria versionado.** As leituras levam `schema_version`; leitores antigos ignoram
+   campos que não conhecem, e campos não são reaproveitados com outro significado.
+
+## Como uma versão é lançada
+
+1. A mudança é feita numa branch e entra por *pull request*, com os testes do componente verdes.
+2. O número sobe **no código** (tabela acima) e o `CHANGELOG.md` ganha uma seção no formato
+   [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) (Adicionado, Alterado, Corrigido,
+   Segurança).
+3. Antes de mudar qualquer coisa é criado um **ponto de restauração**: a tag
+   `ponto-restauracao-AAAAMMDD-<pacote>` no estado anterior e um ZIP com os arquivos como estavam.
+   Em produção, além disso, a Lambda ganha uma versão imutável na AWS e um script de desfazer.
+4. Depois do deploy conferido, a tag do componente (`fw-v…`, `web-v…`) marca o commit.
+5. Este repositório público é regenerado pelo exportador com a mesma tag; as releases daqui são
+   retratos dessas tags, sem os commits intermediários.
+
+Detalhes do fluxo de trabalho: [CONTRIBUTING.md](../CONTRIBUTING.md).

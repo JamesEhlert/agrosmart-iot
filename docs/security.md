@@ -23,7 +23,20 @@ The station controls a physical valve, so security here means **data protection 
 
 ## Secrets and supply chain
 - Cloud secrets in AWS SSM Parameter Store (SecureString); nothing secret in the web bundle.
-- Python dependencies pinned by hash and audited (0 known vulnerabilities at release).
+- The Python libraries shared by the cloud functions (one Lambda layer) are pinned to exact versions in
+  [`cloud/aws/layers/agrosmart-py311-libs/requirements.txt`](../cloud/aws/layers/agrosmart-py311-libs/requirements.txt),
+  which mirrors what is deployed. `pip-audit` on 2026-12-09: 0 known vulnerabilities. Dependabot alerts watch
+  that file, the web app, the test dependencies and the documentation validators.
+  *Correction (repo 1.4.0): earlier versions of this page said "pinned by hash"; the versions are pinned,
+  not hashed, and the file that proves it was only published in 1.4.0.*
+- Every GitHub Action is pinned to a full commit SHA (with the version in a comment), and every workflow
+  token is read-only by default. A moved tag in a third-party action cannot change what runs here.
+- [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/JamesEhlert/agrosmart-iot) grades these
+  practices weekly; results go to the Security tab.
+- Each repository release exports an **SBOM** (SPDX 2.3, from GitHub's dependency graph) as a workflow
+  artifact: the full list of direct and transitive packages at that release.
+- Dependency updates are proposed by Dependabot in the private repository (with a 7-day cooldown before
+  a new version is suggested; security fixes do not wait) and arrive here through the normal release.
 - This public repository is produced by an exporter with an allowlist, a private list of forbidden values, secret-pattern scanning and a self-test; gitleaks and GitHub push protection run as extra layers.
 
 ## Tests that back these claims

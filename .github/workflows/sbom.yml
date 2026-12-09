@@ -1,0 +1,43 @@
+# SBOM (Software Bill of Materials): a lista completa das bibliotecas do repositório, diretas e
+# transitivas, no formato SPDX 2.3. Gerada pelo próprio grafo de dependências do GitHub (a mesma
+# base que o Dependabot usa), a cada release do repositório, e guardada como artefato por 90 dias.
+name: SBOM
+
+on:
+  push:
+    tags: ["repo-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sbom:
+    name: Export SBOM (SPDX)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Export from the dependency graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github+json" "repos/$REPO/dependency-graph/sbom" --jq '.sbom' > sbom.spdx.json
+          total="$(jq '.packages | length' sbom.spdx.json)"
+          {
+            echo "### SBOM (SPDX 2.3)"
+            echo "Packages: **$total**"
+            echo ""
+            echo "| Ecosystem | Packages |"
+            echo "|---|---|"
+            jq -r '[.packages[] | (.externalRefs // [] | map(select(.referenceType == "purl")) | .[0].referenceLocator // "pkg:other/")
+                     | capture("^pkg:(?<eco>[^/]+)/").eco] | group_by(.) | map("| \(.[0]) | \(length) |") | .[]' sbom.spdx.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom-spdx-${{ github.ref_name }}
+          path: sbom.spdx.json
+          retention-days: 90

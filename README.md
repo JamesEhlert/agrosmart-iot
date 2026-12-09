@@ -6,6 +6,7 @@
 [![Firestore rules](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/firestore-rules.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/firestore-rules.yml)
 [![Secret scan](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml)
 [![Docs](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/JamesEhlert/agrosmart-iot/badge)](https://scorecard.dev/viewer/?uri=github.com/JamesEhlert/agrosmart-iot)
 [![Live demo](https://img.shields.io/badge/live-agrosmart--v5.web.app-2E7D32)](https://agrosmart-v5.web.app/sobre)
 ![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)
 
@@ -20,6 +21,7 @@
 2. **Run the tests yourself:** every part of the system has a one-command test suite — see [Run it on your machine](#run-it-on-your-machine). The badges above run the same commands on every release.
 3. **Read the reasoning:** [architecture](docs/architecture.md), [security model](docs/security.md), [testing strategy](docs/testing.md) and the [decision records](docs/adr/).
 4. **Check the rules and contracts** (in Portuguese): the [system specification](docs/especificacao/) — business rules, roles and permissions, data model and glossary, each rule linked to the code that enforces it and the test that proves it — and the [API contracts](docs/contratos/) (OpenAPI + AsyncAPI), checked against the code in CI.
+5. **See how it is built and run** (in Portuguese): [hardware](docs/hardware/README.md) (parts, pinout, wiring, bench tests), [troubleshooting](docs/solucao-de-problemas.md), [versioning policy](docs/versionamento.md) and [how the project is developed](CONTRIBUTING.md).
 
 ## Screenshots
 | Dashboard (desktop) | Operation audit (desktop) |
@@ -114,11 +116,14 @@ firmware/station/            ESP32 firmware (PlatformIO, Arduino, FreeRTOS)
 firmware/station/test_host/  Firmware logic tests on the PC (g++), with fakes and build checks
 cloud/aws/lambdas/           AWS Lambda functions (Python) and the Firebase authorizer (Node.js)
 cloud/aws/tests/             Lambda unit and characterization tests (no AWS access)
+cloud/aws/layers/            Exact Python libraries of the deployed Lambda layer (watched by Dependabot)
 cloud/firebase/              Firestore security rules and their emulator test suite
 docs/                        Architecture, security, testing strategy and decision records
 docs/especificacao/          System specification: business rules, permissions, data model (Portuguese)
 docs/contratos/              API contracts: OpenAPI (REST) and AsyncAPI (MQTT), checked against the code
-.github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan, docs
+docs/hardware/               Station hardware: bill of materials, pinout, wiring, power, bench tests
+.github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan, docs,
+                             OpenSSF Scorecard and SBOM export (every action pinned by commit SHA)
 ```
 Secrets, certificates, account IDs and endpoints are **not** in this repository. Configuration values are placeholders, and `firmware/station/include/secrets.example.h` shows exactly what a real station needs.
 

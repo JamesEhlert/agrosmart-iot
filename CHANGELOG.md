@@ -16,6 +16,30 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.4.0] — 2026-12-09
+
+### Added
+- `CONTRIBUTING.md`: how the project is developed (generated public repository, pull-request flow,
+  definition of done, standards, production changes with a dry run and an undo script, safety rules that
+  also apply to AI assistants).
+- `docs/versionamento.md`: versioning policy — one SemVer line per component, where each version lives in
+  the code, compatibility rules and how a release is made.
+- `docs/solucao-de-problemas.md`: troubleshooting by symptom (station, commands and valve, schedules,
+  web/API, guest, OTA, tests and CI) and the station's reason codes.
+- `docs/hardware/`: bill of materials, pinout and I²C addresses (from `board_pins.h`), wiring of the relay
+  and the 220 V valve, power budget, optional backup battery, bench tests and design decisions.
+- `cloud/aws/layers/agrosmart-py311-libs/`: the exact 36 Python packages of the deployed Lambda layer,
+  read from AWS, so Dependabot can alert on them (`pip-audit` on 2026-12-09: no known vulnerabilities).
+- **Scorecard** workflow (OpenSSF) with results in the Security tab and a README badge, and an **SBOM**
+  workflow that exports the dependency graph (SPDX 2.3) at every repository release.
+
+### Changed
+- Every GitHub Action in every workflow is pinned to a full commit SHA (same major versions as before).
+
+### Fixed
+- `docs/security.md` said the Python dependencies were "pinned by hash"; they are pinned by version, and
+  the file proving it is now published.
+
 ## [repo 1.3.1] — 2026-12-09
 
 ### Security

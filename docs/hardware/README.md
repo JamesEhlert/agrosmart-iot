@@ -1,0 +1,200 @@
+# Hardware da estação
+
+A estação é uma placa **ESP32 DOIT DevKit V1** com sensores, um cartão microSD, um relógio, um
+display e um relé que comanda uma válvula solenoide de 220 V CA. Este documento descreve as peças, a
+pinagem, as ligações, a alimentação e os testes de bancada. A pinagem vem direto do código
+([`board_pins.h`](../../firmware/station/include/config/board_pins.h)); se os dois divergirem, o
+código vale e este documento está desatualizado.
+
+> **Segurança elétrica.** A válvula usa a rede de 220 V em área molhada. A instalação permanente
+> precisa de disjuntor DR de 30 mA e revisão de um eletricista. Os testes de bancada abaixo são
+> feitos **sem** 220 V.
+
+## Sumário
+- [1. Visão geral](#1-visão-geral)
+- [2. Lista de materiais](#2-lista-de-materiais)
+- [3. Pinagem](#3-pinagem)
+- [4. Ligações](#4-ligações)
+- [5. Alimentação](#5-alimentação)
+- [6. Válvula e segurança elétrica](#6-válvula-e-segurança-elétrica)
+- [7. Bateria de reserva (opcional)](#7-bateria-de-reserva-opcional)
+- [8. Testes de bancada](#8-testes-de-bancada)
+- [9. Decisões de projeto](#9-decisões-de-projeto)
+
+## 1. Visão geral
+
+```mermaid
+flowchart LR
+  subgraph Logica["Lado de baixa tensão (5 V / 3,3 V)"]
+    FONTE["Fonte 5 V 2 A"] --> ESP["ESP32 DevKit V1"]
+    FONTE --> BOBINA["Bobina do relé (JD-VCC)"]
+    ESP -- "I²C (GPIO21/22)" --> I2C["RTC DS3231 · AHT20+BMP280 · OLED SSD1306"]
+    ESP -- "SPI (GPIO5/18/19/23)" --> SD["microSD (fila de leituras)"]
+    ESP -- "ADC1 (GPIO32–35)" --> ANA["Solo · Chuva · UV · Luz"]
+    ESP -- "GPIO26 (opto)" --> RELE["Módulo relé"]
+    BTN["Botões (GPIO25/27)"] --> ESP
+  end
+  subgraph Potencia["Lado de 220 V CA"]
+    REDE["Rede 220 V"] --> DR["DR 30 mA"] --> FUS["Fusível 0,5–1 A"] --> CONTATO["Contato NA do relé"] --> VALV["Válvula solenoide"]
+  end
+  RELE -.isolamento.- CONTATO
+  ESP -- "Wi-Fi + MQTT/TLS" --> NUVEM["AWS IoT Core"]
+```
+
+## 2. Lista de materiais
+
+### Eletrônica (o que o firmware espera)
+
+| Peça | Função | Interface | Observação |
+|---|---|---|---|
+| ESP32 DOIT DevKit V1 | Microcontrolador com Wi-Fi | — | `board = esp32doit-devkit-v1` no `platformio.ini` |
+| Placa de expansão para a DevKit | Bornes e entrada de alimentação | — | Alimentar por 5 V (USB-C ou borne de 5 V), **não** pelo jack de 12 V (regulador linear 1117 aquece) |
+| RTC DS3231 | Relógio com bateria: hora certa sem internet | I²C `0x68` | Usado para conferir o prazo dos comandos (RN-004) |
+| Plaquinha AHT20 + BMP280 | Temperatura, umidade do ar e pressão | I²C `0x38` (AHT20), `0x76`/`0x77` (BMP280, achado no boot) | Dois termômetros independentes que precisam concordar (até 3 °C) |
+| Display OLED SSD1306 128×64 | Painel local | I²C `0x3C` | Acende por 5 min com o botão do display |
+| Módulo microSD | Fila durável das leituras durante quedas de rede | SPI, CS no GPIO5 | Cartão em FAT32 |
+| Sensor de umidade do solo (analógico) | Umidade do solo | ADC1, GPIO34 | Calibrado no site com os valores seco e úmido ([faixas](../especificacao/regras-de-negocio.md#7-configurações-da-estação)) |
+| Sensor de chuva (analógico) | Chuva agora; fecha a válvula durante a irrigação | ADC1, GPIO35 | Lido a cada 200 ms com a válvula aberta (RN-030) |
+| Sensor UV (analógico) | Índice UV | ADC1, GPIO32 | |
+| Sensor de luz (analógico) | Luminosidade | ADC1, GPIO33 | |
+| Módulo relé 5 V com optoacoplador (JQC-3FF-S-Z, 10 A 250 V CA) | Liga a válvula | GPIO26, ativo em LOW | Jumper JD-VCC removido (seção 4) |
+| 2 botões de pressão | Display e irrigação local | GPIO27 e GPIO25 para o GND | Pull-up interno; sem resistor externo |
+| LED + resistor 220–330 Ω (opcional) | Indicador externo de válvula aberta | GPIO26 | O LED azul da DevKit (GPIO2) já indica válvula aberta |
+
+### Alimentação e proteção
+
+| Peça | Função |
+|---|---|
+| Fonte 5 V 2 A certificada (protótipo: carregador USB-C de marca; campo: fonte para trilho DIN, ex.: Mean Well HDR-15-5) | Toda a lógica e a bobina do relé |
+| Capacitor 470–1000 µF/10 V + 100 nF perto do JD-VCC | Segura a tensão quando a bobina liga |
+| Capacitor 10–47 µF + 100 nF perto do conector dos sensores | Referência estável para o ADC |
+| Disjuntor DR/IDR 30 mA | Proteção de pessoas (água + 220 V) |
+| Fusível retardado 0,5–1 A na fase da válvula | Curto na válvula ou no cabo |
+| Varistor 275 V CA (S10K275 / 10D431K) nos bornes da válvula | Picos ao desligar a bobina |
+| Caixa IP65, prensa-cabos, bornes com parafuso, cabo PP 2×1,0 mm² (ou 3× com terra) | Instalação externa |
+
+### Hidráulica
+
+| Peça | Observação |
+|---|---|
+| Válvula solenoide 220 V CA pilotada por diafragma (reaproveitada de máquina de lavar) | Precisa de ~0,2–0,3 bar para abrir e fechar bem |
+| Filtro/tela antes da válvula | Sujeira no diafragma deixa a válvula pingando |
+
+## 3. Pinagem
+
+| GPIO | Uso | Tipo | Por que este pino |
+|---|---|---|---|
+| 26 | Relé da válvula (`PIN_VALVE`) | Saída, ativo em LOW | Fica em alta impedância no reset: o relé não pulsa durante boot ou OTA |
+| 2 | LED azul da DevKit: aceso = válvula aberta | Saída | Pino de *strapping*: só LED, nunca o relé (ver seção 9) |
+| 34 | Umidade do solo (`PIN_SOLO`) | ADC1, só entrada | ADC1 funciona com o Wi-Fi ligado |
+| 35 | Chuva (`PIN_CHUVA`) | ADC1, só entrada | Idem |
+| 32 | UV (`PIN_UV`) | ADC1 | Idem |
+| 33 | Luz (`PIN_LUZ`) | ADC1 | Idem |
+| 36 (VP) | Bateria de reserva (`PIN_BATTERY`), opcional | ADC1, só entrada | Máximo ~3,1 V no pino |
+| 27 | Botão do display | Entrada, pull-up interno | Toque: acende 5 min / apaga |
+| 25 | Botão de irrigação | Entrada, pull-up interno | Segurar 1 s: LIGAR (5 min); toque com válvula aberta: DESLIGAR |
+| 21 / 22 | I²C SDA / SCL | Barramento | Pinos I²C padrão do ESP32 |
+| 5 | microSD CS | SPI | |
+| 18 / 19 / 23 | SPI SCK / MISO / MOSI | Barramento | Pinos VSPI padrão |
+
+**Endereços I²C:** OLED `0x3C`, RTC `0x68`, AHT20 `0x38`, BMP280 `0x76` (SDO no GND, comum nessas
+plaquinhas) ou `0x77`. Um endereço repetido trava o barramento: confira antes de acrescentar uma peça.
+
+## 4. Ligações
+
+### Módulo relé (4 canais, optoacoplado, jumper JD-VCC)
+
+1. **Retire o jumper** JD-VCC↔VCC.
+2. **JD-VCC → 5 V** da fonte; o GND do conector de 3 pinos vai ao GND comum (ligação em estrela).
+3. **VCC do conector de entrada → 3,3 V** do ESP32; **IN1 → GPIO26**. O firmware usa
+   `VALVE_ACTIVE_LOW=1` (padrão).
+4. **Fase → fusível → COM1; NA1 → válvula;** o outro terminal da válvula vai ao neutro.
+   **Nunca use o contato NF:** se o módulo perdesse alimentação, a válvula abriria.
+5. **Rede de 220 V entre duas fases** (comum onde a tomada comum é 127 V): um contato só deixa a
+   válvula com 127 V em relação à terra mesmo desligada. Use **dois canais em série** (COM1/NA1 numa
+   fase, COM2/NA2 na outra, IN1 e IN2 juntos no GPIO26) ou um relé bipolar.
+6. Fios de 220 V só nos bornes do relé; nenhum fio de rede passa por cima da parte de baixa tensão.
+
+### Sensores, botões e barramentos
+
+- Sensores no **3,3 V da DevKit**, com GND comum com o ESP32 (mesma referência do ADC, sem laço de
+  terra). Não precisam de fonte própria.
+- Botões entre o pino e o GND (o pull-up é interno).
+- I²C: todos os módulos em paralelo em SDA/SCL, alimentados em 3,3 V.
+
+## 5. Alimentação
+
+**Uma fonte de 5 V 2 A** alimenta a placa de expansão; dela saem a bobina do relé (JD-VCC) e o ESP32,
+cujo regulador fornece 3,3 V aos sensores, ao OLED, ao SD e ao optoacoplador.
+
+| Carga (lado 5 V) | Típico / pico |
+|---|---|
+| ESP32 + Wi-Fi | 120 / 400 mA |
+| SD + OLED + sensores | 50 / 150 mA |
+| Bobina do relé (5 V) | ~72 mA |
+| **Total** | **≈ 0,65 A de pico (3,3 W)** |
+
+A fonte de 2 A dá folga de 3×. A válvula (5–8 W na rede) não passa pela fonte de 5 V.
+
+Opcional: alimentar o JD-VCC por **outra** fonte de 5 V torna real o isolamento do optoacoplador
+entre o lado de 220 V e o ESP32. Com uma fonte só o sistema funciona bem; a barreira passa a ser o
+próprio relé e a placa do módulo.
+
+**Fonte fraca causa reinícios** (*brownout*). Depois de uma série de quedas, a estação bloqueia o
+LIGAR por 30 min (RN-043 nas [regras de negócio](../especificacao/regras-de-negocio.md#4-segurança-física-da-estação)).
+
+## 6. Válvula e segurança elétrica
+
+- **Estado seguro = fechada.** O relé é ativo em LOW e o GPIO26 fica em alta impedância no reset,
+  então a válvula não abre durante boot, reset ou OTA. O contato usado é o NA.
+- **Limites no próprio firmware**, independentes da nuvem: no máximo 15 min por acionamento; fecha
+  após 3 min sem conexão com a nuvem; guarda independente que fecha se a tarefa da válvula travar;
+  2 s de espera entre fechar e reabrir (golpe de aríete). Ver RN-002, RN-041, RN-042 e RN-006.
+- **Varistor** nos bornes da válvula. Opcional: *snubber* RC (100 Ω 0,5 W + 0,1 µF X2 275 V CA) em
+  paralelo com a **válvula**. Não instale o *snubber* em paralelo com o contato do relé: a corrente
+  de fuga mantém a bobina da válvula semienergizada.
+- **Válvula pilotada:** com caixa d'água por gravidade e pouca altura ela pode não abrir ou não fechar
+  bem. Teste a pressão antes de instalar.
+
+Alternativas: relé de estado sólido para CA (ex.: Omron G3MB-202P, silencioso e com chaveamento em
+zero; a fuga de ~1 mA não segura a válvula; cuidado com falsificados) ou, para uma válvula de 12/24 V
+CC, um MOSFET *logic-level* com diodo de roda-livre e `VALVE_ACTIVE_LOW=0`.
+
+## 7. Bateria de reserva (opcional)
+
+Desligada por padrão (a estação de referência não tem bateria: `battery_present=false`). Para usar:
+
+1. Divisor resistivo da bateria para o **GPIO36**. Padrão do firmware: Li-ion 1 célula (3,0–4,2 V)
+   com divisor 100 k / 100 k (razão 2,0). Para chumbo-ácido 12 V, por exemplo, razão ~5,7 (47 k / 10 k).
+2. **O pino nunca pode passar de ~3,1 V.** Calcule o divisor para a tensão máxima da bateria.
+3. Compile com `-D ENABLE_BATTERY_MONITOR=1` e ajuste `BATTERY_DIVIDER_RATIO`, `BATTERY_EMPTY_V`,
+   `BATTERY_FULL_V` e `BATTERY_LOW_V` em [`app_config.h`](../../firmware/station/include/config/app_config.h).
+
+## 8. Testes de bancada
+
+Feitos antes de ligar a válvula na rede. Registre data e hora (UTC) e o resultado.
+
+| # | Teste | Como | Esperado |
+|---|---|---|---|
+| 1 | Relé sem 220 V, 20 ciclos | Comandos LIGAR/DESLIGAR pelo site; multímetro em continuidade entre COM1 e NA1 | Fecha com GPIO26 em LOW, abre com HIGH; LED azul acompanha |
+| 2 | Boot e reset | Ligar, apertar EN, fazer uma OTA | **Nenhum clique** do relé durante boot, reset ou OTA |
+| 3 | Botão de irrigação | Segurar 1 s; depois tocar | Liga por 5 min; o toque desliga |
+| 4 | Botão travado | Manter apertado por mais de 10 s | Se foi ele que ligou, a válvula desliga; o botão só volta a valer depois de solto (RN-045) |
+| 5 | Chuva | Molhar o sensor de chuva com a válvula aberta | Fecha em menos de 1 s, motivo `rain_interlock` |
+| 6 | Queda de rede | Desligar o roteador com a válvula aberta | Fecha em até 3 min; leituras guardadas no SD e enviadas na volta |
+| 7 | Barramento I²C | Ver o log de boot | Todos os endereços da seção 3 encontrados |
+| 8 | Fonte | Ligar a válvula 10 vezes seguidas | Sem reinício por *brownout* |
+
+## 9. Decisões de projeto
+
+| Decisão | Motivo |
+|---|---|
+| Válvula no **GPIO26**, não no GPIO2 | O GPIO2 é pino de *strapping* com pull-down no reset: com relé ativo em LOW, cada reset ou OTA dava um pulso de abertura. Corrigido no firmware 5.25.0 |
+| Sensores analógicos só no **ADC1** (GPIO32–39) | O ADC2 do ESP32 não funciona com o Wi-Fi ligado |
+| **Relé ativo em LOW** com contato **NA** | Sem sinal ou sem alimentação no módulo, a válvula fica fechada |
+| **Cartão SD** como fila durável | Nada se perde numa queda de internet (provado: 12,3 h, 1.528 de 1.528 leituras) |
+| **RTC com bateria** | Comandos têm prazo de 120 s; sem hora confiável a estação recusa LIGAR em vez de arriscar |
+| **Dois termômetros** (AHT20 e BMP280) | Um sensor travado é detectado quando os dois discordam por mais de 3 °C por 30 min |
+| Placa alimentada por **5 V**, não por 12 V | O regulador linear da placa de expansão dissiparia a diferença como calor |
+
+Ainda a acrescentar: fotos da montagem e os modelos exatos dos quatro sensores analógicos.

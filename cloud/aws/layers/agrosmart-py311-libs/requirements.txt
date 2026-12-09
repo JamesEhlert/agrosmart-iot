@@ -1,0 +1,48 @@
+# Camada (Lambda layer) agrosmart-py311-libs:1 — runtime python3.11 — usada por SendCommand,
+# GetTelemetry, AckToFirestore, PresenceToFirestore e Scheduler_Logic.
+#
+# Este arquivo ESPELHA o que está publicado na AWS (lido do pacote da camada pelo
+# tools/auditoria/diagnostico_lambdas_v1.sh em 2026-12-09T04:19Z). Ele existe para:
+#   1. registrar exatamente o que roda em produção (reprodutibilidade);
+#   2. deixar o Dependabot (grafo de dependências do GitHub) avisar sobre falhas novas nessas versões.
+# Mudar uma versão aqui NÃO muda a AWS: a camada só muda com uma nova versão publicada por script
+# com DIAGNOSTICO/CONFIRMO/desfazer (ver README.md desta pasta). Por isso esta pasta fica fora das
+# atualizações automáticas de versão do Dependabot (.github/dependabot.yml).
+#
+# pip-audit em 2026-12-09 (AWS e conferência independente): nenhuma vulnerabilidade conhecida.
+anyio==4.16.0
+cachecontrol==0.15.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==50.0.2
+firebase-admin==7.8.0
+google-api-core==2.44.0
+google-auth==2.63.1
+google-cloud-core==2.8.0
+google-cloud-firestore==2.34.1
+google-cloud-storage==3.17.2
+google-crc32c==1.9.0
+google-resumable-media==2.11.0
+googleapis-common-protos==1.76.0
+grpcio==1.85.3
+grpcio-status==1.85.3
+h11==0.16.0
+h2==4.4.1
+hpack==4.2.0
+httpcore==1.0.9
+httpx==0.28.1
+hyperframe==6.1.0
+idna==3.20
+msgpack==1.2.4
+opentelemetry-api==1.45.2
+proto-plus==1.29.0
+protobuf==6.33.6
+pyasn1==0.6.5
+pyasn1-modules==0.4.2
+pycparser==3.12
+pyjwt==2.15.1
+pytz==2026.6
+requests==2.34.2
+typing-extensions==4.16.0
+urllib3==2.8.0
