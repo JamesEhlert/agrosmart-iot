@@ -1,6 +1,6 @@
 # Modelo de ameaças
 
-**Versão:** 1.0 · **Data da análise:** 2026-12-09 · **Método:** STRIDE por elemento do diagrama de
+**Versão:** 1.1 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1) · **Método:** STRIDE por elemento do diagrama de
 fluxo de dados (DFD), seguindo as quatro perguntas do
 [OWASP Threat Modeling](https://owasp.org/www-community/Threat_Modeling):
 
@@ -173,8 +173,8 @@ flowchart LR
 | D-02 | Desgaste do relé por LIGAR repetido | F10 | Rajada de 6 e depois 1 a cada 30 s, no servidor **e** no firmware; DESLIGAR nunca barrado | RN-006 | ✅ |
 | D-03 | Botão físico usado para encher a fila de confirmações | TB4 | Pausa de 30 s depois de 10 trocas em 60 s; um registro por rajada | CHANGELOG fw 5.30.4 | ✅ |
 | D-04 | Previsão do tempo fora do ar trava as agendas | Open-Meteo | Uma nova tentativa com prazo; se falhar, a agenda segue (as proteções são os sensores locais) | RN-032 | ✅ |
-| D-05 | Abuso vira fatura | Conta | Orçamento mensal de US$ 1 com aviso por e-mail; 10 alarmes com aviso (erros por função, 5XX e picos de 4XX da API, agendador parado, picos de recusas) | Inventário | ✅ |
-| D-07 | Falha numa regra do IoT apaga leituras em silêncio | F11 | As 3 regras têm ação de erro que grava a mensagem original num log (30 dias), de onde ela pode ser reprocessada | Inventário | 🟡 falta o alarme (P-10) |
+| D-05 | Abuso vira fatura | Conta | Orçamento mensal de US$ 1 com aviso por e-mail; 7 alarmes com aviso (erros de qualquer Lambda, falhas das regras do IoT, 5XX e picos de 4XX da API, agendador parado, picos de recusas) | Inventário; pacote infra 1 (2026-12-09) | ✅ |
+| D-07 | Falha numa regra do IoT apaga leituras em silêncio | F11 | As 3 regras têm ação de erro que grava a mensagem original num log (30 dias), de onde ela pode ser reprocessada; um filtro de métrica conta cada falha e um alarme avisa por e-mail na primeira | Inventário; pacote infra 1 (2026-12-09) | ✅ |
 | D-06 | Internet cai e dados se perdem | F10 | Fila no cartão SD com confirmação; sem nuvem por 3 min com a válvula aberta, ela fecha | RN-041, RN-044; prova de 12,3 h | ✅ |
 
 ### E — Elevação de privilégio
@@ -196,11 +196,11 @@ flowchart LR
 | P-02 | Acesso físico à estação permite ler o certificado e o Wi-Fi da memória | ⚠️ aceito | Sem Secure Boot e criptografia da flash ([ADR 0004](../adr/0004-signed-ota-without-secure-boot.md)) | Provisionar as credenciais na NVS e tirá-las do binário (SEC-09); revogar o certificado se a estação for roubada |
 | P-03 | Sem WAF e sem GuardDuty | ⚠️ aceito | Custam fora do nível gratuito; os limites por rota e por pessoa, os alarmes e o CloudTrail cobrem o porte do projeto | Reavaliar se houver mais de uma estação ou usuários reais |
 | P-04 | O IP nos limites de tentativa é um SHA-256 **sem chave secreta**; o espaço de IPv4 é pequeno o bastante para reverter | 🔲 aberto | Pseudonimização fraca | Trocar por HMAC com segredo do Parameter Store (mudança de produção, com deploy) |
-| P-05 | Duas contas de serviço do Google ainda autorizadas (antiga e nova) | 🔲 aberto | Rotação feita, mas a permissão para ler a antiga continua nos papéis | Confirmar nos logs que a antiga não é lida e removê-la dos papéis; depois apagá-la |
-| P-06 | Bucket de backups sem a regra que recusa acesso sem TLS | 🔲 aberto (baixo) | Os outros dois buckets têm | Acrescentar a mesma política |
+| P-05 | Contas de serviço antigas ainda autorizadas | 🔲 aberto | Diagnóstico de 2026-12-09: cada função está configurada com a conta nova, mas o CloudTrail ainda mostra leituras das antigas nos últimos 30 dias (que podem ser de antes da troca) | Ver a data da última leitura de cada uma; se for anterior à troca, tirar dos papéis e depois apagar |
+| P-06 | Bucket de backups sem a regra que recusa acesso sem TLS | ✅ resolvido em 2026-12-09 | Mesma política dos outros dois buckets (pacote infra 1) | — |
 | P-07 | Rotas legadas do passe ainda aceitas por padrão | 🔲 aberto | Compatibilidade com versões antigas do site | Medir uso nos logs e desligar (SC-05) |
 | P-08 | Chaves de contas de serviço de longa duração | ⚠️ aceito por ora | O Firebase Admin SDK fora do Google exige credencial; estão como SecureString com leitura mínima | Federação de identidade (sem chave) numa versão futura |
-| P-10 | Erros das regras do IoT vão para um log, mas nenhum alarme avisa | 🔲 aberto | O alarme planejado não existe: a conta já usa os 10 alarmes do nível gratuito | Juntar os 5 alarmes de erro por função num só (métrica de erros da conta inteira, sem dimensão) e usar a vaga para o alarme das regras |
+| P-10 | Erros das regras do IoT iam para um log sem alarme | ✅ resolvido em 2026-12-09 | Os 5 alarmes de erro por função viraram 1 alarme da soma de erros de todas as Lambdas (que passou a cobrir também o autorizador); a vaga foi para o alarme das regras do IoT. Total: 7 de 10 alarmes gratuitos | — |
 | P-11 | Certificado da estação vale até 2049 | ⚠️ aceito | Validade longa é o padrão dos certificados emitidos pelo AWS IoT; a proteção real é poder **revogar** e trocar | Escrever o procedimento de troca de certificado (runbook do DOC-C) |
 | P-09 | App Check desligado | ⚠️ aceito | Ligado, ele bloqueava avaliadores com VPN ou bloqueadores; o código continua pronto | Religar se surgir abuso automatizado |
 

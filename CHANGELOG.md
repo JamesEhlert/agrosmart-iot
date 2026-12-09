@@ -18,6 +18,20 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.5.3] — 2026-12-09
+
+### Security
+- Dependabot flagged 2 advisories (1 high, 1 low) in `@grpc/grpc-js` 1.9.16, pulled in by the Firebase SDK in
+  the Firestore rules **tests** (`cloud/firebase/rules-tests/`), right after their lockfile was published in
+  repo 1.5.1. Both affect gRPC *servers* (certificate auth context, error messages); the tests are a gRPC
+  client talking to a local emulator, so there was no real exposure. Fixed anyway with an `overrides` entry
+  pinning 1.14.7, the same version the web app already uses (`npm audit`: 0).
+
+### Changed
+- Threat model 1.1: the AWS hardening package was applied — failures of the IoT rules now raise an alarm,
+  the backups bucket refuses non-TLS access, the rate-limit table is protected against deletion and the
+  duplicate permission statements are gone (D-05, D-07 and the open items P-06 and P-10 updated).
+
 ## [cmd 5.41.0] — 2026-12-09
 
 ### Changed
