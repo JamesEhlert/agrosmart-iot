@@ -9,7 +9,7 @@ The station controls a physical valve, so security here means **data protection 
 | **T**ampering | A forged or replayed command opens the valve | Unique `command_id` deduplicated on the station; commands expire; reserved prefixes per source; forged commands raise a security alert |
 | **R**epudiation | "I never sent that command" | Audit history for every command with source, user role, timestamps and the station's own confirmation |
 | **I**nformation disclosure | A guest reads another user's data | Device ownership checked on the server for every route (no IDOR); Firestore rules tested for owner, guest, intruder and anonymous |
-| **D**enial of service | Command flooding | Per-device rate limit and API Gateway throttling; schedules capped |
+| **D**enial of service | Command flooding | Per-user limits (owner 30/min, guest 12/min per session) and per-station limits on the server, API Gateway throttling, and a pause on the station's physical button after repeated presses |
 | **E**levation of privilege | A guest acts as the owner | Guests get a temporary, revocable pass with a separate session and a reduced set of actions; revocation is checked on every call |
 
 ## Physical safety
@@ -32,7 +32,9 @@ The station controls a physical valve, so security here means **data protection 
 | Firestore security rules (emulator) | 51/51 |
 | MQTT injection (forged, replayed, over-limit commands) | 12/12 handled as expected |
 | OTA tampering (bad signature, modified image, old version) | 3/3 rejected |
-| 7-minute network outage | 0 readings lost, stale command not executed |
-| Web app automated tests | 271 passing |
+| 12.3-hour network outage (audited by sequence number in DynamoDB) | 1,528/1,528 readings delivered, 0 lost, 0 duplicated |
+| 7-minute outage with a command sent meanwhile | stale command not executed |
+| Web app automated tests | 455 passing (web 5.67.1) |
+| Rate limits (SendCommand 5.40.0) | 7th display change in the same minute refused with HTTP 429, nothing published to the station |
 
 Found a problem? See [SECURITY.md](../SECURITY.md).

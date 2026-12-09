@@ -10,12 +10,32 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 | Scheduler (AWS Lambda, Python) | `sched-v` | `cloud/aws/lambdas/AgroSmart_Scheduler_Logic/` |
 | Station firmware (ESP32) | `fw-v` | `firmware/station/` |
 | Firestore rules | `rules-v` | `cloud/firebase/firestore.rules` |
+| Repository (CI, docs, published tests) | `repo-v` | `.github/`, `docs/`, test folders |
 
 This repository is generated from a private repository by an allowlist-based exporter with
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
-## [web 5.67.1] — 2026-12-08
+## [repo 1.0.0] — 2026-12-08
+
+Reproducible portfolio release: anyone can clone, build and run every test suite without a cloud
+account, a board or a secret. No firmware, web, cloud function or rules version changed.
+
+### Added
+- `firmware/station/include/secrets.example.h` with placeholders only, so the firmware builds from
+  this repository (`cp include/secrets.example.h include/secrets.h && pio run`).
+- Firmware host tests (`firmware/station/test_host/`), Lambda unit tests (`cloud/aws/tests/`) and the
+  Firestore rules suite (`cloud/firebase/rules-tests/`).
+- CI split into five workflows with their own badges: web app, firmware (host tests and PlatformIO
+  build with image-size and version checks), cloud functions, Firestore rules on the emulator, and
+  secret scanning.
+- `docs/testing.md`: testing strategy, mutation checks, bench measurements and release gates.
+- README: a 3-minute guide for reviewers and "Run it on your machine".
+
+### Removed
+- `firmware/station/test/`, an empty `pio test` skeleton.
+
+
 
 ### Changed
 - Readings history (list, cards and table) shows barometric pressure instead of light for readings

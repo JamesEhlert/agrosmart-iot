@@ -1,0 +1,145 @@
+// =====================================================================================
+// ARQUIVO: tests/firestore.rules.test.mjs
+// PROJETO: AgroSmart Precision IoT V5 — testes das Security Rules do Firestore
+// DATA: 2026-11-23 (UTC) — Fase 3D | 2026-11-24: R40–R50 (exclusao de logs, regras v5.32.0)
+// COMO RODAR: firebase emulators:exec --only firestore "node --test tests/"
+//             (a variavel RULES_FILE escolhe o arquivo de regras; padrao: firestore.rules)
+// Nenhum dado real e usado: projeto "demo-agrosmart-rules", so no emulador local.
+// =====================================================================================
+import { test, before, after } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, writeBatch, Timestamp } from 'firebase/firestore';
+
+const RULES = process.env.RULES_FILE || 'firestore.rules';
+const DEV = 'DEV1';
+const OWNER_UID = 'ownerUid0001';
+// E-mail do titular lido do proprio arquivo de regras (nao fica repetido no teste).
+const OWNER_EMAIL = (readFileSync(RULES, 'utf8').match(/email\.lower\(\) == '([^']+)'/) || [])[1];
+const DEMO_UID = 'demoUid0001';
+const SID = 'sess-abcdef-123';
+const now = Math.floor(Date.now() / 1000);
+let env;
+
+const owner = () => env.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+const ownerUnverified = () => env.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: false }).firestore();
+const intruder = () => env.authenticatedContext('evilUid0001', { email: 'evil@example.com', email_verified: true }).firestore();
+const demo = (sid = SID) => env.authenticatedContext(DEMO_UID, { is_demo: true, demo_sid: sid, demo_device_id: DEV }).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+const p = (rest = '') => `devices/${DEV}${rest}`;
+
+const sched = (extra = {}) => ({ label: 'Teste', time: '06:00', days: [1, 3], duration_minutes: 5, enabled: true, ...extra });
+const demoSched = (extra = {}) => sched({ created_by_demo: true, demo_session_id: SID, ...extra });
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-agrosmart-rules',
+    firestore: { rules: readFileSync(RULES, 'utf8') },
+  });
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, p()), { device_id: DEV, owner_uid: OWNER_UID, settings: { device_name: 'Estacao', manual_valve_duration: 5 }, state: { valve_open: false } });
+    await setDoc(doc(db, p('/private/demo_auth')), { pass_claimed: true, expires_epoch: now + 3600, session_id: SID });
+    await setDoc(doc(db, p('/demo_view/current')), { connection_state: 'online' });
+    await setDoc(doc(db, p('/commands/app-demo-on')), { requested_action: 'on', requested_by: { user_id: DEMO_UID, kind: 'demo' } });
+    await setDoc(doc(db, p('/commands/app-owner-on')), { requested_action: 'on', requested_by: { user_id: OWNER_UID, kind: 'owner' } });
+    await setDoc(doc(db, p('/commands/ota-1')), { requested_action: 'ota', requested_by: { user_id: DEMO_UID }, ota: { s3_key: 'x' } });
+    await setDoc(doc(db, p('/commands/t3c041703')), { origin: 'unregistered', unregistered: true, status: 'done' });
+    await setDoc(doc(db, p('/history/h1')), { type: 'command_execution', message: 'ok' });
+    // v5.32.0: registros para os testes de exclusao
+    const daysAgo = (d) => Timestamp.fromMillis(Date.now() - d * 86400000);
+    for (const id of ['del-1', 'del-2', 'del-3', 'del-demo', 'del-intr', 'del-anon', 'del-upd']) {
+      await setDoc(doc(db, p(`/history/${id}`)), { type: 'command_execution', source: 'manual', message: 'x', timestamp: daysAgo(1) });
+    }
+    for (let i = 0; i < 60; i += 1) {
+      await setDoc(doc(db, p(`/history/lote-${i}`)), { type: 'command_execution', source: 'manual', message: 'x', timestamp: daysAgo(40) });
+    }
+    await setDoc(doc(db, p('/history/sec-novo')), { type: 'security_alert', source: 'unregistered', event_code: 'CMD_UNREGISTERED', message: 'alerta', timestamp: daysAgo(2) });
+    await setDoc(doc(db, p('/history/sec-unreg-novo')), { type: 'command_execution', source: 'unregistered', message: 'alerta', timestamp: daysAgo(5) });
+    await setDoc(doc(db, p('/history/sec-sem-data')), { type: 'security_alert', message: 'alerta sem data' });
+    await setDoc(doc(db, p('/history/sec-velho')), { type: 'security_alert', source: 'unregistered', message: 'alerta antigo', timestamp: daysAgo(40) });
+    await setDoc(doc(db, p('/history/lote-sec')), { type: 'security_alert', message: 'alerta no lote', timestamp: daysAgo(3) });
+    await setDoc(doc(db, p('/schedules/owner-s1')), sched());
+    await setDoc(doc(db, `users/${DEMO_UID}`), { uid: DEMO_UID });
+    await setDoc(doc(db, 'outra_colecao/x'), { a: 1 });
+  });
+});
+
+after(async () => { if (env) await env.cleanup(); });
+
+// ---------- Documento da estacao ----------
+test('R01 anonimo nao le a estacao', () => assertFails(getDoc(doc(anon(), p()))));
+test('R02 titular le a estacao', () => assertSucceeds(getDoc(doc(owner(), p()))));
+test('R03 titular com e-mail NAO verificado nao le', () => assertFails(getDoc(doc(ownerUnverified(), p()))));
+test('R04 outro usuario logado nao le', () => assertFails(getDoc(doc(intruder(), p()))));
+test('R05 Demo nao le o documento mestre (so a projecao)', () => assertFails(getDoc(doc(demo(), p()))));
+test('R06 titular altera settings dentro da faixa', () => assertSucceeds(updateDoc(doc(owner(), p()), { 'settings.manual_valve_duration': 10 })));
+test('R07 titular NAO grava settings fora da faixa (99 min)', () => assertFails(updateDoc(doc(owner(), p()), { 'settings.manual_valve_duration': 99 })));
+test('R08 titular NAO altera o estado da valvula pelo cliente', () => assertFails(updateDoc(doc(owner(), p()), { 'state.valve_open': true })));
+test('R09 titular NAO troca o owner_uid', () => assertFails(updateDoc(doc(owner(), p()), { owner_uid: 'outro' })));
+test('R10 ninguem apaga a estacao pelo cliente', () => assertFails(deleteDoc(doc(owner(), p()))));
+
+// ---------- Backend-only e projecao Demo ----------
+test('R11 titular NAO le private/demo_auth', () => assertFails(getDoc(doc(owner(), p('/private/demo_auth')))));
+test('R12 Demo NAO le private/demo_auth', () => assertFails(getDoc(doc(demo(), p('/private/demo_auth')))));
+test('R13 Demo ativa le demo_view/current', () => assertSucceeds(getDoc(doc(demo(), p('/demo_view/current')))));
+test('R14 Demo com sessao errada NAO le demo_view', () => assertFails(getDoc(doc(demo('sess-ERRADA-999'), p('/demo_view/current')))));
+test('R15 ninguem escreve demo_view pelo cliente', () => assertFails(setDoc(doc(owner(), p('/demo_view/current')), { x: 1 })));
+
+// ---------- Comandos ----------
+test('R16 Demo le o PROPRIO comando on/off', () => assertSucceeds(getDoc(doc(demo(), p('/commands/app-demo-on')))));
+test('R17 [NOVO v5.31] Demo NAO le comando do titular', () => assertFails(getDoc(doc(demo(), p('/commands/app-owner-on')))));
+test('R18 Demo NAO le comando OTA', () => assertFails(getDoc(doc(demo(), p('/commands/ota-1')))));
+test('R19 [NOVO v5.31] Demo NAO le comando sem requested_action (nao registrado)', () => assertFails(getDoc(doc(demo(), p('/commands/t3c041703')))));
+test('R20 Demo NAO lista comandos', () => assertFails(getDocs(collection(demo(), p('/commands')))));
+test('R21 titular lista comandos', () => assertSucceeds(getDocs(collection(owner(), p('/commands')))));
+test('R22 ninguem cria comando pelo cliente (so a Lambda)', () => assertFails(setDoc(doc(owner(), p('/commands/fake')), { requested_action: 'on' })));
+
+// ---------- Historico ----------
+test('R23 titular le o historico', () => assertSucceeds(getDoc(doc(owner(), p('/history/h1')))));
+test('R24 Demo ativa le o historico', () => assertSucceeds(getDoc(doc(demo(), p('/history/h1')))));
+test('R25 outro usuario NAO le o historico', () => assertFails(getDoc(doc(intruder(), p('/history/h1')))));
+test('R26 ninguem grava historico pelo cliente', () => assertFails(setDoc(doc(owner(), p('/history/fake')), { message: 'forjado' })));
+
+// ---------- Agendas ----------
+test('R27 Demo cria agenda no slot da propria sessao (5 min)', () => assertSucceeds(setDoc(doc(demo(), p(`/schedules/demo-${SID}-0`)), demoSched())));
+test('R28 Demo NAO cria agenda de 6 min', () => assertFails(setDoc(doc(demo(), p(`/schedules/demo-${SID}-1`)), demoSched({ duration_minutes: 6 }))));
+test('R29 Demo NAO cria agenda fora dos 5 slots', () => assertFails(setDoc(doc(demo(), p('/schedules/qualquer-id')), demoSched())));
+test('R30 Demo NAO cria agenda sem marcar a sessao', () => assertFails(setDoc(doc(demo(), p(`/schedules/demo-${SID}-2`)), sched())));
+test('R31 Demo NAO altera agenda do titular', () => assertFails(updateDoc(doc(demo(), p('/schedules/owner-s1')), { enabled: false })));
+test('R32 titular cria agenda de 15 min', () => assertSucceeds(setDoc(doc(owner(), p('/schedules/owner-s2')), sched({ duration_minutes: 15 }))));
+test('R33 titular NAO cria agenda de 16 min', () => assertFails(setDoc(doc(owner(), p('/schedules/owner-s3')), sched({ duration_minutes: 16 }))));
+test('R34 outro usuario NAO le agendas', () => assertFails(getDoc(doc(intruder(), p('/schedules/owner-s1')))));
+
+// ---------- Usuarios e padrao ----------
+test('R35 titular cria o proprio perfil como customer', () => assertSucceeds(setDoc(doc(owner(), `users/${OWNER_UID}`), { uid: OWNER_UID, role: 'customer' })));
+test('R36 titular NAO se promove a admin', () => assertFails(setDoc(doc(owner(), `users/${OWNER_UID}`), { uid: OWNER_UID, role: 'admin' })));
+test('R37 Demo le o proprio perfil', () => assertSucceeds(getDoc(doc(demo(), `users/${DEMO_UID}`))));
+test('R38 Demo NAO escreve o proprio perfil', () => assertFails(setDoc(doc(demo(), `users/${DEMO_UID}`), { uid: DEMO_UID, role: 'customer' })));
+test('R39 colecao nao prevista: negado por padrao', () => assertFails(getDoc(doc(owner(), 'outra_colecao/x'))));
+
+// ---------- v5.32.0: exclusao de logs do historico ----------
+test('R40 [NOVO v5.32] titular EXCLUI um log comum', () => assertSucceeds(deleteDoc(doc(owner(), p('/history/del-1')))));
+test('R41 [NOVO v5.32] Demo NAO exclui log', () => assertFails(deleteDoc(doc(demo(), p('/history/del-demo')))));
+test('R42 [NOVO v5.32] outro usuario NAO exclui log', () => assertFails(deleteDoc(doc(intruder(), p('/history/del-intr')))));
+test('R43 [NOVO v5.32] anonimo NAO exclui log', () => assertFails(deleteDoc(doc(anon(), p('/history/del-anon')))));
+test('R44 [NOVO v5.32] titular continua SEM editar log', () => assertFails(updateDoc(doc(owner(), p('/history/del-upd')), { message: 'forjado' })));
+test('R45 [NOVO v5.32] alerta de seguranca de 2 dias e PROTEGIDO', () => assertFails(deleteDoc(doc(owner(), p('/history/sec-novo')))));
+test('R46 [NOVO v5.32] comando nao registrado de 5 dias e PROTEGIDO', () => assertFails(deleteDoc(doc(owner(), p('/history/sec-unreg-novo')))));
+test('R47 [NOVO v5.32] alerta sem data e PROTEGIDO', () => assertFails(deleteDoc(doc(owner(), p('/history/sec-sem-data')))));
+test('R48 [NOVO v5.32] alerta com mais de 30 dias pode ser excluido', () => assertSucceeds(deleteDoc(doc(owner(), p('/history/sec-velho')))));
+// O lote e os documentos precisam usar a MESMA instancia do Firestore (uma conexao so).
+test('R49 [NOVO v5.32] titular exclui 60 logs num lote so (limite de leituras das regras)', () => {
+  const db = owner();
+  const b = writeBatch(db);
+  for (let i = 0; i < 60; i += 1) b.delete(doc(db, p(`/history/lote-${i}`)));
+  return assertSucceeds(b.commit());
+});
+test('R50 [NOVO v5.32] lote com alerta recente e recusado inteiro', () => {
+  const db = owner();
+  const b = writeBatch(db);
+  b.delete(doc(db, p('/history/del-2')));
+  b.delete(doc(db, p('/history/lote-sec')));
+  return assertFails(b.commit());
+});
+test('R51 [NOVO v5.32] ninguem exclui comando pelo cliente', () => assertFails(deleteDoc(doc(owner(), p('/commands/app-owner-on')))));

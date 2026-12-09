@@ -1,0 +1,53 @@
+# Web app: type check, unit/component tests and the production build (with the bundle-size budget).
+name: Web app
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Tests and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install exact dependencies (package-lock.json)
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit and component tests (Vitest)
+        run: npx vitest run 2>&1 | tee "$RUNNER_TEMP/vitest.txt"
+
+      - name: Production build (tsc -b, Vite, bundle budget)
+        run: npm run build 2>&1 | tee "$RUNNER_TEMP/build.txt"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Web app"
+            echo '```'
+            grep -E 'Test Files|Tests ' "$RUNNER_TEMP/vitest.txt" | sed 's/\x1b\[[0-9;]*m//g' || true
+            grep -E '^budget' "$RUNNER_TEMP/build.txt" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

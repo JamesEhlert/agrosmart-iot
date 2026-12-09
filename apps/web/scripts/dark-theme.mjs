@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.42.0
+ * VERSÃO: v5.42.0 (+ T-28 em 08/12: mantém CRLF/LF do arquivo existente)
  * PROPÓSITO: Gera a camada do tema escuro (src/app/styles/theme-dark.css) a partir das
  *            classes de cor que o site já usa (Tailwind: bg/text/border/from/via/to/ring/
  *            divide/fill/stroke, com cores hex ou da paleta, variantes hover/focus/…, e
@@ -306,7 +306,11 @@ if (isMain) {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const { css, tokens, unsupported } = generateCss(join(root, 'src'));
   const outFile = join(root, 'src/app/styles/theme-dark.css');
-  writeFileSync(outFile, css);
+  // T-28 (08/12): mantém a quebra de linha que o arquivo já tem. No Windows (core.autocrlf=true) o
+  // arquivo está em CRLF; regravar em LF gerava o aviso "LF will be replaced by CRLF" no git add.
+  let eol = '\n';
+  try { if (readFileSync(outFile, 'utf8').includes('\r\n')) eol = '\r\n'; } catch { /* arquivo novo: LF */ }
+  writeFileSync(outFile, eol === '\n' ? css : css.replace(/\n/g, eol));
   console.log(`theme-dark.css: ${tokens.length} classes de cor, ${css.split('\n').length - 2} regras -> ${relative(root, outFile)}`);
   if (unsupported.length) {
     console.log('Sem suporte (revise):');

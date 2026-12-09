@@ -4,5 +4,10 @@ This repository is **generated automatically** from a private repository by a se
 
 - Do **not** edit files here directly: changes are overwritten on the next sync. Make changes in the private repository.
 - Never add secrets, certificates, account IDs, endpoints, IP addresses, coordinates, user IDs or personal data.
-- Web app commands: `cd apps/web && npm ci && npm test && npm run build`.
-- Commit style: Conventional Commits (`feat(web): …`, `fix(fw): …`); tags per component (`web-vX.Y.Z`, `fw-vX.Y.Z`).
+- Test commands (same as CI, see README "Run it on your machine"):
+  - Web app: `cd apps/web && npm ci && npm test && npm run build`
+  - Firmware logic: `ARDUINOJSON_SRC=<ArduinoJson v6.21.5>/src bash firmware/station/test_host/rodar_todos.sh`
+  - Firmware build: `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run`
+  - Cloud functions: `python -m unittest discover -s cloud/aws/tests -p "test_*.py"`
+  - Firestore rules: `bash cloud/firebase/rules-tests/run_testes.sh` (Java 21 + Node.js 22)
+- Commit style: Conventional Commits (`feat(web): …`, `fix(fw): …`); tags per component (`web-vX.Y.Z`, `fw-vX.Y.Z`, `repo-vX.Y.Z` for repository-wide changes such as CI and docs).

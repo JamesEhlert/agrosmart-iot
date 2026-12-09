@@ -1,0 +1,54 @@
+# AWS Lambda functions: syntax of every function and unit tests with fake Firestore, IoT and
+# DynamoDB clients (nothing here talks to AWS or Firebase).
+name: Cloud functions
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lambdas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lambdas (Python 3.11) and Firebase authorizer (Node.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # same runtime as the deployed functions
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Compile every Python function
+        run: python -m py_compile cloud/aws/lambdas/*/*.py
+
+      - name: Check the authorizer (ES module)
+        run: node --check cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/AgroSmart_Firebase_Authorizer.mjs
+
+      - name: Unit tests
+        run: python -B -m unittest discover -s cloud/aws/tests -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/unittest.txt"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Cloud functions"
+            echo '```'
+            grep -E '^(Ran |OK|FAILED)' "$RUNNER_TEMP/unittest.txt" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -5,7 +5,7 @@ AgroSmart V5 connects one ESP32 field station to two clouds: **AWS** handles dev
 ## Components
 | Component | Responsibility |
 |---|---|
-| ESP32 station (FreeRTOS) | Reads 6 sensors, drives the valve relay, keeps a write-ahead queue on microSD, stores pending ACKs in NVS, handles physical buttons and the OLED display |
+| ESP32 station (FreeRTOS) | Reads air temperature and humidity (AHT20), barometric pressure (BMP280), soil moisture, light, UV and rain; drives the valve relay, keeps a write-ahead queue on microSD, stores pending ACKs in NVS, handles physical buttons and the OLED display |
 | AWS IoT Core | MQTT over mutual TLS, one X.509 certificate and policy per station, rules that route messages to DynamoDB and Lambda |
 | API Gateway + Firebase authorizer | Validates the user's Firebase JWT (RS256, JWKS) before any Lambda runs |
 | `SendCommand` | Checks device ownership and rate limits, records the command, publishes it to the station |
@@ -63,7 +63,7 @@ sequenceDiagram
       SD->>SD: keep queued
     end
   end
-  Note over E,D: 7-minute outage test: 12 queued readings replayed in ~1 s, 0 gaps, 0 duplicates
+  Note over E,D: 12.3-hour outage test: 1,528/1,528 readings delivered, 0 gaps, 0 duplicates
 ```
 
 ## 3. Signed firmware update (OTA)

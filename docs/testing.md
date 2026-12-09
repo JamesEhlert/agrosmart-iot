@@ -1,0 +1,87 @@
+# Testing strategy
+
+The system moves water through a real valve, so a bug can flood a garden or leave it dry. Tests are
+layered so that each risk is caught as early and as cheaply as possible: pure logic on the PC first,
+then the cloud functions and security rules with fakes and emulators, then the real board on the
+bench, with measurements recorded in UTC.
+
+| Layer | Where | Runs on | Command |
+|---|---|---|---|
+| Web app | `apps/web/src/test/` | Node.js (Vitest) | `cd apps/web && npm test` |
+| Firmware logic | `firmware/station/test_host/` | g++ on the PC, no board | `bash firmware/station/test_host/rodar_todos.sh` |
+| Firmware build | `firmware/station/` | PlatformIO | `pio run` with `secrets.example.h` |
+| Cloud functions | `cloud/aws/tests/` | Python `unittest`, no AWS access | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` |
+| Security rules | `cloud/firebase/rules-tests/` | Firestore emulator (demo project) | `bash cloud/firebase/rules-tests/run_testes.sh` |
+| Hardware and cloud | bench station + production cloud | real ESP32, real AWS and Firebase | serial logs, DynamoDB audits (below) |
+
+Every row except the last runs in GitHub Actions on each release (see the badges in the README).
+
+## Firmware: test the logic without the board
+Decision rules live in small modules under `firmware/station/include/core/` and `src/core/`
+(command parsing, durable ACK outbox, valve controller, reboot guard, sensor health, OTA clean
+boot, BMP280 compensation, battery math, telemetry JSON budget). The FreeRTOS tasks only call
+them. That keeps the rules deterministic and testable on a PC:
+
+- **Fakes instead of hardware.** `test_host/*/mocks` provide just enough of Arduino, FreeRTOS,
+  `Wire` (with a register-level fake BMP280), `SD`, MQTT and NVS to run the real source files.
+  The real microSD write-ahead log (`sd_telemetry_wal.cpp`) runs against an in-memory FAT with
+  injected faults: failed mounts, writes that report success but never reach the card, a tail cut
+  by a power loss, a full queue and refused renames.
+- **Datasheet checks.** The BMP280 integer compensation is compared with the example in the Bosch
+  datasheet (25.08 °C, 1006.53 hPa).
+- **Build guards.** `verificar_declaracoes.py` flags a function prototype copied into a `.cpp` that
+  no longer matches its header. `verificar_flags.py` checks that the version and feature flags in
+  `platformio.ini` agree with the firmware defaults. `link/checar_link.sh` compiles all 24 source
+  files with `-Werror` against stub libraries and reports any call that would fail at link time.
+  It also proves that the public `secrets.example.h` compiles. That check exists because a real
+  build once passed the syntax check and failed in the linker.
+
+## Web app
+Vitest covers schemas (Zod parsing of every telemetry field, including missing and out-of-range
+values), pure models (pressure tendency, rain risk, notifications, schedule conflicts, CSV export
+with formula-injection protection), API clients with mocked `fetch`, and contracts on the source
+itself (for example: a guest never sees the delete action, no page imports a forbidden collection,
+the dark theme stays in sync with the color classes, color pairs keep a minimum contrast). The
+production build fails if the initial JavaScript exceeds 300 KB gzip or any page exceeds 60 KB.
+
+## Cloud functions and rules
+- **Lambdas** are loaded straight from their source files with fake `firebase_admin`, `boto3` and IoT
+  clients. Suites cover per-user and per-station rate limits, OTA command robustness, the station
+  presence handler and the display-button burst ACK.
+- **Firestore rules** run in the official emulator with owner, owner with an unverified e-mail,
+  guest pass (current and replaced session), intruder and anonymous contexts (R01–R51), including
+  the rule that only the owner may delete audit history.
+
+## How strong are the tests? Mutation checks
+Before a release, the rules that matter are broken on purpose (a threshold moved, a comparison
+flipped, a branch removed) and the suite must fail. Recent examples:
+
+| Change | Mutants | Caught |
+|---|---|---|
+| Firmware 5.31.0: BMP280 driver, per-channel sensor faults, battery math | 17 | 17 |
+| Web 5.67.0: pressure tendency and rain-risk rules | 10 | 10 |
+| SendCommand 5.40.0: rate limiter | 8 | 8 |
+
+## On the bench and in the cloud
+Some properties only exist on real hardware, so they are measured there:
+
+- **No reading lost or duplicated.** Every reading carries a `telemetry_seq`. After an outage, a
+  script compares the sequence numbers stored in DynamoDB with the expected range. A 12.3-hour outage
+  with two watchdog reboots gave 1,528/1,528 readings, 0 missing, 0 duplicated.
+- **OTA under bad networks.** The router was unplugged in the middle of downloads. The station resumed
+  with HTTP range requests from the exact byte (295,154 and 851,371 in one run), verified SHA-256 and
+  the ECDSA signature, and confirmed the new version only after 90 s of stable MQTT.
+- **Idempotency.** A confirmation re-sent after a reboot is recognized as a duplicate by the cloud.
+- **Timing.** Click → valve → confirmation ≈ 1.2 s; valve switching at the pin ≈ 44 ms.
+
+## Release gates
+Every release of the private repository runs a script that will not publish unless every step passes:
+
+1. Restore-point tag pushed to GitHub and a ZIP backup of every file about to change.
+2. Patch applied only if each target file still has the expected SHA-256 (nothing is overwritten blindly).
+3. Lambda tests, web tests, type check, production build and bundle budget; for firmware, the
+   host tests (run before every delivery) and the real PlatformIO build.
+4. Guards on the built site: no owner e-mail in the bundle, the expected version in `version.json`.
+5. Deploy, then confirm that the version served online is exactly the one just built.
+6. Public export: allowlist, private list of forbidden values, secret patterns, a self-test that must
+   catch fake secrets, and gitleaks. Only then is this repository updated.

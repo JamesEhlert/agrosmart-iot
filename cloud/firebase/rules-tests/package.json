@@ -1,0 +1,10 @@
+{
+  "name": "agrosmart-firestore-rules-tests",
+  "private": true,
+  "type": "module",
+  "description": "Testes das Security Rules do Firestore (AgroSmart V5) no emulador local",
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "firebase": "12.19.0"
+  }
+}
