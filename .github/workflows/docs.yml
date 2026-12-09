@@ -33,8 +33,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install validators (pinned versions)
-        run: npm install --no-audit --no-fund
+      - name: Install validators (exact versions from package-lock.json)
+        run: npm ci --no-audit --no-fund
 
       - name: OpenAPI format (Redocly, recommended rules)
         run: npx redocly lint openapi.yaml

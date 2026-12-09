@@ -44,7 +44,7 @@ jobs:
         run: python -B -m unittest discover -s cloud/aws/tests -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/unittest.txt"
 
       - name: Install test-only dependencies (pytest, cryptography)
-        run: python -m pip install --disable-pip-version-check -q -r cloud/aws/tests/requirements-dev.txt
+        run: python -m pip install --disable-pip-version-check -q --require-hashes -r cloud/aws/tests/requirements-dev.txt
 
       - name: Characterization tests (command and scheduler behaviour, pytest)
         run: python -B -m pytest -q -p no:cacheprovider cloud/aws/tests/caracterizacao 2>&1 | tee "$RUNNER_TEMP/pytest.txt"

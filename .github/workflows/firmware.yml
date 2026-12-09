@@ -69,7 +69,7 @@ jobs:
           key: pio-${{ runner.os }}-${{ hashFiles('firmware/station/platformio.ini') }}
 
       - name: Install PlatformIO Core
-        run: python -m pip install --quiet --upgrade platformio
+        run: python -m pip install --quiet --require-hashes -r "$GITHUB_WORKSPACE/.github/ci-requirements/platformio.txt"
 
       - name: Use the public secrets template
         run: cp include/secrets.example.h include/secrets.h

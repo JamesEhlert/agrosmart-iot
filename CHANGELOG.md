@@ -16,6 +16,34 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.5.0] — 2026-12-09
+
+### Added
+- `docs/seguranca/modelo-de-ameacas.md`: threat model following the OWASP four questions — assets, actors,
+  data-flow diagram with trust boundaries, 37 STRIDE threats each with its mitigation and evidence (code,
+  tests or a read-only inventory of the AWS account), accepted risks and open items.
+- `docs/seguranca/privacidade-lgpd.md`: record of personal-data processing in the spirit of LGPD art. 37 —
+  what personal data exists, purpose, legal basis, location, retention (checked in the account: 30-day
+  logs), who has access, international transfer, security measures and how data-subject rights are met.
+- `docs/seguranca/README.md` index; links from the README, `docs/security.md` and the roles document.
+- **CodeQL** workflow (SAST) for the Python cloud functions, the TypeScript web app and the workflows,
+  with the `security-extended` queries, on every push and weekly.
+- `docs/security.md`: the first OpenSSF Scorecard result (4.7) read check by check, including the ones
+  that stay low by design in a generated repository.
+
+### Changed
+- Installs pinned end to end: documentation validators with `npm ci` and a committed lockfile; test tools
+  (`cloud/aws/tests/requirements-dev.txt`, now compiled from `requirements-dev.in`) and PlatformIO
+  (`.github/ci-requirements/platformio.txt`) installed with `--require-hashes`.
+- Threat model: the station's MQTT policy (verified in the account) is bound to the certificate's Thing
+  name and only to its own topics; TLS 1.2/1.3-only endpoint; daily Device Defender audit; IoT rules
+  record failures; new open items for the missing rule-failure alarm and the certificate rotation runbook.
+
+### Found while building the threat model (tracked as open items)
+- The API authorizer caches its decision for 300 s per token, while older private notes said 0. Guest
+  sessions are still checked again by the functions on every request; the choice will be recorded in an ADR.
+- The IP used for claim-attempt limits is an unkeyed SHA-256; it will move to an HMAC with a secret.
+
 ## [repo 1.4.0] — 2026-12-09
 
 ### Added

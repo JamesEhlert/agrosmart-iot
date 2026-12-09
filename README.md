@@ -19,7 +19,7 @@
 ## For reviewers: 3 minutes
 1. **See it running:** open the [live project page](https://agrosmart-v5.web.app/sobre). A guest pass lets you operate the real station (temporary and revocable).
 2. **Run the tests yourself:** every part of the system has a one-command test suite — see [Run it on your machine](#run-it-on-your-machine). The badges above run the same commands on every release.
-3. **Read the reasoning:** [architecture](docs/architecture.md), [security model](docs/security.md), [testing strategy](docs/testing.md) and the [decision records](docs/adr/).
+3. **Read the reasoning:** [architecture](docs/architecture.md), [security model](docs/security.md) (full [threat model](docs/seguranca/modelo-de-ameacas.md) and [LGPD data inventory](docs/seguranca/privacidade-lgpd.md) in Portuguese), [testing strategy](docs/testing.md) and the [decision records](docs/adr/).
 4. **Check the rules and contracts** (in Portuguese): the [system specification](docs/especificacao/) — business rules, roles and permissions, data model and glossary, each rule linked to the code that enforces it and the test that proves it — and the [API contracts](docs/contratos/) (OpenAPI + AsyncAPI), checked against the code in CI.
 5. **See how it is built and run** (in Portuguese): [hardware](docs/hardware/README.md) (parts, pinout, wiring, bench tests), [troubleshooting](docs/solucao-de-problemas.md), [versioning policy](docs/versionamento.md) and [how the project is developed](CONTRIBUTING.md).
 
@@ -121,6 +121,7 @@ cloud/firebase/              Firestore security rules and their emulator test su
 docs/                        Architecture, security, testing strategy and decision records
 docs/especificacao/          System specification: business rules, permissions, data model (Portuguese)
 docs/contratos/              API contracts: OpenAPI (REST) and AsyncAPI (MQTT), checked against the code
+docs/seguranca/              Threat model (STRIDE + data-flow diagram) and personal-data inventory (LGPD)
 docs/hardware/               Station hardware: bill of materials, pinout, wiring, power, bench tests
 .github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan, docs,
                              OpenSSF Scorecard and SBOM export (every action pinned by commit SHA)

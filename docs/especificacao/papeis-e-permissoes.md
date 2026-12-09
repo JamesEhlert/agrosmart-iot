@@ -53,7 +53,9 @@ Ninguém cria comando nem registro de histórico pelo cliente: isso é sempre do
   usuário tem direito àquela estação. Trocar o `device_id` no navegador não dá acesso a outra estação.
 - **Sessão do convidado revogável:** a validade não fica só no token. O backend e as regras conferem a
   sessão no documento privado da estação a cada acesso, então revogar vale na hora, mesmo com o token
-  ainda dentro do prazo.
+  ainda dentro do prazo. (No API Gateway, a decisão do autorizador pode ser reaproveitada por até
+  5 min; a função confere a sessão de novo em cada pedido. Ver P-01 no
+  [modelo de ameaças](../seguranca/modelo-de-ameacas.md#6-riscos-aceitos-e-pendências).)
 - **Mensagens neutras:** recusas de passe têm sempre o mesmo texto; erros internos não mostram detalhes.
 
 Veja também: [modelo de segurança](../security.md) e [regras de negócio](regras-de-negocio.md).

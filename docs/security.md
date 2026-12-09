@@ -3,6 +3,8 @@
 The station controls a physical valve, so security here means **data protection and physical safety**. The design assumes the network, the browser and any guest can be hostile (zero trust).
 
 ## Threat model (STRIDE, summarized)
+The full model (data-flow diagram with trust boundaries, 37 threats with evidence, accepted risks) and the personal-data inventory (LGPD) are in Portuguese: [threat model](seguranca/modelo-de-ameacas.md) · [privacy and LGPD](seguranca/privacidade-lgpd.md).
+
 | Threat | Example | Mitigation |
 |---|---|---|
 | **S**poofing | A script pretends to be the station or a user | One X.509 certificate per station (mutual TLS); Firebase JWT verified on every API call |
@@ -38,6 +40,19 @@ The station controls a physical valve, so security here means **data protection 
 - Dependency updates are proposed by Dependabot in the private repository (with a 7-day cooldown before
   a new version is suggested; security fixes do not wait) and arrive here through the normal release.
 - This public repository is produced by an exporter with an allowlist, a private list of forbidden values, secret-pattern scanning and a self-test; gitleaks and GitHub push protection run as extra layers.
+
+## OpenSSF Scorecard, read honestly
+The first Scorecard run (2026-12-09, repo 1.4.0) gave **4.7/10**. What moved since, and what will stay low on purpose:
+
+| Check | First run | Why, and what changed |
+|---|---|---|
+| Token-Permissions, Dangerous-Workflow, Binary-Artifacts, Vulnerabilities | 10 | Read-only tokens, no risky triggers, no binaries, no known vulnerable dependency |
+| SAST | 0 | **repo 1.5.0:** CodeQL (Python, TypeScript and the workflows themselves) on every push and weekly |
+| Pinned-Dependencies | 6 | **repo 1.5.0:** documentation validators installed with `npm ci` from a lockfile; Python test tools and PlatformIO installed with `--require-hashes` |
+| Code-Review, Branch-Protection | 0 | Expected: this repository is *generated*. Review happens on pull requests in the private source repository, where each change passes secret scanning, an exporter preview and the tests before it is accepted |
+| Dependency-Update-Tool | 0 | Dependabot runs in the private repository (pull requests can only be accepted there); alerts are on here |
+| Maintained | 0 | The repository is younger than 90 days |
+| CII-Best-Practices, Fuzzing, Signed-Releases | 0 / -1 | Not done yet; the OpenSSF Best Practices self-assessment is on the backlog |
 
 ## Tests that back these claims
 | Test | Result |

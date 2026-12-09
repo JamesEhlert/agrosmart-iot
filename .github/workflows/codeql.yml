@@ -1,0 +1,47 @@
+# CodeQL: análise estática de segurança (SAST) do GitHub, gratuita em repositório público. Procura
+# padrões de vulnerabilidade (injeção, uso inseguro de criptografia, segredos em código, workflows
+# perigosos...) no Python das Lambdas, no TypeScript do site e nos próprios workflows. Os achados vão
+# para a aba Security (visíveis só para quem mantém o repositório) e são triados no privado.
+# O firmware (C++) fica de fora por ora: exige compilar com o toolchain do ESP32 dentro da análise.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 7 * * 2" # terças, 07:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # enviar os resultados para a aba Security
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:${{ matrix.language }}"

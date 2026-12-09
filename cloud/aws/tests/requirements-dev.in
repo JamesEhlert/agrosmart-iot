@@ -1,0 +1,8 @@
+# Dependencias DIRETAS so dos testes das Lambdas (nada disto vai para a AWS).
+# Os testes de backend/tests/*.py usam so a biblioteca padrao (unittest).
+# Os de backend/tests/caracterizacao/ usam pytest; um deles confere a assinatura ECDSA do OTA.
+# O requirements-dev.txt e GERADO a partir daqui, com as versoes e os hashes de todas as dependencias:
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements-dev.txt requirements-dev.in
+# Instalar sempre com: pip install --require-hashes -r requirements-dev.txt
+pytest==9.2.0
+cryptography==51.0.1
