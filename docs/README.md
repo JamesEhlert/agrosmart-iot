@@ -1,0 +1,60 @@
+# Documentação do AgroSmart V5
+
+Mapa de toda a documentação, organizado pelo que você quer fazer. A organização segue o modelo
+**Diátaxis**:
+- **guias** resolvem uma tarefa;
+- **referência** dá fatos exatos para consultar;
+- **explicação** conta o porquê.
+
+## Comece por aqui
+
+| Você quer… | Leia |
+|---|---|
+| Entender o projeto em 5 minutos | [README](../README.pt-BR.md) ([English](../README.md)) |
+| Entender o desenho do sistema | [Arquitetura (arc42)](arquitetura/README.md) |
+| Saber por que uma decisão foi tomada | [Decisões de arquitetura (ADRs)](adr/README.md) |
+| Rodar os testes na sua máquina | Seção "Run it on your machine" do [README](../README.md) e a [estratégia de testes](testing.md) |
+| Contribuir | [CONTRIBUTING](../CONTRIBUTING.md) |
+
+## Explicação: como e por quê
+
+| Documento | Conteúdo |
+|---|---|
+| [Arquitetura (arc42)](arquitetura/README.md) | Metas, restrições, contexto e contêineres (C4), fluxos, implantação, conceitos transversais, cenários de qualidade, riscos e dívida técnica |
+| [Architecture (English summary)](architecture.md) | Os três fluxos principais, em inglês |
+| [ADRs](adr/README.md) | 10 decisões, com contexto e consequências |
+| [Segurança: visão geral](security.md) | Controles, cadeia de suprimentos, Scorecard (inglês) |
+| [Modelo de ameaças](seguranca/modelo-de-ameacas.md) | Ativos, fronteiras de confiança, 37 ameaças STRIDE, riscos aceitos e pendências |
+| [Privacidade e LGPD](seguranca/privacidade-lgpd.md) | Registro das operações de tratamento, bases legais, retenção |
+| [Modos de falha (FMEA)](operacao/modos-de-falha.md) | 27 falhas, reação automática, detecção e onde investir |
+
+## Referência: fatos exatos
+
+| Documento | Conteúdo |
+|---|---|
+| [Regras de negócio](especificacao/regras-de-negocio.md) | Cada regra (RN-xxx) com o código que a garante e o teste que a prova |
+| [Papéis e permissões](especificacao/papeis-e-permissoes.md) | Titular, convidado e anônimo: quem faz o quê e onde é conferido |
+| [Modelo de dados](especificacao/modelo-de-dados.md) | Coleções, tabelas, campos, ciclo de vida, retenção |
+| [Glossário](especificacao/glossario.md) | Termos do projeto |
+| [Contratos (OpenAPI e AsyncAPI)](contratos/) | API REST e mensagens MQTT, conferidos contra o código no CI |
+| [Hardware](hardware/README.md) | Lista de materiais, pinagem, ligação elétrica, alimentação, testes de bancada |
+| [Política de versões](versionamento.md) | Versão no ar de cada componente, tags, SemVer adaptado |
+| [Estratégia de testes](testing.md) | O que cada suíte cobre e como rodar (inglês) |
+
+## Guias: resolver uma situação
+
+| Documento | Para quem |
+|---|---|
+| [Solução de problemas](solucao-de-problemas.md) | Quem usa o site: parte do sintoma que a pessoa vê |
+| [Runbooks de operação](operacao/README.md) | Quem opera: alarme recebido, estação offline, OTA que voltou, sensor, cartão SD, 429, troca de certificado, desfazer deploy, reprocessar mensagens |
+
+## Convenções
+- **Idioma:**
+  - **português** para a especificação, a operação, a segurança e a arquitetura;
+  - **inglês** para o README em inglês, os ADRs, a política de segurança e alguns resumos.
+
+  Cada documento existe em uma língua só, para não haver duas versões que se contradizem.
+- **Docs as code:** a documentação muda no mesmo Pull Request que o código. Os links e os contratos são
+  conferidos no CI ([ADR 0008](adr/0008-docs-as-code-with-verified-contracts.md)).
+- **Diagramas:** em Mermaid, que o GitHub desenha na página.
+- **Horários:** sempre em UTC.

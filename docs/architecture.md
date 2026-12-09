@@ -1,5 +1,8 @@
 # Architecture
 
+> The complete architecture document (arc42, with C4 context and container diagrams, runtime views,
+> deployment, quality scenarios, risks and technical debt) is in Portuguese: [arquitetura/](arquitetura/README.md).
+
 AgroSmart V5 connects one ESP32 field station to two clouds: **AWS** handles device traffic (MQTT, telemetry, commands, firmware) and **Firebase** handles people (login, real-time state, audit history, hosting). Each cloud does what it is best at, and the web app talks to both.
 
 ## Components
@@ -89,4 +92,4 @@ sequenceDiagram
 ```
 
 ## Design decisions
-See [adr/](adr/) for the reasoning behind the main choices.
+See [adr/](adr/README.md) for the reasoning behind the main choices (10 records).

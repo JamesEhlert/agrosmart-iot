@@ -55,6 +55,32 @@ history contains release snapshots rather than every working commit.
   the backups bucket refuses non-TLS access, the rate-limit table is protected against deletion and the
   duplicate permission statements are gone (D-05, D-07 and the open items P-06 and P-10 updated).
 
+## [repo 1.7.0] — 2026-12-09
+
+### Added
+- **Architecture document in the arc42 format** (`docs/arquitetura/`, Portuguese), covering:
+  - quality goals and constraints;
+  - C4 context, containers, and the inside of the station and of the command function, in Mermaid;
+  - five runtime views: manual command, offline telemetry, schedule with weather forecast, guest-pass
+    claim, signed OTA;
+  - deployment, and how each part reaches production and how it is undone;
+  - cross-cutting concepts;
+  - 16 quality scenarios, each with a measure and its evidence;
+  - risks and technical debt, stated plainly: no staging environment, infrastructure by scripts rather
+    than IaC, open-loop valve control, Python 3.11 end of support.
+- **Documentation index** (`docs/README.md`), organised by Diátaxis: explanation, reference and guides.
+- **Four new ADRs:**
+  - 0007: every change through a pull request, with three restore layers;
+  - 0008: documentation as code, with contracts verified against the code;
+  - 0009: a composition root to split the command function;
+  - 0010: the station alone guarantees the valve's safe state.
+
+### Changed
+- READMEs, the English architecture summary and the specification index link to the new documents.
+- Threat model 1.4: P-05 (old service-account credentials) is in progress. Read access was removed from
+  five IAM policies; the old Google keys had already been disabled since 22 Nov; deleting them is
+  scheduled from 12 Dec.
+
 ## [cmd 5.43.0] — 2026-12-09
 
 ### Security

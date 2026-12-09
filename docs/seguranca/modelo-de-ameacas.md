@@ -1,6 +1,6 @@
 # Modelo de ameaças
 
-**Versão:** 1.3 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1; 1.2: P-01 decidido no ADR 0006, ligações com os [modos de falha e runbooks](../operacao/README.md); 1.3: P-04 resolvido) · **Método:** STRIDE por elemento do diagrama de
+**Versão:** 1.4 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1; 1.2: P-01 decidido no ADR 0006, ligações com os [modos de falha e runbooks](../operacao/README.md); 1.3: P-04 resolvido; 1.4: P-05 em andamento) · **Método:** STRIDE por elemento do diagrama de
 fluxo de dados (DFD), seguindo as quatro perguntas do
 [OWASP Threat Modeling](https://owasp.org/www-community/Threat_Modeling):
 
@@ -196,7 +196,7 @@ flowchart LR
 | P-02 | Acesso físico à estação permite ler o certificado e o Wi-Fi da memória | ⚠️ aceito | Sem Secure Boot e criptografia da flash ([ADR 0004](../adr/0004-signed-ota-without-secure-boot.md)) | Provisionar as credenciais na NVS e tirá-las do binário (SEC-09); revogar o certificado se a estação for roubada |
 | P-03 | Sem WAF e sem GuardDuty | ⚠️ aceito | Custam fora do nível gratuito; os limites por rota e por pessoa, os alarmes e o CloudTrail cobrem o porte do projeto | Reavaliar se houver mais de uma estação ou usuários reais |
 | P-04 | O IP nos limites de tentativa era um SHA-256 **sem chave secreta**; o espaço de IPv4 é pequeno o bastante para reverter | ✅ resolvido em 2026-12-09 (Comandos 5.43.0) | HMAC-SHA256 com chave de 32 bytes no Parameter Store (SecureString), que só a função de comandos lê; sem a chave, volta ao SHA-256 com aviso no log, sem travar o resgate | O IP em claro continua no log de acesso da API (30 dias): ver LGPD-04 |
-| P-05 | Contas de serviço antigas ainda autorizadas | 🔲 aberto | Diagnóstico de 2026-12-09: cada função está configurada com a conta nova, mas o CloudTrail ainda mostra leituras das antigas nos últimos 30 dias (que podem ser de antes da troca) | Ver a data da última leitura de cada uma; se for anterior à troca, tirar dos papéis e depois apagar |
+| P-05 | Contas de serviço antigas ainda autorizadas | 🟡 em andamento | 2026-12-09: a última leitura das 2 antigas foi em 22/11 (CloudTrail); a permissão de lê-las saiu de 5 políticas (simulação da IAM: negado nos 7 papéis; o que está em uso continua permitido). No Google, as 2 chaves antigas já estavam desativadas desde a troca de 22/11 | Apagar as chaves antigas no Google e os 2 parâmetros no SSM (irreversível), a partir de 2026-12-12 |
 | P-06 | Bucket de backups sem a regra que recusa acesso sem TLS | ✅ resolvido em 2026-12-09 | Mesma política dos outros dois buckets (pacote infra 1) | — |
 | P-07 | Rotas legadas do passe ainda aceitas por padrão | 🔲 aberto | Compatibilidade com versões antigas do site | Medir uso nos logs e desligar (SC-05) |
 | P-08 | Chaves de contas de serviço de longa duração | ⚠️ aceito por ora | O Firebase Admin SDK fora do Google exige credencial; estão como SecureString com leitura mínima | Federação de identidade (sem chave) numa versão futura |

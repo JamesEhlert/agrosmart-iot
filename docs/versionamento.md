@@ -17,7 +17,7 @@ parte tem a sua própria versão**, e uma mudança só aumenta a versão da part
 | Leituras (Lambda GetTelemetry) | 5.27.0 | — | cabeçalho `VERSAO:` |
 | Autorizador (Lambda Node.js) | 5.32.0 | — | cabeçalho `VERSAO:` |
 | Regras do Firestore | 5.32.0 | `rules-vX.Y.Z` | comentário `VERSAO:` no topo de [`firestore.rules`](../cloud/firebase/firestore.rules) |
-| Repositório (CI, documentação, testes publicados) | 1.6.0 | `repo-vX.Y.Z` | [`CHANGELOG.md`](../CHANGELOG.md) |
+| Repositório (CI, documentação, testes publicados) | 1.7.0 | `repo-vX.Y.Z` | [`CHANGELOG.md`](../CHANGELOG.md) |
 
 As tags `cmd-v`, `ack-v` e `rules-v` passaram a ser usadas a partir das versões 5.40.0, 5.35.0 e
 5.33.0. As Lambdas sem tag própria seguem a mesma regra de versão; a tag é criada na próxima mudança

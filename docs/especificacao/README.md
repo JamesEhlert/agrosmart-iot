@@ -15,7 +15,8 @@ Contratos legíveis por máquina: [API REST (OpenAPI) e mensagens MQTT (AsyncAPI
 conferidos contra o código no CI.
 
 Modos de falha e reação do sistema (FMEA) e runbooks de operação: [`docs/operacao/`](../operacao/README.md).
-Próximo documento (planejado): visão de arquitetura no modelo arc42 com diagramas C4.
+Visão de arquitetura no modelo arc42, com diagramas C4: [`docs/arquitetura/`](../arquitetura/README.md).
+Mapa de toda a documentação: [`docs/README.md`](../README.md).
 
 **Convenções**
 - Documentação em português; nomes de código, campos e tópicos ficam como estão no código.
