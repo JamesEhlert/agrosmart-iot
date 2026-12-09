@@ -18,6 +18,7 @@
 1. **See it running:** open the [live project page](https://agrosmart-v5.web.app/sobre). A guest pass lets you operate the real station (temporary and revocable).
 2. **Run the tests yourself:** every part of the system has a one-command test suite — see [Run it on your machine](#run-it-on-your-machine). The badges above run the same commands on every release.
 3. **Read the reasoning:** [architecture](docs/architecture.md), [security model](docs/security.md), [testing strategy](docs/testing.md) and the [decision records](docs/adr/).
+4. **Check the rules:** the [system specification](docs/especificacao/) (in Portuguese) — business rules, roles and permissions, data model and glossary, each rule linked to the code that enforces it and the test that proves it.
 
 ## Screenshots
 | Dashboard (desktop) | Operation audit (desktop) |

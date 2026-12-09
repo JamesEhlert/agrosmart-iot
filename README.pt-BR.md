@@ -16,6 +16,7 @@
 1. **Veja funcionando:** abra a [página do projeto](https://agrosmart-v5.web.app/sobre). Um passe de convidado permite operar a estação real (temporário e revogável).
 2. **Rode os testes você mesmo:** cada parte do sistema tem uma suíte de testes de um comando só — veja [Rodar na sua máquina](#rodar-na-sua-máquina). Os selos acima rodam os mesmos comandos a cada versão.
 3. **Entenda as decisões:** [arquitetura](docs/architecture.md), [modelo de segurança](docs/security.md), [estratégia de testes](docs/testing.md) e os [registros de decisão](docs/adr/) (em inglês).
+4. **Veja as regras:** a [especificação do sistema](docs/especificacao/) — regras de negócio, papéis e permissões, modelo de dados e glossário, cada regra ligada ao código e ao teste que a prova.
 
 ## O que faz
 - Mede temperatura e umidade do ar (AHT20), **pressão atmosférica** (BMP280), umidade do solo, luz, UV e chuva em tempo real.

@@ -1,0 +1,143 @@
+# Regras de negócio
+
+Este documento diz **o que o sistema faz e por quê**, regra por regra. Cada regra tem um número fixo
+(`RN-xxx`), o lugar do código que a garante e, quando existe, o teste automatizado que a prova.
+Números nunca são reaproveitados: uma regra que deixa de valer fica marcada como **revogada**.
+
+- Os valores entre parênteses (ex.: `MAX_DURATION_SECONDS`) são os nomes no código. Vários podem ser
+  ajustados por variável de ambiente; aqui vale o **padrão do código**.
+- "Titular" é o dono da estação; "convidado" é quem entra com um passe temporário (veja o
+  [glossário](glossario.md) e [papéis e permissões](papeis-e-permissoes.md)).
+- **Lacuna** = a regra existe no código, mas ainda não tem teste automatizado publicado. As lacunas são
+  trabalho planejado, não esquecido.
+
+Atalhos para o código citado:
+
+| Apelido | Arquivo |
+|---|---|
+| SendCommand | [`cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py`](../../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) |
+| Agendador | [`cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py`](../../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
+| Regras do Firestore | [`cloud/firebase/firestore.rules`](../../cloud/firebase/firestore.rules) |
+| Testes das regras | [`cloud/firebase/rules-tests/tests/firestore.rules.test.mjs`](../../cloud/firebase/rules-tests/tests/firestore.rules.test.mjs) (testes `R01`…`R51`) |
+| Configuração do firmware | [`firmware/station/include/config/app_config.h`](../../firmware/station/include/config/app_config.h) |
+| Tarefa da válvula | [`firmware/station/src/tasks/task_valve_control.cpp`](../../firmware/station/src/tasks/task_valve_control.cpp) |
+
+---
+
+## 1. Acionamento da válvula (comandos)
+
+Fluxo: o site chama `POST /command` → o API Gateway confere o token (Authorizer) → a Lambda SendCommand
+valida, reserva o comando no Firestore numa transação e publica no tópico MQTT da estação → a estação
+executa e devolve uma confirmação (ACK), que a Lambda AckToFirestore grava.
+
+| ID | Regra | Onde é garantida | Prova |
+|---|---|---|---|
+| RN-001 | Ações aceitas: `on` (ligar), `off` (desligar), `config` (ajustes da estação) e `ota` (atualizar firmware). Qualquer outra é recusada com 400. | SendCommand (`ALLOWED_ACTIONS`) | Lacuna |
+| RN-002 | Duração de uma irrigação: de 1 a 900 s (15 min). O limite existe **duas vezes**: no servidor e no firmware, que corta em 900 s mesmo se receber mais. | SendCommand (`MAX_DURATION_SECONDS`); firmware (`MAX_VALVE_DURATION_S`) | Lacuna |
+| RN-003 | **Idempotência:** todo comando tem um `command_id` único. Repetir o mesmo `command_id` com os mesmos dados devolve a mesma resposta e **não** aciona a válvula de novo. O mesmo `command_id` vindo de outra pessoa é recusado (409). Um comando parado em `pending` há 30 s ou mais pode ser reenviado. | SendCommand (`_execute_atomic_command_reservation`); firmware (registro dos `command_id` recentes) — [ADR 0002](../adr/0002-idempotent-commands-with-durable-ack.md) | Lacuna (servidor); firmware: [`durable_ack_host_test.cpp`](../../firmware/station/test_host/durable_ack_host_test.cpp) |
+| RN-004 | Um comando vale por 120 s. A estação recusa comando vencido; um comando atrasado na rede nunca liga a válvula "fora de hora". | SendCommand (`COMMAND_TTL_SECONDS`); firmware | Lacuna |
+| RN-005 | **Válvula ocupada:** pedir para LIGAR enquanto ela está aberta por outra operação é recusado (mostra quem está usando: manual, agenda…). **DESLIGAR é sempre aceito** e cancela a operação em andamento. | SendCommand (`locked`, `cancel_command_id`) | Lacuna |
+| RN-006 | **Proteção do relé (rajada):** por estação, no máximo 6 LIGAR seguidos e depois 1 a cada 30 s. A regra existe no servidor e, igual, no firmware; o firmware também espera 2 s entre fechar e religar (golpe de aríete). Desligar nunca é barrado. Resposta: 429 com `Retry-After`. | SendCommand (`DEVICE_ON_BURST`, `DEVICE_ON_REFILL_SEC`); firmware (`FLOOD_ON_BURST`, `VALVE_MIN_OFF_TO_ON_MS`) | Lacuna |
+| RN-007 | **Limite por pessoa (janela de 60 s):** titular 30 comandos/min; convidado 12/min **por sessão**; DESLIGAR só é barrado numa inundação (3× o limite). Ajustes da estação (`config`): 6/min por estação. Resposta: 429 com `Retry-After`. Se o banco do limite falhar, um limite em memória assume (nunca fica sem limite). | SendCommand (`USER_CMD_PER_MIN_*`, `DEVICE_CONFIG_PER_MIN`) | [`cloud/aws/tests/test_rate_limit_v540.py`](../../cloud/aws/tests/test_rate_limit_v540.py) |
+| RN-008 | Com uma atualização de firmware (OTA) em andamento, comandos de válvula são recusados. | SendCommand (`ota_in_progress`) | Lacuna |
+| RN-009 | Um comando que nunca foi confirmado pela estação vira **"sem confirmação"** 150 s depois de enviado (a varredura roda a cada 5 min). O histórico mostra o que aconteceu de fato, não só o que foi pedido. | Agendador (`UNACKED_COMMAND_GRACE_SEC`, `UNACKED_SWEEP_EVERY_MIN`) | Lacuna |
+| RN-010 | O corpo do pedido tem no máximo 16 KB; JSON inválido é recusado com 400. Erros internos respondem só "Erro interno", sem detalhes. | SendCommand (`MAX_BODY_BYTES`, `build_response`) | Lacuna |
+
+## 2. Agendamentos
+
+O agendador é uma Lambda chamada a cada minuto pelo Amazon EventBridge. Para cada agenda ativa naquele
+minuto e dia, ele passa por uma **cadeia de verificações, nesta ordem**. A primeira que falhar
+encerra a decisão e grava no histórico o motivo de a irrigação não ter acontecido.
+
+| ID | Regra | Onde é garantida | Prova |
+|---|---|---|---|
+| RN-020 | Uma agenda tem: nome (1 a 80 caracteres), horário `HH:MM`, dias da semana (1 a 7), duração de 1 a 15 min e "ativa/pausada". | Regras do Firestore (`isValidSchedulePayload`) | R32, R33 |
+| RN-021 | A agenda dispara no **fuso da estação** (`timezone_offset`, de −12 a +14 h), não no fuso de quem cadastrou. | Agendador (grupos por fuso) | Lacuna |
+| RN-022 | Cadeia de decisão, em ordem: **(1)** agenda de convidado com sessão encerrada → é pausada e não dispara; **(2)** OTA em andamento → pula; **(3)** válvula ocupada por outra operação → pula; **(4)** telemetria ausente, incompleta ou velha → pula; **(5)** sensor de solo com falha elétrica → pula; **(6)** sensor de chuva molhado agora → pula; **(7)** solo já na umidade-meta ou acima → pula; **(8)** previsão de chuva (RN-031) → pula; **(9)** senão, reserva a válvula numa transação e envia o comando. | Agendador (`lambda_handler`) | Lacuna (testes de caracterização ainda não publicados) |
+| RN-023 | **Telemetria "recente"** = a última leitura tem no máximo `max(180 s, 2 × intervalo + 120 s)` e no máximo 60 s "no futuro". Leitura sem os campos de chuva e de falha do solo é tratada como **inválida**, nunca como "sem chuva" (*fail-closed*: na dúvida, não irriga). | Agendador (`get_latest_telemetry_snapshot`, `_parse_strict_sensor_bool`) | Lacuna |
+| RN-024 | Umidade-meta do solo: de 0 a 100 %. Se não estiver configurada, vale 100 % (irriga sempre que o solo estiver abaixo de 100 %). | Agendador; Regras do Firestore (`target_soil_moisture`) | R06, R07 (faixa) |
+| RN-025 | No máximo 50 agendas processadas por minuto; o agendador para com folga antes do tempo-limite da Lambda, sem cortar uma transação pela metade. | Agendador (`MAX_SCHEDULES_PER_TICK`, `SAFE_REMAINING_TIME_MS`) | Lacuna |
+| RN-026 | Limite de 20 agendas por estação. **Hoje só o site aplica**; o reforço no servidor está planejado. | Site | Lacuna conhecida |
+
+## 3. Clima e chuva
+
+| ID | Regra | Onde é garantida | Prova |
+|---|---|---|---|
+| RN-030 | **Chuva durante a irrigação:** com a válvula aberta, a estação lê o sensor de chuva a cada 200 ms; chuva confirmada em 3 leituras seguidas (600 ms) fecha a válvula na hora e a confirmação informa o motivo (`rain_interlock`). | Firmware (`VALVE_RAIN_SAMPLE_EVERY_MS`, `VALVE_RAIN_DEBOUNCE_SAMPLES`, tarefa da válvula) | Lacuna |
+| RN-031 | **Previsão para agendas:** se o controle climático estiver ligado e a estação tiver coordenadas, o agendador consulta a Open-Meteo; probabilidade de chuva **≥ 70 % nas próximas 3 h** cancela a irrigação (motivo `weather_ai` no histórico). | Agendador (`check_rain_forecast`, `RAIN_PROB_THRESHOLD_PCT`, `WEATHER_FORECAST_WINDOW_HOURS`) | Lacuna (caracterização ainda não publicada) |
+| RN-032 | **Open-Meteo fora do ar:** 1 nova tentativa (tempo-limite de 5 s cada); se falhar, a agenda **segue** normalmente. Motivo: a previsão é uma economia de água, não uma proteção; as proteções são os sensores locais (RN-022 itens 4 a 7). A resposta é guardada por hora e por coordenada durante a execução. | Agendador (`check_rain_forecast`) | Lacuna |
+| RN-033 | **Aviso de "chuva provável" no site** (só aviso, não mexe em agendas): tendência da pressão em 3 h = leitura atual − mediana das leituras de ~3 h atrás. Risco **alto** se a pressão caiu ≥ 1,6 hPa e a previsão das próximas 6 h dá ≥ 50 %, ou caiu ≥ 3,6 hPa e a previsão dá ≥ 30 %. Se caiu ≥ 3,6 hPa e a previsão não concorda: **atenção** ("pressão caindo rápido"). Quedas menores são ignoradas (a pressão varia 1–2 hPa por dia naturalmente). | Site ([`pressureTrend.ts`](../../apps/web/src/features/telemetry/model/pressureTrend.ts)) | [`web_5670.test.ts`](../../apps/web/src/test/web_5670.test.ts) |
+
+> **Por que dois critérios de chuva (RN-031 e RN-033)?** Têm propósitos diferentes. Cancelar uma
+> irrigação é uma ação: exige uma previsão forte (70 % em 3 h). O aviso no site é informação: combina
+> o barômetro da própria estação com a previsão e pode ser mais sensível.
+
+## 4. Segurança física da estação
+
+Detalhes de cada falha e da reação do sistema ficam no documento de modos de falha (planejado). Aqui ficam
+as regras que o usuário percebe.
+
+| ID | Regra | Onde é garantida | Prova |
+|---|---|---|---|
+| RN-040 | **Estado seguro = válvula fechada.** Ao ligar a placa, a válvula começa fechada. | Firmware (`valve_controller`) | Lacuna |
+| RN-041 | **Sem nuvem por 3 min com a válvula aberta → fecha.** A estação não depende da internet para parar de irrigar. | Firmware (`VALVE_OFFLINE_FAILSAFE_MS`) | Lacuna |
+| RN-042 | **Guarda independente da válvula:** a cada 500 ms confere o prazo; passou do prazo +5 s, ou a tarefa da válvula ficou 3 s sem dar sinal de vida → fecha e registra falha (`failsafe`). | Firmware (`VALVE_GUARD_*`) | Lacuna |
+| RN-043 | **Modo seguro:** uma série de quedas de energia (brownout) ou de travamentos bloqueia o LIGAR por 30 min. | Firmware (`POWER_SAFE_MODE_DURATION_MS`, `CRASH_SAFE_MODE_DURATION_MS`) | [`health/test_health_v5291.cpp`](../../firmware/station/test_host/health/test_health_v5291.cpp) |
+| RN-044 | **Sem nuvem por muito tempo:** com 5 min sem MQTT a estação reinicia só o rádio Wi-Fi; com 6 h faz um reinício limpo como último recurso. As leituras desse período ficam no cartão e são enviadas depois (nada se perde). | Firmware (`NET_WIFI_SOFT_RESET_EVERY_MS`, `NET_SUPERVISOR_MAX_OFFLINE_MS`) | Lacuna (provado em bancada: 12,3 h sem internet, 1.528 de 1.528 leituras) |
+| RN-045 | **Botão físico de irrigação:** segurar 1 s liga por 5 min (padrão); com a válvula aberta, qualquer toque desliga. Botão preso por mais de 10 s é tratado como defeito: se foi ele que ligou, a válvula é desligada, e ele só volta a valer depois de solto. | Firmware (`BTN_*`) | Lacuna |
+
+## 5. Usuário convidado (passe temporário)
+
+| ID | Regra | Onde é garantida | Prova |
+|---|---|---|---|
+| RN-050 | Só o titular gera e revoga passes. Um passe vale de 5 a 240 min, tem o formato `AGRO-XXXX-XXXX` (32 símbolos possíveis em cada uma das 8 posições, gerados com `secrets`) e é de **uso único**. Gerar um passe novo encerra a sessão anterior. | SendCommand (`_handle_owner_generate_demo_pass`, `_handle_owner_revoke_demo_pass`, `DEMO_MAX_PASS_MINUTES`) | Lacuna |
+| RN-051 | **Tentativas de resgate:** 6 por minuto por IP; 30 falhas em 15 min bloqueiam o resgate por 10 min. A mensagem de erro é sempre a mesma ("inválido, expirado ou já utilizado") para não revelar qual caso aconteceu. | SendCommand (`MAX_IP_CLAIM_ATTEMPTS_PER_MIN`, `MAX_DEMO_FAILED_ATTEMPTS`, `DEMO_LOCK_SEC`) | Lacuna |
+| RN-052 | O convidado só liga e desliga a válvula: no máximo **5 min por acionamento**, **30 min no total por sessão** e um intervalo entre um LIGAR e outro (padrão do código: 60 s). Ajustes da estação e OTA são só do titular. | SendCommand (`DEMO_ALLOWED_ACTIONS`, `DEMO_MAX_ON_DURATION_SEC`, `DEMO_MAX_ON_SECONDS_PER_SESSION`, `DEMO_ON_COOLDOWN_SEC`) | Lacuna |
+| RN-053 | Agendas do convidado: até 5 (espaços fixos ligados à sessão), no máximo 5 min cada, só as próprias. Quando a sessão acaba, as agendas dele são pausadas e não disparam. | Regras do Firestore (`demoScheduleSlotIds`, `isDemoScheduleDurationOk`); Agendador (RN-022 item 1) | R27–R31 |
+| RN-054 | O convidado vê uma **visão reduzida** da estação (`demo_view`): coordenadas arredondadas para 1 casa decimal (~11 km), sem dados do titular. | SendCommand (`_build_sanitized_demo_view_doc`, `DEMO_COORD_DECIMALS`) | R13–R15 |
+| RN-055 | O convidado lê **todo** o histórico da estação (decisão de produto: a demonstração mostra o sistema completo), mas não exclui nada. | Regras do Firestore (`history`) | R24, R41 |
+
+## 6. Histórico (logs) e auditoria
+
+| ID | Regra | Onde é garantida | Prova |
+|---|---|---|---|
+| RN-060 | Só o backend escreve no histórico; nenhum cliente cria ou altera um registro. | Regras do Firestore | R26, R44 |
+| RN-061 | O titular pode excluir registros comuns, inclusive em lote. **Alertas de segurança** (incluindo comandos não reconhecidos) ficam protegidos por 30 dias, e um lote que contenha um deles é recusado inteiro. | Regras do Firestore (`isProtectedSecurityLog`) | R40, R45–R50 |
+| RN-062 | Toda agenda que não disparou deixa no histórico o motivo (OTA, válvula ocupada, telemetria velha, chuva, solo úmido, previsão…). | Agendador (`save_history_log`) | Lacuna |
+
+## 7. Configurações da estação
+
+Só o titular altera, e só estes campos, nestas faixas. Qualquer outro campo é recusado.
+
+| Campo | Faixa | Observação |
+|---|---|---|
+| `device_name` | 1 a 60 caracteres | |
+| `target_soil_moisture` | 0 a 100 % | RN-024 |
+| `manual_valve_duration` | 1 a 15 min | duração padrão do botão LIGAR no site |
+| `timezone_offset` | −12 a +14 h | RN-021 |
+| `enable_weather_control` | sim/não | RN-031 |
+| `latitude` / `longitude` | −90…90 / −180…180 | |
+| `capabilities` | 1 a 5 de: `air`, `soil`, `light`, `rain`, `uv` | sensores que a estação tem |
+| `telemetry_interval_ms` | 10 s a 1 h | mesma faixa no servidor e no firmware |
+| `soil_raw_dry` / `soil_raw_wet` | 100 a 4080 (ADC), seco − úmido ≥ 100 | calibração do sensor de solo |
+
+Garantido em: Regras do Firestore (`areAllowedSettingsFieldsValid`), SendCommand e firmware
+(`config_validator`). Prova: R06, R07, R08, R09.
+
+## 8. Atualização de firmware (OTA)
+
+| ID | Regra | Onde é garantida | Prova |
+|---|---|---|---|
+| RN-080 | Só o titular atualiza. Só a versão **publicada** para a estação pode ser instalada; o cliente não escolhe o arquivo (o campo `s3_key` é recusado). | SendCommand (`action == "ota"`) | Lacuna |
+| RN-081 | Bloqueios: mesma versão, versão mais antiga (*downgrade*), versão atual desconhecida, estação não pronta (recém-ligada ou com reconexão recente). | SendCommand (`ota_same_version`, `ota_downgrade_blocked`, `_ota_station_not_ready`) | Lacuna (caracterização ainda não publicada) |
+| RN-082 | Toda imagem é assinada (ECDSA P-256) e conferida no servidor e na estação; o link de download vale 10 min; a estação confere tamanho, SHA-256 e assinatura antes de trocar de partição e volta sozinha para a versão anterior se a nova não se provar saudável. | SendCommand (`OTA_REQUIRE_SIGNATURE`, `OTA_PRESIGNED_URL_TTL_SEC`); firmware (`ota_signature`, `ota_manager`) — [ADR 0004](../adr/0004-signed-ota-without-secure-boot.md) | [`ota_robustez`](../../cloud/aws/tests/test_ota_robustez_v539.py) (servidor); bancada (3 de 3 imagens adulteradas recusadas) |
+
+---
+
+## Como manter este documento
+
+- Mudou uma regra no código? Atualize a linha aqui **no mesmo Pull Request** e cite o número da regra
+  no commit.
+- Regra nova recebe o próximo número livre da seção. Regra que deixou de valer fica com
+  **revogada em <versão>** em vez de ser apagada.
+- Fechar uma lacuna = escrever o teste e trocar "Lacuna" pelo link dele.

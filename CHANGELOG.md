@@ -16,6 +16,13 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.1.0] — 2026-12-09
+
+### Added
+- System specification in `docs/especificacao/` (Portuguese): numbered business rules (`RN-xxx`), roles
+  and permissions matrix, data model with the command life cycle, and glossary. Each rule points to the
+  code that enforces it and to the test that proves it, or is flagged as a gap without a published test.
+
 ## [repo 1.0.2] — 2026-12-09
 
 ### Fixed
