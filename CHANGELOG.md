@@ -55,6 +55,38 @@ history contains release snapshots rather than every working commit.
   the backups bucket refuses non-TLS access, the rate-limit table is protected against deletion and the
   duplicate permission statements are gone (D-05, D-07 and the open items P-06 and P-10 updated).
 
+## [cmd 5.42.0] — 2026-12-09
+
+### Changed
+- **Second wave of the command function split.** 30 more functions move into five new modules inside the
+  same Lambda:
+  - `limites.py`: rate limits, guest quotas, the per-station relay bucket;
+  - `ota.py`: version, server-side ECDSA signature check, S3 artifact, station readiness;
+  - `comandos.py`: reserved prefixes, idempotency conflicts, valve lock, MQTT topics, pass code;
+  - `respostas.py`: CORS, JSON responses, request body;
+  - `demo_view.py`: the guest's reduced station view.
+
+  The main file goes from 3,880 to about 3,250 lines.
+- **Each moved function keeps its body unchanged.** Whatever it used from the main file now arrives as a
+  keyword-only parameter with the same name: settings read from the environment, AWS clients, other
+  functions, the logger. In the main file, a wrapper with the original signature passes those values in.
+  - So the main file is the composition root: it alone reads the environment and builds clients.
+  - The modules hold no state, read no environment and make no network calls.
+  - Tests that patch a name in the main file, or reload it with different environment variables, still
+    work, because the wrapper reads the global at call time.
+- **Proof:**
+  - An AST comparison against 5.41.0 shows identical bodies, injected parameters exactly equal to the
+    names each function used, wrappers that only forward, and the rest of the file unchanged.
+  - The comparison was tried against deliberate mutations, and every one was caught.
+  - 48 unit and 93 characterization tests pass without any change to a behaviour test.
+- **The guard tests were rewritten for the new rules (35 tests):**
+  - imports limited to the standard library and the package;
+  - no module-level state;
+  - no free name that is not a parameter or an import;
+  - every package name reachable from the main file, either as the same object or as a forwarding-only
+    wrapper;
+  - one behavioural check that patching a setting in the main file reaches the moved function.
+
 ## [cmd 5.41.0] — 2026-12-09
 
 ### Changed

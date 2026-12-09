@@ -4,9 +4,25 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-09T06:00:00Z (UTC)
-VERSAO: v5.41.0 — CODE-01 onda (a): partes puras em módulos (`sendcommand/`), sem mudar comportamento
+ULTIMA ATUALIZACAO: 2026-12-09T07:30:00Z (UTC)
+VERSAO: v5.42.0 — CODE-01 onda (b): limites, respostas, visão do convidado, OTA e regras do comando
+        em módulos que recebem a configuração por parâmetro, sem mudar comportamento
 =====================================================================================
+CHANGELOG v5.42.0 (2026-12-09, backlog CODE-01 passo 2, onda b):
+- 30 funções saem deste arquivo para 5 módulos novos de `sendcommand/`: `limites.py` (11), `ota.py` (8),
+  `comandos.py` (5), `respostas.py` (4) e `demo_view.py` (2). Corpo idêntico, linha por linha.
+- O que cada uma usava daqui (configuração lida do ambiente, clientes da AWS, outras funções, o log)
+  passa a chegar como parâmetro só-nome, com o mesmo nome. Aqui fica um invólucro de mesmo nome e mesma
+  assinatura, que só repassa os parâmetros e injeta esses globais. Assim este arquivo é a raiz de
+  composição (lê o ambiente, cria os clientes, liga as peças) e os módulos não guardam estado, não leem
+  o ambiente e não falam com a rede.
+- Por que assim: os testes trocam ~30 nomes deste módulo (`mod.ddb_client = falso`) e recarregam o
+  arquivo com variáveis de ambiente diferentes. Como o invólucro lê o global na hora da chamada, as
+  duas coisas continuam valendo sem mudar nenhum teste de comportamento.
+- Prova (`tools/refatoracao/provar_onda_b.py`, por AST): corpo de cada função idêntico à v5.41.0;
+  parâmetros injetados = exatamente os nomes que ela usava daqui; invólucros só repassam; resto do
+  arquivo idêntico (exceto este cabeçalho e o texto de versão). Testes de guarda reescritos para as
+  regras novas do pacote; 48 de unidade + 100 de caracterização sem mudança.
 CHANGELOG v5.41.0 (2026-12-09, backlog CODE-01 passo 2, onda a):
 - 19 funções puras saem deste arquivo, sem mudar uma linha, para o pacote `sendcommand/` ao lado dele:
   `ambiente.py` (leitura de variáveis de ambiente), `regras.py` (rota de resgate, hash da sessão do
@@ -156,7 +172,7 @@ import datetime
 import hashlib
 import hmac
 import json
-import math
+import math  # noqa: F401 (sem uso desde a v5.42.0; fica para a prova "resto idêntico" da onda b e sai na onda c)
 import os
 import random
 import re
@@ -215,6 +231,11 @@ from sendcommand.requisicao import (  # noqa: E402,F401
     _rate_limited_message,
     parse_int,
 )
+# CODE-01 onda (b), v5.42.0: módulos que recebem a configuração por parâmetro (ver sendcommand/README.md)
+from sendcommand import comandos as _comandos, demo_view as _demo_view, limites as _limites  # noqa: E402
+from sendcommand import ota as _ota, respostas as _respostas  # noqa: E402
+from sendcommand.ota import _epoch_of  # noqa: E402,F401
+
 
 # =====================================================================================
 # CONTEXTVARS E LOG ESTRUTURADO JSON COM CRONÔMETRO DE EXECUÇÃO (ELAPSED_MS)
@@ -265,7 +286,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.41.0",
+        "fw_backend": "v5.42.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -511,11 +532,11 @@ _ram_rate_windows: Dict[str, Tuple[int, int]] = {}
 
 
 def _has_reserved_client_cmd_prefix(command_id: str) -> bool:
-    """Retorna True se o `command_id` do cliente usar algum prefixo reservado (case-insensitive)."""
-    if not isinstance(command_id, str):
-        return False
-    lowered = command_id.strip().lower()
-    return any(lowered.startswith(prefix) for prefix in RESERVED_CLIENT_CMD_PREFIXES)
+    """Invólucro: o código está em `sendcommand/comandos.py`; aqui entram a configuração e as dependências."""
+    return _comandos._has_reserved_client_cmd_prefix(
+        command_id,
+        RESERVED_CLIENT_CMD_PREFIXES=RESERVED_CLIENT_CMD_PREFIXES,
+    )
 
 
 def _evaluate_demo_on_limits(
@@ -523,32 +544,13 @@ def _evaluate_demo_on_limits(
     duration: int,
     now_epoch: int,
 ) -> Tuple[bool, Optional[str], Optional[int]]:
-    """
-    Avalia os limites físicos e de cota da sessão Demo para `action="on"` (A2).
-    Retorna `(ok, reason, retry_after)`:
-      - `demo_duration_limit`: duração excede `DEMO_MAX_ON_DURATION_SEC` (HTTP 403);
-      - `demo_cooldown`: intervalo desde último ON menor que `DEMO_ON_COOLDOWN_SEC`
-        (HTTP 429; padrão 60 s no código, em produção vale `DEMO_ON_COOLDOWN_SEC=15` via env);
-      - `demo_quota_exhausted`: soma `demo_on_seconds_used + duration` excede
-        `DEMO_MAX_ON_SECONDS_PER_SESSION` (HTTP 403).
-    """
-    safe_auth = auth_data if isinstance(auth_data, dict) else {}
-
-    if duration > DEMO_MAX_ON_DURATION_SEC:
-        return (False, "demo_duration_limit", None)
-
-    last_on_epoch = _safe_nonneg_int(safe_auth.get("demo_last_on_epoch"), 0)
-    if last_on_epoch > 0 and DEMO_ON_COOLDOWN_SEC > 0:
-        unlock_epoch = last_on_epoch + DEMO_ON_COOLDOWN_SEC
-        if now_epoch < unlock_epoch:
-            retry_after = max(1, unlock_epoch - now_epoch)
-            return (False, "demo_cooldown", retry_after)
-
-    used_seconds = _safe_nonneg_int(safe_auth.get("demo_on_seconds_used"), 0)
-    if (used_seconds + duration) > DEMO_MAX_ON_SECONDS_PER_SESSION:
-        return (False, "demo_quota_exhausted", None)
-
-    return (True, None, None)
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._evaluate_demo_on_limits(
+        auth_data, duration, now_epoch,
+        DEMO_MAX_ON_DURATION_SEC=DEMO_MAX_ON_DURATION_SEC,
+        DEMO_MAX_ON_SECONDS_PER_SESSION=DEMO_MAX_ON_SECONDS_PER_SESSION,
+        DEMO_ON_COOLDOWN_SEC=DEMO_ON_COOLDOWN_SEC,
+    )
 
 
 def _evaluate_device_on_bucket(
@@ -557,109 +559,43 @@ def _evaluate_device_on_bucket(
     burst: Optional[int] = None,
     refill_sec: Optional[int] = None,
 ) -> Tuple[bool, int, Optional[dict[str, Any]]]:
-    """
-    Balde de créditos (em ms) para LIGAR por estação (v5.37.0, Fase 4.0-E E1).
-    Cada LIGAR custa `refill_ms`; o crédito recarrega 1 ms por ms até `burst * refill_ms`.
-    Retorna `(ok, retry_after_sec, novo_guard)`; `novo_guard` só vem quando ok.
-    Estado ausente, corrompido ou com relógio muito no futuro = balde cheio (fail-open
-    controlado: o firmware 5.26.0 mantém o mesmo limite como segunda barreira).
-    """
-    b = DEVICE_ON_BURST if burst is None else int(burst)
-    r = DEVICE_ON_REFILL_SEC if refill_sec is None else int(refill_sec)
-    if b <= 0 or r <= 0:
-        return (True, 0, None)
-    refill_ms = r * 1000
-    cap_ms = b * refill_ms
-    g = guard if isinstance(guard, dict) else {}
-    last_ms = _safe_nonneg_int(g.get("updated_ms"), 0)
-    credit = _safe_nonneg_int(g.get("on_credit_ms"), cap_ms)
-    if last_ms <= 0 or last_ms > now_ms + DEVICE_GUARD_MAX_SKEW_MS:
-        credit = cap_ms
-    else:
-        credit = min(cap_ms, min(credit, cap_ms) + max(0, now_ms - last_ms))
-    if credit < refill_ms:
-        retry_sec = max(1, -(-(refill_ms - credit) // 1000))
-        return (False, int(retry_sec), None)
-    return (True, 0, {"on_credit_ms": int(credit - refill_ms), "updated_ms": int(now_ms), "schema": 1})
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._evaluate_device_on_bucket(
+        guard, now_ms, burst, refill_sec,
+        DEVICE_GUARD_MAX_SKEW_MS=DEVICE_GUARD_MAX_SKEW_MS, DEVICE_ON_BURST=DEVICE_ON_BURST,
+        DEVICE_ON_REFILL_SEC=DEVICE_ON_REFILL_SEC,
+    )
 
 
 def _next_claim_failure_state(auth_data: dict[str, Any], now: int) -> dict[str, Any]:
-    """
-    Calcula o próximo estado de falhas do resgate em janela FIXA (`DEMO_FAIL_WINDOW_SEC`),
-    sem destruir o passe (M1b). Ao atingir `MAX_DEMO_FAILED_ATTEMPTS`, ativa
-    `locked_until_epoch = now + DEMO_LOCK_SEC` e zera o contador de falhas.
-    """
-    safe_auth = auth_data if isinstance(auth_data, dict) else {}
-    window_start = _safe_nonneg_int(safe_auth.get("fail_window_start_epoch"), 0)
-    prev_attempts = _safe_nonneg_int(safe_auth.get("failed_attempts"), 0)
-
-    within_fixed_window = window_start > 0 and (now - window_start) < DEMO_FAIL_WINDOW_SEC
-    if within_fixed_window:
-        effective_window_start = window_start
-        next_attempts = prev_attempts + 1
-    else:
-        effective_window_start = now
-        next_attempts = 1
-
-    if next_attempts >= MAX_DEMO_FAILED_ATTEMPTS:
-        return {
-            "fail_window_start_epoch": 0,
-            "failed_attempts": 0,
-            "locked_until_epoch": now + DEMO_LOCK_SEC,
-            "last_failed_epoch": now,
-        }
-
-    return {
-        "fail_window_start_epoch": effective_window_start,
-        "failed_attempts": next_attempts,
-        "locked_until_epoch": 0,
-        "last_failed_epoch": now,
-    }
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._next_claim_failure_state(
+        auth_data, now,
+        DEMO_FAIL_WINDOW_SEC=DEMO_FAIL_WINDOW_SEC, DEMO_LOCK_SEC=DEMO_LOCK_SEC,
+        MAX_DEMO_FAILED_ATTEMPTS=MAX_DEMO_FAILED_ATTEMPTS,
+    )
 
 
 # =====================================================================================
 # HELPERS: HTTP / CORS / RATE LIMIT ATÔMICO DISTRIBUÍDO (DYNAMODB + TTL) / PARSING
 # =====================================================================================
 def _resolve_cors_origin(event: Optional[dict[str, Any]] = None) -> Optional[str]:
-    """
-    Resolve o cabeçalho Access-Control-Allow-Origin com whitelist estrita (F3.4):
-      - Se `Origin` estiver presente e constar na allowlist, devolve essa origem;
-      - Se `Origin` estiver presente e NÃO constar na allowlist, retorna `None`;
-      - Se não houver header `Origin`, devolve `allowed[0]`.
-    """
-    if ALLOWED_ORIGINS_RAW == "*":
-        return "*"
-    allowed = [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",") if o.strip()]
-    if not allowed:
-        return None
-    if not event:
-        return allowed[0]
-    req_origin = _get_headers(event).get("origin", "").strip()
-    if not req_origin:
-        return allowed[0]
-    if req_origin in allowed:
-        return req_origin
-    return None
+    """Invólucro: o código está em `sendcommand/respostas.py`; aqui entram a configuração e as dependências."""
+    return _respostas._resolve_cors_origin(
+        event,
+        ALLOWED_ORIGINS_RAW=ALLOWED_ORIGINS_RAW,
+    )
 
 
 def _build_cors_headers(
     event: Optional[dict[str, Any]] = None,
     extra_headers: Optional[dict[str, str]] = None,
 ) -> dict[str, str]:
-    """Monta os cabeçalhos HTTP e CORS padronizados com base na allowlist."""
-    cors_origin = _resolve_cors_origin(event)
-    headers_out: dict[str, str] = {
-        "Content-Type": "application/json",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, Idempotency-Key, X-Idempotency-Key, X-Firebase-AppCheck",
-        "Access-Control-Expose-Headers": "Retry-After",
-        "Vary": "Origin",
-    }
-    if cors_origin:
-        headers_out["Access-Control-Allow-Origin"] = cors_origin
-    if extra_headers:
-        headers_out.update(extra_headers)
-    return headers_out
+    """Invólucro: o código está em `sendcommand/respostas.py`; aqui entram a configuração e as dependências."""
+    return _respostas._build_cors_headers(
+        event, extra_headers,
+        _resolve_cors_origin=_resolve_cors_origin,
+    )
 
 
 def build_response(
@@ -668,196 +604,75 @@ def build_response(
     event: Optional[dict[str, Any]] = None,
     extra_headers: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
-    """Constrói resposta HTTP padronizada para o API Gateway com cabeçalhos CORS seguros."""
-    if status_code >= 400 and isinstance(body, dict):
-        if "message" in body and "error" not in body:
-            body["error"] = body["message"]
-        elif "error" in body and "message" not in body:
-            body["message"] = body["error"]
-
-    headers_out = _build_cors_headers(event, extra_headers)
-
-    _log(
-        "DEBUG",
-        "http_response_built",
-        status_code=status_code,
-        cors_origin=headers_out.get("Access-Control-Allow-Origin"),
-        response_keys=list(body.keys()) if isinstance(body, dict) else [],
+    """Invólucro: o código está em `sendcommand/respostas.py`; aqui entram a configuração e as dependências."""
+    return _respostas.build_response(
+        status_code, body, event, extra_headers,
+        _build_cors_headers=_build_cors_headers, _log=_log,
     )
-
-    return {
-        "statusCode": status_code,
-        "headers": headers_out,
-        "body": json.dumps(body, ensure_ascii=False),
-    }
 
 
 def _purge_expired_ip_trackers(now_m: float) -> None:
-    """Remove entradas de IPs com timestamps expirados (> 60 s da janela de IP) para evitar memory leak."""
-    for ip_key in list(_ip_claim_attempt_tracker.keys()):
-        valid_ts = [t for t in _ip_claim_attempt_tracker.get(ip_key, []) if (now_m - t) < 60.0]
-        if valid_ts:
-            _ip_claim_attempt_tracker[ip_key] = valid_ts
-        else:
-            _ip_claim_attempt_tracker.pop(ip_key, None)
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._purge_expired_ip_trackers(
+        now_m,
+        _ip_claim_attempt_tracker=_ip_claim_attempt_tracker,
+    )
 
 
 def _consume_ram_ip_claim_attempt(ip_hash: str) -> bool:
-    """Limitador local em RAM com janela deslizante de 60 s por minuto de IP (fallback do DynamoDB)."""
-    now_m = time.monotonic()
-    if len(_ip_claim_attempt_tracker) >= MAX_TRACKED_IPS:
-        _purge_expired_ip_trackers(now_m)
-    if len(_ip_claim_attempt_tracker) >= MAX_TRACKED_IPS and ip_hash not in _ip_claim_attempt_tracker:
-        oldest_ip = next(iter(_ip_claim_attempt_tracker))
-        _ip_claim_attempt_tracker.pop(oldest_ip, None)
-
-    recent = [t for t in _ip_claim_attempt_tracker.get(ip_hash, []) if (now_m - t) < 60.0]
-    if len(recent) >= MAX_IP_CLAIM_ATTEMPTS_PER_MIN:
-        _ip_claim_attempt_tracker[ip_hash] = recent
-        return False
-
-    recent.append(now_m)
-    _ip_claim_attempt_tracker[ip_hash] = recent
-    return True
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._consume_ram_ip_claim_attempt(
+        ip_hash,
+        MAX_IP_CLAIM_ATTEMPTS_PER_MIN=MAX_IP_CLAIM_ATTEMPTS_PER_MIN,
+        MAX_TRACKED_IPS=MAX_TRACKED_IPS, _ip_claim_attempt_tracker=_ip_claim_attempt_tracker,
+        _purge_expired_ip_trackers=_purge_expired_ip_trackers,
+    )
 
 
 def _consume_ip_claim_attempt(source_ip: str) -> bool:
-    """
-    Consome atomicamente 1 tentativa do orçamento por minuto do IP no DynamoDB (M1a):
-      - `UpdateItem` com `ConditionExpression` garantindo limite estrito sob concorrência;
-      - `ConditionalCheckFailedException` -> `False` (orçamento esgotado -> HTTP 429);
-      - Qualquer outro erro do DynamoDB (ou tabela não configurada) -> fallback para
-        limitador deslizante em RAM (janela de 60 s por minuto de IP) com log `WARN`.
-    """
-    ip_hash = _hash_ip(source_ip)
-
-    if not RATE_LIMIT_TABLE:
-        _log("WARN", "demo_rate_limit_fallback_ram", reason="rate_limit_table_unconfigured", ip_hash=ip_hash)
-        return _consume_ram_ip_claim_attempt(ip_hash)
-
-    now_epoch = int(time.time())
-    bucket = now_epoch // 60
-    rl_key = f"claim_ip:{ip_hash}:{bucket}"
-    ttl_epoch = (bucket + 2) * 60
-
-    try:
-        ddb_client.update_item(
-            TableName=RATE_LIMIT_TABLE,
-            Key={"rl_key": {"S": rl_key}},
-            UpdateExpression=(
-                "ADD attempt_count :one "
-                "SET expires_at = if_not_exists(expires_at, :exp), last_attempt_epoch = :now"
-            ),
-            ConditionExpression="attribute_not_exists(attempt_count) OR attempt_count < :max",
-            ExpressionAttributeValues={
-                ":one": {"N": "1"},
-                ":max": {"N": str(MAX_IP_CLAIM_ATTEMPTS_PER_MIN)},
-                ":exp": {"N": str(ttl_epoch)},
-                ":now": {"N": str(now_epoch)},
-            },
-        )
-        return True
-    except ClientError as exc:
-        err_code = exc.response.get("Error", {}).get("Code", "")
-        if err_code == "ConditionalCheckFailedException":
-            return False
-        _log(
-            "WARN",
-            "demo_rate_limit_fallback_ram",
-            reason="dynamodb_client_error",
-            error_code=err_code or "unknown",
-            ip_hash=ip_hash,
-        )
-        return _consume_ram_ip_claim_attempt(ip_hash)
-    except Exception as exc:
-        _log(
-            "WARN",
-            "demo_rate_limit_fallback_ram",
-            reason="dynamodb_unexpected_error",
-            error_type=type(exc).__name__,
-            ip_hash=ip_hash,
-        )
-        return _consume_ram_ip_claim_attempt(ip_hash)
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._consume_ip_claim_attempt(
+        source_ip,
+        ClientError=ClientError, MAX_IP_CLAIM_ATTEMPTS_PER_MIN=MAX_IP_CLAIM_ATTEMPTS_PER_MIN,
+        RATE_LIMIT_TABLE=RATE_LIMIT_TABLE,
+        _consume_ram_ip_claim_attempt=_consume_ram_ip_claim_attempt, _log=_log,
+        ddb_client=ddb_client,
+    )
 
 
 def _rate_window(now_epoch: int) -> Tuple[int, int]:
-    """Janela fixa de `CMD_RATE_WINDOW_SEC`: devolve (número da janela, segundos até a próxima)."""
-    window = now_epoch // CMD_RATE_WINDOW_SEC
-    retry_after = CMD_RATE_WINDOW_SEC - (now_epoch % CMD_RATE_WINDOW_SEC)
-    return window, max(1, int(retry_after))
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._rate_window(
+        now_epoch,
+        CMD_RATE_WINDOW_SEC=CMD_RATE_WINDOW_SEC,
+    )
 
 
 def _consume_ram_rate_window(rl_key: str, window: int, max_count: int) -> bool:
-    """Plano B em RAM (por container) para `_consume_rate_window` quando o DynamoDB falha."""
-    if len(_ram_rate_windows) >= MAX_TRACKED_RATE_KEYS:
-        for k in [k for k, v in _ram_rate_windows.items() if v[0] < window]:
-            _ram_rate_windows.pop(k, None)
-        while len(_ram_rate_windows) >= MAX_TRACKED_RATE_KEYS:
-            _ram_rate_windows.pop(next(iter(_ram_rate_windows)), None)
-    w, n = _ram_rate_windows.get(rl_key, (window, 0))
-    if w != window:
-        n = 0
-    if n >= max_count:
-        _ram_rate_windows[rl_key] = (window, n)
-        return False
-    _ram_rate_windows[rl_key] = (window, n + 1)
-    return True
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._consume_ram_rate_window(
+        rl_key, window, max_count,
+        MAX_TRACKED_RATE_KEYS=MAX_TRACKED_RATE_KEYS, _ram_rate_windows=_ram_rate_windows,
+    )
 
 
 def _consume_rate_window(prefix: str, subject: str, max_count: int, now_epoch: int) -> Tuple[bool, int]:
-    """
-    v5.40.0 (API-01 / API-04): consome 1 unidade da janela de 60 s de `prefix:subject`.
-      - `UpdateItem` com `ConditionExpression` (atômico sob concorrência), TTL `expires_at`;
-      - `ConditionalCheckFailedException` -> (False, segundos até a próxima janela);
-      - outro erro do DynamoDB (ou tabela não configurada) -> limitador em RAM, log WARN.
-    `max_count <= 0` desliga (sempre permite, sem tocar no DynamoDB).
-    """
-    window, retry_after = _rate_window(now_epoch)
-    if max_count <= 0:
-        return True, retry_after
-    rl_key = f"{prefix}:{subject}:{window}"
-    if not RATE_LIMIT_TABLE:
-        _log("WARN", "cmd_rate_limit_fallback_ram", reason="rate_limit_table_unconfigured", kind=prefix)
-        return _consume_ram_rate_window(rl_key, window, max_count), retry_after
-    ttl_epoch = (window + 2) * CMD_RATE_WINDOW_SEC
-    try:
-        ddb_client.update_item(
-            TableName=RATE_LIMIT_TABLE,
-            Key={"rl_key": {"S": rl_key}},
-            UpdateExpression=(
-                "ADD attempt_count :one "
-                "SET expires_at = if_not_exists(expires_at, :exp), last_attempt_epoch = :now"
-            ),
-            ConditionExpression="attribute_not_exists(attempt_count) OR attempt_count < :max",
-            ExpressionAttributeValues={
-                ":one": {"N": "1"},
-                ":max": {"N": str(int(max_count))},
-                ":exp": {"N": str(ttl_epoch)},
-                ":now": {"N": str(int(now_epoch))},
-            },
-        )
-        return True, retry_after
-    except ClientError as exc:
-        err_code = exc.response.get("Error", {}).get("Code", "") if hasattr(exc, "response") else ""
-        if err_code == "ConditionalCheckFailedException":
-            return False, retry_after
-        _log("WARN", "cmd_rate_limit_fallback_ram", reason="dynamodb_client_error",
-             error_code=err_code or "unknown", kind=prefix)
-        return _consume_ram_rate_window(rl_key, window, max_count), retry_after
-    except Exception as exc:
-        _log("WARN", "cmd_rate_limit_fallback_ram", reason="dynamodb_unexpected_error",
-             error_type=type(exc).__name__, kind=prefix)
-        return _consume_ram_rate_window(rl_key, window, max_count), retry_after
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._consume_rate_window(
+        prefix, subject, max_count, now_epoch,
+        CMD_RATE_WINDOW_SEC=CMD_RATE_WINDOW_SEC, ClientError=ClientError,
+        RATE_LIMIT_TABLE=RATE_LIMIT_TABLE, _consume_ram_rate_window=_consume_ram_rate_window,
+        _log=_log, _rate_window=_rate_window, ddb_client=ddb_client,
+    )
 
 
 def _user_command_limit(action: str, is_demo: bool) -> int:
-    """Teto da janela para este pedido. DESLIGAR só é barrado em inundação (fator × limite)."""
-    base = USER_CMD_PER_MIN_DEMO if is_demo else USER_CMD_PER_MIN_OWNER
-    if base <= 0:
-        return 0
-    if action == "off":
-        return base * USER_OFF_FLOOD_FACTOR
-    return base
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._user_command_limit(
+        action, is_demo,
+        USER_CMD_PER_MIN_DEMO=USER_CMD_PER_MIN_DEMO, USER_CMD_PER_MIN_OWNER=USER_CMD_PER_MIN_OWNER,
+        USER_OFF_FLOOD_FACTOR=USER_OFF_FLOOD_FACTOR,
+    )
 
 
 def _check_command_rate_limits(
@@ -867,96 +682,31 @@ def _check_command_rate_limits(
     is_demo: bool,
     now_epoch: Optional[int] = None,
 ) -> Optional[Tuple[str, int]]:
-    """
-    v5.40.0: aplica API-01 (por usuário) e API-04 (`config` por estação), nesta ordem.
-    Devolve None se pode seguir, ou (reason, retry_after_sec) para responder HTTP 429.
-    """
-    now_epoch = int(time.time()) if now_epoch is None else int(now_epoch)
-    user_max = _user_command_limit(action, is_demo)
-    ok, retry_after = _consume_rate_window("cmd_user", _hash_rate_subject(user_id), user_max, now_epoch)
-    if not ok:
-        return "user_rate_limited", retry_after
-    if action == "config":
-        ok, retry_after = _consume_rate_window("cfg_dev", device_id, DEVICE_CONFIG_PER_MIN, now_epoch)
-        if not ok:
-            return "config_rate_limited", retry_after
-    return None
+    """Invólucro: o código está em `sendcommand/limites.py`; aqui entram a configuração e as dependências."""
+    return _limites._check_command_rate_limits(
+        user_id, device_id, action, is_demo, now_epoch,
+        DEVICE_CONFIG_PER_MIN=DEVICE_CONFIG_PER_MIN, _consume_rate_window=_consume_rate_window,
+        _user_command_limit=_user_command_limit,
+    )
 
 
 def parse_json_body(event: dict[str, Any]) -> dict[str, Any]:
-    """
-    Decodifica e valida o corpo JSON da requisição HTTP com limite estrito de bytes UTF-8.
-    Em eventos HTTP (`requestContext`, `httpMethod` ou `resource`), `body` ausente ou
-    `None` lança `ValueError("Body vazio")` (B1). Invocações diretas (ex.: CloudShell)
-    continuam retornando o dicionário do evento.
-    """
-    if not isinstance(event, dict):
-        raise ValueError("Evento de entrada não é um dicionário")
-
-    is_http_event = ("requestContext" in event) or ("httpMethod" in event) or ("resource" in event)
-
-    if "body" not in event or event["body"] is None:
-        if is_http_event:
-            raise ValueError("Body vazio")
-        return event
-
-    raw = event["body"]
-    if isinstance(raw, dict):
-        return raw
-
-    if not isinstance(raw, str) or not raw.strip():
-        raise ValueError("Body vazio")
-
-    if len(raw.encode("utf-8", errors="replace")) > MAX_BODY_BYTES * 2:
-        raise ValueError(f"Payload excede o limite máximo permitido ({MAX_BODY_BYTES} bytes)")
-
-    is_b64 = bool(event.get("isBase64Encoded") is True)
-    if is_b64:
-        try:
-            decoded_bytes = base64.b64decode(raw)
-        except Exception:
-            raise ValueError("Falha ao decodificar Base64 do body")
-        if len(decoded_bytes) > MAX_BODY_BYTES:
-            raise ValueError(f"Payload excede o limite máximo permitido ({MAX_BODY_BYTES} bytes)")
-        raw = decoded_bytes.decode("utf-8", errors="replace")
-    else:
-        if len(raw.encode("utf-8", errors="replace")) > MAX_BODY_BYTES:
-            raise ValueError(f"Payload excede o limite máximo permitido ({MAX_BODY_BYTES} bytes)")
-
-    try:
-        parsed = json.loads(raw)
-        if not isinstance(parsed, dict):
-            raise ValueError("Body JSON deve ser um objeto")
-        return parsed
-    except json.JSONDecodeError:
-        raise ValueError("Body não é um JSON válido")
+    """Invólucro: o código está em `sendcommand/respostas.py`; aqui entram a configuração e as dependências."""
+    return _respostas.parse_json_body(
+        event,
+        MAX_BODY_BYTES=MAX_BODY_BYTES,
+    )
 
 
 # =====================================================================================
 # PROJEÇÃO SANITIZADA `demo_view/current` (F1.2 + FASE 1C — PRIVACIDADE POR DESIGN)
 # =====================================================================================
 def _coarsen_coordinate(raw_val: Any, min_v: float, max_v: float) -> float:
-    """
-    Arredonda coordenadas GPS para `DEMO_COORD_DECIMALS` casas decimais (padrão 1 ≈ 11 km;
-    faixa permitida 0..3) na projeção Demo, mantendo a previsão meteorológica funcional
-    para a região da estação sem expor localização precisa.
-    """
-    try:
-        if raw_val is None or isinstance(raw_val, bool):
-            return 0.0
-        val = float(raw_val)
-        if not math.isfinite(val) or val < min_v or val > max_v:
-            return 0.0
-        if val == 0.0:
-            return 0.0
-        decimals = (
-            DEMO_COORD_DECIMALS
-            if isinstance(DEMO_COORD_DECIMALS, int) and 0 <= DEMO_COORD_DECIMALS <= 3
-            else 1
-        )
-        return float(round(val, decimals))
-    except Exception:
-        return 0.0
+    """Invólucro: o código está em `sendcommand/demo_view.py`; aqui entram a configuração e as dependências."""
+    return _demo_view._coarsen_coordinate(
+        raw_val, min_v, max_v,
+        DEMO_COORD_DECIMALS=DEMO_COORD_DECIMALS,
+    )
 
 
 def _build_sanitized_demo_view_doc(
@@ -966,91 +716,11 @@ def _build_sanitized_demo_view_doc(
     demo_pass_claimed: bool,
     now_server: Any,
 ) -> dict[str, Any]:
-    """
-    Constrói o documento `devices/{device_id}/demo_view/current` contendo apenas dados
-    operacionais seguros para demonstração:
-      - SEM `owner_uid`, SEM `connection.ip`, SEM `boot_id`/`session_seq`;
-      - SEM `demo_token`, `demo_token_hash`, `demo_session_id` ou `s3_key`;
-      - Coordenadas `latitude`/`longitude` arredondadas por `DEMO_COORD_DECIMALS`
-        (padrão 1 casa decimal ≈ 11 km) para manter clima regional.
-    """
-    raw_settings = dev_data.get("settings") or {}
-    raw_conn = dev_data.get("connection") or {}
-    raw_state = dev_data.get("state") or {}
-    raw_ota = dev_data.get("ota_status") or {}
-    raw_avail_ota = dev_data.get("available_ota") or {}
-
-    safe_settings: dict[str, Any] = {
-        "device_name": raw_settings.get("device_name") or "Estação AgroSmart",
-        "target_soil_moisture": raw_settings.get("target_soil_moisture", 60),
-        "manual_valve_duration": raw_settings.get("manual_valve_duration", 5),
-        "timezone_offset": raw_settings.get("timezone_offset", -3),
-        "enable_weather_control": bool(raw_settings.get("enable_weather_control", False)),
-        "capabilities": raw_settings.get("capabilities") or ["air", "soil", "light", "rain", "uv"],
-        "telemetry_interval_ms": raw_settings.get("telemetry_interval_ms", 30000),
-        "soil_raw_dry": raw_settings.get("soil_raw_dry", 3000),
-        "soil_raw_wet": raw_settings.get("soil_raw_wet", 1200),
-        "latitude": _coarsen_coordinate(raw_settings.get("latitude"), -90.0, 90.0),
-        "longitude": _coarsen_coordinate(raw_settings.get("longitude"), -180.0, 180.0),
-        "demo_expires_epoch": int(demo_expires_epoch or 0),
-        "demo_pass_claimed": bool(demo_pass_claimed),
-    }
-
-    safe_conn = {
-        k: raw_conn.get(k)
-        for k in ("state", "kind", "fw", "part", "boot_count", "reset_reason", "updatedAt")
-        if raw_conn.get(k) is not None
-    }
-
-    safe_state = {
-        k: raw_state.get(k)
-        for k in (
-            "valve_open",
-            "valve_pending",
-            "reservation_expires_epoch",
-            "valve_origin",
-            "current_command_id",
-            "valve_ends_at",
-            "confirmation_source",
-            "execution_evidence",
-            "reconciled_command_id",
-        )
-        if k in raw_state
-    }
-
-    safe_ota = {
-        k: raw_ota.get(k)
-        for k in (
-            "in_progress",
-            "awaiting_reboot",
-            "status",
-            "target_version",
-            "previous_version",
-            "verified_fw",
-            "reason",
-            "updated_at",
-        )
-        if k in raw_ota
-    }
-
-    safe_avail_ota = {
-        k: raw_avail_ota.get(k)
-        for k in ("version", "file_size", "release_notes", "released_at")
-        if k in raw_avail_ota
-    }
-
-    return {
-        "device_id": device_id,
-        "online": bool(dev_data.get("online", False)),
-        "connection_state": dev_data.get("connection_state"),
-        "last_seen_at": dev_data.get("last_seen_at"),
-        "connection": safe_conn,
-        "settings": safe_settings,
-        "state": safe_state,
-        "ota_status": safe_ota,
-        "available_ota": safe_avail_ota,
-        "updated_at": now_server,
-    }
+    """Invólucro: o código está em `sendcommand/demo_view.py`; aqui entram a configuração e as dependências."""
+    return _demo_view._build_sanitized_demo_view_doc(
+        device_id, dev_data, demo_expires_epoch, demo_pass_claimed, now_server,
+        _coarsen_coordinate=_coarsen_coordinate,
+    )
 
 
 def _pause_active_demo_schedules_best_effort(db: Any, device_ref: Any) -> int:
@@ -1078,12 +748,11 @@ def _pause_active_demo_schedules_best_effort(db: Any, device_ref: Any) -> int:
 # TÓPICOS MQTT, IDEMPOTÊNCIA E CONTEXTO DE AUTENTICAÇÃO
 # =====================================================================================
 def build_topics(device_id: str) -> dict[str, str]:
-    """Gera os tópicos MQTT de comando e ACK específicos do dispositivo (uso interno)."""
-    base = IOT_TOPIC_PREFIX
-    return {
-        "command_topic": f"{base}/{device_id}/command",
-        "ack_topic": f"{base}/{device_id}/ack",
-    }
+    """Invólucro: o código está em `sendcommand/comandos.py`; aqui entram a configuração e as dependências."""
+    return _comandos.build_topics(
+        device_id,
+        IOT_TOPIC_PREFIX=IOT_TOPIC_PREFIX,
+    )
 
 
 def _extract_auth_details(event: dict[str, Any]) -> dict[str, str]:
@@ -1133,28 +802,19 @@ def _extract_user_context(event: dict[str, Any]) -> dict[str, str]:
 # VALIDAÇÃO SINTÁTICA E RESOLUÇÃO DE ARTEFATO OTA NO AMAZON S3 (SEM DIRECT URL — F3.3)
 # =====================================================================================
 def _parse_semver_strict(v: Any) -> Optional[Tuple[int, int, int]]:
-    """
-    Valida e converte versão SemVer estrita X.Y.Z (sem pré-release) em tupla
-    (major, minor, patch), após remover prefixo opcional v/V.
-    """
-    if not isinstance(v, str):
-        return None
-    clean = v.strip()
-    if clean[:1] in ("v", "V"):
-        clean = clean[1:]
-    if not clean or len(clean) > 23:
-        return None
-    match = OTA_VERSION_RE.fullmatch(clean)
-    if not match:
-        return None
-    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    """Invólucro: o código está em `sendcommand/ota.py`; aqui entram a configuração e as dependências."""
+    return _ota._parse_semver_strict(
+        v,
+        OTA_VERSION_RE=OTA_VERSION_RE,
+    )
 
 
 def _build_ota_signing_message(version: str, sha256_hex: str, file_size: int) -> bytes:
-    """Constrói a mensagem ASCII canônica v1 assinada por ECDSA P-256 (sem \n no final)."""
-    return (
-        f"{OTA_SIG_CONTEXT_V1}|{OTA_SIG_DEVICE_CLASS_V1}|{version}|{sha256_hex.lower()}|{int(file_size)}"
-    ).encode("ascii")
+    """Invólucro: o código está em `sendcommand/ota.py`; aqui entram a configuração e as dependências."""
+    return _ota._build_ota_signing_message(
+        version, sha256_hex, file_size,
+        OTA_SIG_CONTEXT_V1=OTA_SIG_CONTEXT_V1, OTA_SIG_DEVICE_CLASS_V1=OTA_SIG_DEVICE_CLASS_V1,
+    )
 
 
 def _verify_ota_signature_server_side(
@@ -1163,66 +823,13 @@ def _verify_ota_signature_server_side(
     file_size: int,
     sig_bytes: bytes,
 ) -> None:
-    """
-    Defesa em profundidade: se `OTA_SIGNING_PUBKEY_PEM_B64` estiver configurada e a
-    biblioteca `cryptography` estiver instalada, verifica a assinatura ECDSA P-256
-    sobre o contrato v1. Se a lib estiver ausente, apenas loga WARN e prossegue
-    (o firmware é a autoridade final). Chave malformada ou assinatura inválida -> ValueError.
-    """
-    pubkey_b64 = (OTA_SIGNING_PUBKEY_PEM_B64 or "").strip()
-    if not pubkey_b64:
-        return
-
-    try:
-        from cryptography.exceptions import InvalidSignature
-        from cryptography.hazmat.primitives import hashes, serialization
-        from cryptography.hazmat.primitives.asymmetric import ec
-    except ImportError:
-        _log("WARN", "ota_server_sig_verify_unavailable", version=version)
-        return
-
-    try:
-        pem_bytes = base64.b64decode(pubkey_b64, validate=True)
-        pubkey = serialization.load_pem_public_key(pem_bytes)
-        if not isinstance(pubkey, ec.EllipticCurvePublicKey) or not isinstance(
-            pubkey.curve, ec.SECP256R1
-        ):
-            raise ValueError("Curva pública não é P-256.")
-    except Exception as key_err:
-        _log(
-            "WARN",
-            "ota_signing_pubkey_invalid",
-            version=version,
-            error_type=type(key_err).__name__,
-        )
-        raise ValueError("Chave pública de assinatura OTA inválida ou malformada.")
-
-    if not sig_bytes:
-        _log("WARN", "ota_signature_validation_failed", reason="missing_signature", version=version)
-        raise ValueError(_OTA_INVALID_SIG_MSG)
-
-    signing_msg = _build_ota_signing_message(version, sha256_hex, file_size)
-    try:
-        pubkey.verify(sig_bytes, signing_msg, ec.ECDSA(hashes.SHA256()))
-    except InvalidSignature:
-        _log(
-            "WARN",
-            "ota_signature_validation_failed",
-            reason="ecdsa_verify_failed",
-            version=version,
-            sha256_prefix=sha256_hex[:12],
-            sig_len=len(sig_bytes),
-        )
-        raise ValueError(_OTA_INVALID_SIG_MSG)
-    except Exception as ver_err:
-        _log(
-            "WARN",
-            "ota_signature_validation_failed",
-            reason="ecdsa_verify_error",
-            version=version,
-            error_type=type(ver_err).__name__,
-        )
-        raise ValueError(_OTA_INVALID_SIG_MSG)
+    """Invólucro: o código está em `sendcommand/ota.py`; aqui entram a configuração e as dependências."""
+    return _ota._verify_ota_signature_server_side(
+        version, sha256_hex, file_size, sig_bytes,
+        OTA_SIGNING_PUBKEY_PEM_B64=OTA_SIGNING_PUBKEY_PEM_B64,
+        _OTA_INVALID_SIG_MSG=_OTA_INVALID_SIG_MSG,
+        _build_ota_signing_message=_build_ota_signing_message, _log=_log,
+    )
 
 
 def _validate_ota_params_syntax(
@@ -1230,34 +837,11 @@ def _validate_ota_params_syntax(
     s3_key_override: Optional[str] = None,
     sha256_override: Optional[str] = None,
 ) -> dict[str, Optional[str]]:
-    """Valida sintaticamente os parâmetros de atualização remota OTA (100% em CPU)."""
-    if not isinstance(version, str) or not version.strip():
-        raise ValueError("O campo 'version' (ex: '5.24.0') é obrigatório para action='ota'")
-
-    semver_tuple = _parse_semver_strict(version)
-    if semver_tuple is None:
-        raise ValueError(
-            "Versão inválida para OTA: use apenas X.Y.Z (pré-releases não são aceitas)."
-        )
-    clean_ver = f"{semver_tuple[0]}.{semver_tuple[1]}.{semver_tuple[2]}"
-
-    fixed_s3_key = f"firmware/v{clean_ver}/firmware.bin"
-    if s3_key_override is not None and str(s3_key_override).strip():
-        candidate_key = str(s3_key_override).strip().lstrip("/")
-        if candidate_key != fixed_s3_key:
-            raise ValueError(
-                "s3_key inválida: o caminho da release OTA é fixo no servidor."
-            )
-
-    sha256_clean = (sha256_override or "").strip().lower()
-    if sha256_clean and not SHA256_HEX_RE.match(sha256_clean):
-        raise ValueError("sha256 inválido (deve conter exatamente 64 caracteres hexadecimais)")
-
-    return {
-        "clean_ver": clean_ver,
-        "s3_key": fixed_s3_key,
-        "sha256_clean": sha256_clean or None,
-    }
+    """Invólucro: o código está em `sendcommand/ota.py`; aqui entram a configuração e as dependências."""
+    return _ota._validate_ota_params_syntax(
+        version, s3_key_override, sha256_override,
+        SHA256_HEX_RE=SHA256_HEX_RE, _parse_semver_strict=_parse_semver_strict,
+    )
 
 
 def _resolve_ota_artifact(
@@ -1265,138 +849,17 @@ def _resolve_ota_artifact(
     s3_key_override: Optional[str] = None,
     sha256_override: Optional[str] = None,
 ) -> dict[str, Any]:
-    """
-    Inspeciona os metadados da imagem de firmware exclusivamente no bucket privado S3
-    (`OTA_S3_BUCKET`) em caminho fixo, valida assinatura v1 (ECDSA P-256) e gera
-    Pre-Signed URL HTTPS temporária. Nunca registra a URL ou a assinatura em log.
-    """
-    validated = _validate_ota_params_syntax(
-        version=version,
-        s3_key_override=s3_key_override,
-        sha256_override=sha256_override,
+    """Invólucro: o código está em `sendcommand/ota.py`; aqui entram a configuração e as dependências."""
+    return _ota._resolve_ota_artifact(
+        version, s3_key_override, sha256_override,
+        MAX_ESP32_OTA_URL_LEN=MAX_ESP32_OTA_URL_LEN,
+        OTA_PRESIGNED_URL_TTL_SEC=OTA_PRESIGNED_URL_TTL_SEC,
+        OTA_REQUIRE_SIGNATURE=OTA_REQUIRE_SIGNATURE, OTA_S3_BUCKET=OTA_S3_BUCKET,
+        OTA_SIG_ALG_V1=OTA_SIG_ALG_V1, SHA256_HEX_RE=SHA256_HEX_RE,
+        _OTA_INVALID_SIG_MSG=_OTA_INVALID_SIG_MSG, _log=_log,
+        _validate_ota_params_syntax=_validate_ota_params_syntax,
+        _verify_ota_signature_server_side=_verify_ota_signature_server_side, s3_client=s3_client,
     )
-    clean_ver = validated["clean_ver"] or ""
-    s3_key = validated["s3_key"] or ""
-    sha256_clean = validated["sha256_clean"] or ""
-
-    if not OTA_S3_BUCKET:
-        raise ValueError("Cofre S3 de atualização OTA não está configurado.")
-
-    t0_s3 = time.perf_counter()
-    try:
-        head = s3_client.head_object(Bucket=OTA_S3_BUCKET, Key=s3_key)
-        s3_head_ms = round((time.perf_counter() - t0_s3) * 1000.0, 2)
-    except Exception as e:
-        _log("WARN", "ota_s3_object_not_found", version=clean_ver, error_type=type(e).__name__)
-        raise ValueError(
-            f"Arquivo de firmware 'v{clean_ver}' ({s3_key}) ainda não foi publicado no cofre de atualizações."
-        )
-
-    raw_metadata = head.get("Metadata") or {}
-    metadata = {
-        str(k).strip().lower(): str(v).strip()
-        for k, v in raw_metadata.items()
-        if isinstance(k, str) and v is not None
-    }
-    s3_sha256 = (metadata.get("sha256") or metadata.get("sha-256") or "").lower()
-    final_sha256 = sha256_clean or s3_sha256
-    file_size = int(head.get("ContentLength") or 0)
-
-    if not final_sha256 or not SHA256_HEX_RE.match(final_sha256):
-        raise ValueError(
-            "Metadado SHA-256 ausente no artefato S3. Publique o firmware usando o comando de release."
-        )
-
-    if sha256_clean and s3_sha256 and sha256_clean != s3_sha256:
-        raise ValueError("Conflito de integridade: o sha256 informado difere do registrado no servidor.")
-
-    if file_size <= 0:
-        raise ValueError("Arquivo de firmware no servidor está vazio (0 bytes).")
-
-    sig_b64 = metadata.get("signature", "").strip()
-    sig_alg = metadata.get("sig-alg", "").strip()
-    fw_version_meta = metadata.get("fw-version", "").strip()
-    sig_bytes = b""
-
-    if OTA_REQUIRE_SIGNATURE or sig_b64:
-        if not sig_b64:
-            _log("WARN", "ota_signature_validation_failed", reason="missing_signature", version=clean_ver)
-            raise ValueError(_OTA_INVALID_SIG_MSG)
-
-        try:
-            sig_bytes = base64.b64decode(sig_b64, validate=True)
-        except Exception:
-            _log("WARN", "ota_signature_validation_failed", reason="invalid_base64", version=clean_ver)
-            raise ValueError(_OTA_INVALID_SIG_MSG)
-
-        if not (8 <= len(sig_bytes) <= 72):
-            _log(
-                "WARN",
-                "ota_signature_validation_failed",
-                reason="invalid_sig_length",
-                version=clean_ver,
-                sig_len=len(sig_bytes),
-            )
-            raise ValueError(_OTA_INVALID_SIG_MSG)
-
-        if sig_alg != OTA_SIG_ALG_V1:
-            _log(
-                "WARN",
-                "ota_signature_validation_failed",
-                reason="invalid_sig_alg",
-                version=clean_ver,
-                sig_alg=sig_alg or "missing",
-            )
-            raise ValueError(_OTA_INVALID_SIG_MSG)
-
-        if fw_version_meta != clean_ver:
-            _log(
-                "WARN",
-                "ota_signature_validation_failed",
-                reason="fw_version_mismatch",
-                version=clean_ver,
-                meta_fw_version=fw_version_meta or "missing",
-            )
-            raise ValueError(_OTA_INVALID_SIG_MSG)
-
-        _verify_ota_signature_server_side(
-            version=clean_ver,
-            sha256_hex=final_sha256,
-            file_size=file_size,
-            sig_bytes=sig_bytes,
-        )
-
-    _log(
-        "DEBUG",
-        "ota_s3_head_object_ok",
-        version=clean_ver,
-        s3_head_latency_ms=s3_head_ms,
-        file_size_bytes=file_size,
-        sha256_prefix=final_sha256[:12],
-        sig_len=len(sig_b64),
-        sig_alg=sig_alg or None,
-    )
-
-    presigned_url = s3_client.generate_presigned_url(
-        ClientMethod="get_object",
-        Params={"Bucket": OTA_S3_BUCKET, "Key": s3_key},
-        ExpiresIn=OTA_PRESIGNED_URL_TTL_SEC,
-    )
-
-    if len(presigned_url) > MAX_ESP32_OTA_URL_LEN:
-        raise ValueError(
-            f"Pre-Signed URL gerada ({len(presigned_url)} chars) excede o limite do buffer embarcado ({MAX_ESP32_OTA_URL_LEN})."
-        )
-
-    return {
-        "version": clean_ver,
-        "s3_key": s3_key,
-        "ota_url": presigned_url,
-        "sha256": final_sha256,
-        "file_size": file_size,
-        "sig": sig_b64,
-        "sig_alg": sig_alg,
-    }
 
 
 # =====================================================================================
@@ -1590,10 +1053,10 @@ def _sync_demo_user_profile_after_claim(db: Any, demo_uid: str, device_id: str) 
 
 
 def _generate_high_entropy_demo_code() -> Tuple[str, str]:
-    """Gera código criptograficamente seguro (`AGRO-XXXX-XXXX`) via módulo `secrets`."""
-    part1 = "".join(secrets.choice(DEMO_CODE_ALPHABET) for _ in range(4))
-    part2 = "".join(secrets.choice(DEMO_CODE_ALPHABET) for _ in range(4))
-    return f"AGRO-{part1}-{part2}", f"AGRO-****-{part2}"
+    """Invólucro: o código está em `sendcommand/comandos.py`; aqui entram a configuração e as dependências."""
+    return _comandos._generate_high_entropy_demo_code(
+        DEMO_CODE_ALPHABET=DEMO_CODE_ALPHABET,
+    )
 
 
 def _handle_owner_generate_demo_pass(
@@ -2356,119 +1819,33 @@ def _precheck_device_ownership_for_ota(device_id: str, user_id: Optional[str]) -
 
 
 def _is_valve_lock_still_active(state: dict[str, Any], now_utc: datetime.datetime) -> bool:
-    """
-    A reserva pendente e a abertura confirmada bloqueiam novos comandos ON.
-    Caso `reservation_expires_epoch` esteja ausente/inválido num registro legado,
-    aplica fallback seguro a partir de `reserved_epoch` para impedir bloqueio infinito.
-    """
-    if not isinstance(state, dict):
-        return False
-
-    now_ts = now_utc.timestamp()
-
-    if state.get("valve_pending") is True and state.get("current_command_id"):
-        deadline = state.get("reservation_expires_epoch")
-        if isinstance(deadline, (int, float)) and not isinstance(deadline, bool) and deadline > 0:
-            return now_ts <= float(deadline)
-
-        reserved_ep = state.get("reserved_epoch")
-        if isinstance(reserved_ep, (int, float)) and not isinstance(reserved_ep, bool) and reserved_ep > 0:
-            fallback_deadline = (
-                float(reserved_ep)
-                + COMMAND_TTL_SECONDS
-                + MAX_DURATION_SECONDS
-                + STALE_LOCK_GRACE_SEC
-            )
-            return now_ts <= fallback_deadline
-
-        return False
-
-    if state.get("valve_open") is not True:
-        return False
-
-    ends_at = state.get("valve_ends_at")
-    if not isinstance(ends_at, datetime.datetime):
-        return False
-
-    if ends_at.tzinfo is None:
-        ends_at = ends_at.replace(tzinfo=datetime.timezone.utc)
-
-    if now_utc > (ends_at + datetime.timedelta(seconds=STALE_LOCK_GRACE_SEC)):
-        return False
-
-    return True
+    """Invólucro: o código está em `sendcommand/comandos.py`; aqui entram a configuração e as dependências."""
+    return _comandos._is_valve_lock_still_active(
+        state, now_utc,
+        COMMAND_TTL_SECONDS=COMMAND_TTL_SECONDS, MAX_DURATION_SECONDS=MAX_DURATION_SECONDS,
+        STALE_LOCK_GRACE_SEC=STALE_LOCK_GRACE_SEC,
+    )
 
 
-def _epoch_of(value: Any) -> Optional[float]:
-    """Epoch (s) de um número ou de um timestamp do Firestore; None se não der para saber."""
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value) if value > 0 else None
-    ts = getattr(value, "timestamp", None)
-    if callable(ts):
-        try:
-            return float(ts())
-        except Exception:
-            return None
-    return None
 
 
 def _ota_station_not_ready(
     device_data: dict[str, Any], conn_map: dict[str, Any], now_epoch: int
 ) -> Optional[Tuple[str, int]]:
-    """
-    v5.39.0: a estação está pronta para receber um OTA? Devolve (motivo, Retry-After em s)
-    se NÃO estiver, ou None. Na dúvida (campo ausente), não bloqueia: a regra só usa o que a
-    PresenceToFirestore já grava em `connection` e o `online` do documento.
-    """
-    if OTA_READY_BIRTH_GRACE_SEC <= 0 and OTA_READY_MIN_UPTIME_SEC <= 0:
-        return None
-    conn = conn_map if isinstance(conn_map, dict) else {}
-    state = str(conn.get("state") or "").strip().lower()
-    if device_data.get("online") is False or state == "offline":
-        return ("ota_station_offline", 60)
-    updated = _epoch_of(conn.get("updatedAt"))
-    age = max(0.0, float(now_epoch) - updated) if updated is not None else None
-    kind = str(conn.get("kind") or "").strip().lower()
-    if OTA_READY_BIRTH_GRACE_SEC > 0 and kind == "birth" and age is not None and age < OTA_READY_BIRTH_GRACE_SEC:
-        return ("ota_station_starting", int(OTA_READY_BIRTH_GRACE_SEC - age) + 1)
-    up_ms = conn.get("uptime_ms")
-    if (
-        OTA_READY_MIN_UPTIME_SEC > 0
-        and isinstance(up_ms, (int, float))
-        and not isinstance(up_ms, bool)
-        and age is not None
-    ):
-        est = float(up_ms) / 1000.0 + age
-        if est < OTA_READY_MIN_UPTIME_SEC:
-            return ("ota_station_starting", int(OTA_READY_MIN_UPTIME_SEC - est) + 1)
-    return None
+    """Invólucro: o código está em `sendcommand/ota.py`; aqui entram a configuração e as dependências."""
+    return _ota._ota_station_not_ready(
+        device_data, conn_map, now_epoch,
+        OTA_READY_BIRTH_GRACE_SEC=OTA_READY_BIRTH_GRACE_SEC,
+        OTA_READY_MIN_UPTIME_SEC=OTA_READY_MIN_UPTIME_SEC, _epoch_of=_epoch_of,
+    )
 
 
 def _is_ota_lock_still_active(ota_status: dict[str, Any], now_epoch: int) -> bool:
-    """
-    Verifica se `ota_status.in_progress == True` ou `awaiting_reboot == True` ainda
-    está dentro da janela de proteção (`OTA_LOCK_TTL_SECONDS`).
-    """
-    if not isinstance(ota_status, dict):
-        return False
-    is_active_flag = (
-        ota_status.get("in_progress") is True or ota_status.get("awaiting_reboot") is True
+    """Invólucro: o código está em `sendcommand/ota.py`; aqui entram a configuração e as dependências."""
+    return _ota._is_ota_lock_still_active(
+        ota_status, now_epoch,
+        OTA_LOCK_TTL_SECONDS=OTA_LOCK_TTL_SECONDS,
     )
-    if not is_active_flag:
-        return False
-
-    expires_epoch = int(ota_status.get("expires_epoch") or 0)
-    started_epoch = int(ota_status.get("started_epoch") or 0)
-
-    if expires_epoch <= 0 and started_epoch <= 0:
-        return False
-
-    effective_deadline = (
-        expires_epoch if expires_epoch > 0 else (started_epoch + OTA_LOCK_TTL_SECONDS)
-    )
-    return now_epoch <= effective_deadline
 
 
 def _has_idempotency_metadata_conflict(
@@ -2477,27 +1854,11 @@ def _has_idempotency_metadata_conflict(
     config_metadata: Optional[dict[str, Any]],
     ota_metadata: Optional[dict[str, Any]],
 ) -> Optional[str]:
-    """
-    Verifica se uma repetição com o mesmo `command_id` alterou os parâmetros de
-    `config` (intervalo/limites ADC) ou `ota` (versão/s3_key/sha256).
-    """
-    if action == "config":
-        existing_cfg = existing_cmd.get("config") or {}
-        incoming_cfg = config_metadata or {}
-        for k in CONFIG_METADATA_KEYS:
-            if existing_cfg.get(k) != incoming_cfg.get(k):
-                return f"config:{existing_cfg}!={incoming_cfg}"
-
-    elif action == "ota":
-        existing_ota = existing_cmd.get("ota") or {}
-        incoming_ota = ota_metadata or {}
-        for k in ("target_version", "s3_key", "sha256"):
-            ex_val = existing_ota.get(k)
-            in_val = incoming_ota.get(k)
-            if ex_val and in_val and str(ex_val).strip() != str(in_val).strip():
-                return f"ota:{existing_ota.get('target_version')}!={incoming_ota.get('target_version')}"
-
-    return None
+    """Invólucro: o código está em `sendcommand/comandos.py`; aqui entram a configuração e as dependências."""
+    return _comandos._has_idempotency_metadata_conflict(
+        action, existing_cmd, config_metadata, ota_metadata,
+        CONFIG_METADATA_KEYS=CONFIG_METADATA_KEYS,
+    )
 
 
 def _execute_atomic_command_reservation(
