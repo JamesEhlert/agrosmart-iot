@@ -12,6 +12,7 @@ This repository is **generated automatically** from a private repository by a se
   - Firestore rules: `bash cloud/firebase/rules-tests/run_testes.sh` (Java 21 + Node.js 22)
   - Docs (contracts vs code, links): `cd docs/contratos && npm install && npx redocly lint openapi.yaml && node verificar_contratos.mjs && node ../verificar_links.mjs ../..`
 - Changing a limit, route, field or MQTT topic in code? Update `docs/contratos/` and `docs/especificacao/` in the same change (the Docs workflow fails otherwise).
+- Changed a GPIO or an I2C address in the firmware? Update `docs/hardware/esquema/ligacoes.json`, run `python3 docs/hardware/esquema/esquema.py gerar` and commit the SVG (`... esquema.py verificar` runs in the Docs workflow).
 - Every component tag needs its own section in `CHANGELOG.md` (`## [web 5.67.1] — date`): the Release workflow builds the GitHub Release notes from it and refuses a tag without one (`python -m unittest discover -s .github/scripts`).
 - Definition of done, change flow and safety rules: [CONTRIBUTING.md](CONTRIBUTING.md) (Portuguese). Versioning: [docs/versionamento.md](docs/versionamento.md).
 - GitHub Actions are pinned by full commit SHA with the version in a comment; keep it that way when adding a workflow.

@@ -21,6 +21,8 @@ com funções serverless, Firebase e painel em React. Você pode operar a válvu
 convidado temporário. Foi construído como software de produção: cada afirmação abaixo aponta para um
 teste, uma medição ou uma decisão registrada.
 
+![Animação: o caminho de um comando, do clique até a válvula e de volta como confirmação](docs/images/command-flow.pt.gif)
+
 | O que está provado | Resultado | Prova |
 |---|---|---|
 | Nenhuma leitura se perde quando a internet cai | 12,3 h offline → **1.528 de 1.528** leituras entregues, 0 repetidas | [Estudo de caso 2](docs/estudos-de-caso.md#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) |
@@ -52,7 +54,7 @@ teste, uma medição ou uma decisão registrada.
 1. **Rode os testes você mesmo:** cada parte do sistema tem uma suíte de testes de um comando só — veja [Rodar na sua máquina](#rodar-na-sua-máquina). Os selos acima rodam os mesmos comandos a cada versão.
 2. **Entenda as decisões:** [estudos de caso](docs/estudos-de-caso.md), [arquitetura completa (arc42, com diagramas C4)](docs/arquitetura/README.md) ([resumo em inglês](docs/architecture.md)), [modelo de segurança](docs/security.md) ([modelo de ameaças](docs/seguranca/modelo-de-ameacas.md) completo e [inventário LGPD](docs/seguranca/privacidade-lgpd.md)), [estratégia de testes](docs/testing.md) e os [registros de decisão](docs/adr/) (em inglês). Tudo está no [mapa da documentação](docs/README.md).
 3. **Veja as regras e os contratos:** a [especificação do sistema](docs/especificacao/) — regras de negócio, papéis e permissões, modelo de dados e glossário, cada regra ligada ao código e ao teste que a prova — e os [contratos da API](docs/contratos/) (OpenAPI + AsyncAPI), conferidos contra o código no CI.
-4. **Veja como é montado e operado:** [hardware](docs/hardware/README.md) (peças, pinagem, ligações, testes de bancada), [solução de problemas](docs/solucao-de-problemas.md), [modos de falha (FMEA) e runbooks](docs/operacao/README.md), [política de versões](docs/versionamento.md) e [como o projeto é desenvolvido](CONTRIBUTING.md).
+4. **Veja como é montado e operado:** [hardware](docs/hardware/README.md) (peças, pinagem, [esquema elétrico](docs/hardware/esquema-eletrico.svg) conferido contra o firmware, testes de bancada), [solução de problemas](docs/solucao-de-problemas.md), [modos de falha (FMEA) e runbooks](docs/operacao/README.md), [política de versões](docs/versionamento.md) e [como o projeto é desenvolvido](CONTRIBUTING.md).
 
 ## O que faz
 - Mede temperatura e umidade do ar (AHT20), **pressão atmosférica** (BMP280), umidade do solo, luz, UV e chuva em tempo real.

@@ -22,6 +22,8 @@ A **working** irrigation system, not a mock-up: an ESP32 station in a real garde
 functions, Firebase and a React dashboard. You can operate the real valve with a temporary guest pass.
 It is built like production software: each claim below points to a test, a measurement or a decision.
 
+![Animation: how a command travels from the click to the valve and back as a confirmation](docs/images/command-flow.en.gif)
+
 | What is proven | Result | Evidence |
 |---|---|---|
 | No reading lost when the internet drops | 12.3 h offline → **1,528/1,528** readings delivered, 0 duplicates | [Case study 2](docs/estudos-de-caso.md#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) |
@@ -53,7 +55,7 @@ It is built like production software: each claim below points to a test, a measu
 1. **Run the tests yourself:** every part of the system has a one-command test suite — see [Run it on your machine](#run-it-on-your-machine). The badges above run the same commands on every release.
 2. **Read the reasoning:** [case studies](docs/estudos-de-caso.md) (Portuguese), [architecture](docs/architecture.md) (full [arc42 architecture with C4 diagrams](docs/arquitetura/README.md) in Portuguese), [security model](docs/security.md) (full [threat model](docs/seguranca/modelo-de-ameacas.md) and [LGPD data inventory](docs/seguranca/privacidade-lgpd.md) in Portuguese), [testing strategy](docs/testing.md) and the [decision records](docs/adr/). Everything is mapped in the [documentation index](docs/README.md).
 3. **Check the rules and contracts** (in Portuguese): the [system specification](docs/especificacao/) — business rules, roles and permissions, data model and glossary, each rule linked to the code that enforces it and the test that proves it — and the [API contracts](docs/contratos/) (OpenAPI + AsyncAPI), checked against the code in CI.
-4. **See how it is built and run** (in Portuguese): [hardware](docs/hardware/README.md) (parts, pinout, wiring, bench tests), [troubleshooting](docs/solucao-de-problemas.md), [failure modes (FMEA) and runbooks](docs/operacao/README.md), [versioning policy](docs/versionamento.md) and [how the project is developed](CONTRIBUTING.md).
+4. **See how it is built and run** (in Portuguese): [hardware](docs/hardware/README.md) (parts, pinout, [wiring schematic](docs/hardware/esquema-eletrico.svg) checked against the firmware, bench tests), [troubleshooting](docs/solucao-de-problemas.md), [failure modes (FMEA) and runbooks](docs/operacao/README.md), [versioning policy](docs/versionamento.md) and [how the project is developed](CONTRIBUTING.md).
 
 ## What it does
 - Monitors air temperature and humidity (AHT20), **barometric pressure** (BMP280), soil moisture, light, UV and rain in real time.
@@ -145,7 +147,7 @@ docs/                        Architecture, security, testing strategy and decisi
 docs/especificacao/          System specification: business rules, permissions, data model (Portuguese)
 docs/contratos/              API contracts: OpenAPI (REST) and AsyncAPI (MQTT), checked against the code
 docs/seguranca/              Threat model (STRIDE + data-flow diagram) and personal-data inventory (LGPD)
-docs/hardware/               Station hardware: bill of materials, pinout, wiring, power, bench tests
+docs/hardware/               Station hardware: bill of materials, pinout, generated wiring schematic, bench tests
 docs/operacao/               Failure modes (FMEA) and operator runbooks (Portuguese)
 docs/estudos-de-caso.md      Eight real problems, each with the measured result and its evidence (Portuguese)
 .github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan, docs,

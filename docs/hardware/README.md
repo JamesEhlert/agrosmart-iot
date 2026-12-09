@@ -2,7 +2,7 @@
 
 A estação é uma placa **ESP32 DOIT DevKit V1** com sensores, um cartão microSD, um relógio, um
 display e um relé que comanda uma válvula solenoide de 220 V CA. Este documento descreve as peças, a
-pinagem, as ligações, a alimentação e os testes de bancada. A pinagem vem direto do código
+pinagem, as ligações (com o [esquema elétrico](#esquema-elétrico)), a alimentação e os testes de bancada. A pinagem vem direto do código
 ([`board_pins.h`](../../firmware/station/include/config/board_pins.h)); se os dois divergirem, o
 código vale e este documento está desatualizado.
 
@@ -68,6 +68,7 @@ flowchart LR
 | Fonte 5 V 2 A certificada (protótipo: carregador USB-C de marca; campo: fonte para trilho DIN, ex.: Mean Well HDR-15-5) | Toda a lógica e a bobina do relé |
 | Capacitor 470–1000 µF/10 V + 100 nF perto do JD-VCC | Segura a tensão quando a bobina liga |
 | Capacitor 10–47 µF + 100 nF perto do conector dos sensores | Referência estável para o ADC |
+| Capacitor 100 µF + 100 nF nos pinos VCC e GND do módulo microSD | Segura a tensão do cartão na gravação (o módulo não tem regulador próprio no 3,3 V). Instalado na estação de referência; valor exato a confirmar |
 | Disjuntor DR/IDR 30 mA | Proteção de pessoas (água + 220 V) |
 | Fusível retardado 0,5–1 A na fase da válvula | Curto na válvula ou no cabo |
 | Varistor 275 V CA (S10K275 / 10D431K) nos bornes da válvula | Picos ao desligar a bobina |
@@ -101,6 +102,27 @@ flowchart LR
 plaquinhas) ou `0x77`. Um endereço repetido trava o barramento: confira antes de acrescentar uma peça.
 
 ## 4. Ligações
+
+### Esquema elétrico
+
+[![Esquema elétrico da estação: ESP32 no centro, módulos I²C, microSD e sensores à direita; fonte, botões, relé e o lado de 220 V à esquerda](esquema-eletrico.svg)](esquema-eletrico.svg)
+
+Clique na imagem para abrir em tamanho real (é um desenho vetorial: pode ampliar à vontade).
+
+O esquema é **gerado por código** a partir de [`esquema/ligacoes.json`](esquema/ligacoes.json) e
+**conferido no CI**: o [`esquema/esquema.py`](esquema/esquema.py) compara cada GPIO com o
+[`board_pins.h`](../../firmware/station/include/config/board_pins.h) e cada endereço I²C com o
+[`i2c_bus.h`](../../firmware/station/include/hal/i2c_bus.h) do firmware. Se alguém mudar um pino no
+código e esquecer o desenho (ou o contrário), o workflow **Docs** reprova.
+
+```bash
+python3 docs/hardware/esquema/esquema.py verificar   # confere contra o firmware
+python3 docs/hardware/esquema/esquema.py gerar       # regrava o SVG depois de editar ligacoes.json
+```
+
+É um esquema **de ligação entre módulos** (a estação é montada com plaquinhas prontas), não o
+esquema interno de cada plaquinha. Os itens marcados com `*` estão instalados na estação de
+referência, mas o valor exato ainda precisa ser confirmado.
 
 ### Módulo relé (4 canais, optoacoplado, jumper JD-VCC)
 

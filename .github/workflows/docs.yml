@@ -1,5 +1,6 @@
 # Documentation: API contracts (OpenAPI + AsyncAPI) checked against the real code, every internal
-# link of the documentation (files and #anchors) and the syntax of every Mermaid diagram.
+# link of the documentation (files and #anchors), the syntax of every Mermaid diagram and the wiring
+# schematic (pins and I2C addresses) against the firmware headers.
 name: Docs
 
 on:
@@ -51,6 +52,10 @@ jobs:
       - name: Release notes generator (every changelog section is parsable)
         working-directory: .
         run: python3 -m unittest discover -s .github/scripts
+
+      - name: Wiring schematic (GPIOs and I2C addresses vs firmware, SVG up to date)
+        working-directory: .
+        run: python3 docs/hardware/esquema/esquema.py verificar
 
       - name: Summary
         if: always()

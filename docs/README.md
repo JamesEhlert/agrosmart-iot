@@ -39,7 +39,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | [Modelo de dados](especificacao/modelo-de-dados.md) | Coleções, tabelas, campos, ciclo de vida, retenção |
 | [Glossário](especificacao/glossario.md) | Termos do projeto |
 | [Contratos (OpenAPI e AsyncAPI)](contratos/) | API REST e mensagens MQTT, conferidos contra o código no CI |
-| [Hardware](hardware/README.md) | Lista de materiais, pinagem, ligação elétrica, alimentação, testes de bancada |
+| [Hardware](hardware/README.md) | Lista de materiais, pinagem, [esquema elétrico](hardware/esquema-eletrico.svg) gerado e conferido contra o firmware, alimentação, testes de bancada |
 | [Política de versões](versionamento.md) | Versão no ar de cada componente, tags, releases, SemVer adaptado |
 | [Estratégia de testes](testing.md) | O que cada suíte cobre e como rodar (inglês) |
 
@@ -57,6 +57,6 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 
   Cada documento existe em uma língua só, para não haver duas versões que se contradizem.
 - **Docs as code:** a documentação muda no mesmo Pull Request que o código. Os links e os contratos são
-  conferidos no CI, assim como a sintaxe dos diagramas e as notas de cada release ([ADR 0008](adr/0008-docs-as-code-with-verified-contracts.md)).
+  conferidos no CI, assim como a sintaxe dos diagramas, a pinagem do esquema elétrico e as notas de cada release ([ADR 0008](adr/0008-docs-as-code-with-verified-contracts.md)).
 - **Diagramas:** em Mermaid, que o GitHub desenha na página.
 - **Horários:** sempre em UTC.

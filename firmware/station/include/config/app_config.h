@@ -158,11 +158,11 @@
 
 // Allowlist estrita dos endpoints HTTPS oficiais do bucket privado S3 OTA
 #ifndef OTA_ALLOWED_URL_PREFIX_REGIONAL
-  #define OTA_ALLOWED_URL_PREFIX_REGIONAL "https://agrosmart-v5-ota-firmware-851725302756.s3.us-east-2.amazonaws.com/firmware/"
+  #define OTA_ALLOWED_URL_PREFIX_REGIONAL "https://agrosmart-v5-ota-firmware-000000000000.s3.us-east-2.amazonaws.com/firmware/"
 #endif
 
 #ifndef OTA_ALLOWED_URL_PREFIX_GLOBAL
-  #define OTA_ALLOWED_URL_PREFIX_GLOBAL "https://agrosmart-v5-ota-firmware-851725302756.s3.amazonaws.com/firmware/"
+  #define OTA_ALLOWED_URL_PREFIX_GLOBAL "https://agrosmart-v5-ota-firmware-000000000000.s3.amazonaws.com/firmware/"
 #endif
 
 // ===================================================================================

@@ -35,6 +35,11 @@ them. That keeps the rules deterministic and testable on a PC:
   files with `-Werror` against stub libraries and reports any call that would fail at link time.
   It also proves that the public `secrets.example.h` compiles. That check exists because a real
   build once passed the syntax check and failed in the linker.
+- **Sanitizers.** CI runs the same suites a second time compiled with AddressSanitizer and
+  UndefinedBehaviorSanitizer (buffer overflows, use-after-free, leaks, undefined behaviour). One
+  exception is documented in the workflow: the BMP280 compensation is the datasheet's reference
+  code and left-shifts negative values, which the sanitizer reports; it is tracked for the next
+  firmware release.
 
 ## Web app
 Vitest covers schemas (Zod parsing of every telemetry field, including missing and out-of-range

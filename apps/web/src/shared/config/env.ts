@@ -44,7 +44,7 @@ export const EnvConfig = {
       'YOUR_FIREBASE_APP_ID',
     messagingSenderId:
       (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined)?.trim() ||
-      '702774061254',
+      '000000000000',
     projectId:
       (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim() ||
       'agrosmart-v5',
