@@ -16,6 +16,11 @@ const DEV = 'DEV1';
 const OWNER_UID = 'ownerUid0001';
 // E-mail do titular lido do proprio arquivo de regras (nao fica repetido no teste).
 const OWNER_EMAIL = (readFileSync(RULES, 'utf8').match(/email\.lower\(\) == '([^']+)'/) || [])[1];
+// repo 1.0.2: a regra compara email.lower() com este valor; se ele tiver maiusculas, nenhum token
+// do titular passa e os testes positivos falham sem explicar o motivo. Falha cedo e com a causa.
+if (!OWNER_EMAIL || OWNER_EMAIL !== OWNER_EMAIL.toLowerCase()) {
+  throw new Error(`e-mail do titular nas regras ausente ou com maiusculas (${OWNER_EMAIL ? 'valor com maiusculas' : 'nao encontrado'}): a comparacao usa .lower()`);
+}
 const DEMO_UID = 'demoUid0001';
 const SID = 'sess-abcdef-123';
 const now = Math.floor(Date.now() / 1000);

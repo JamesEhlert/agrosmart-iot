@@ -47,7 +47,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 const PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || "").trim();
 const ISSUER = PROJECT_ID ? `https://securetoken.google.com/${PROJECT_ID}` : null;
 
-const DEFAULT_OWNER_EMAILS = "__OWNER_EMAIL__";
+const DEFAULT_OWNER_EMAILS = "owner@example.com";
 const ALLOWED_OWNER_EMAILS = new Set(
   (process.env.ALLOWED_OWNER_EMAILS || DEFAULT_OWNER_EMAILS)
     .split(",")

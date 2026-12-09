@@ -52,7 +52,7 @@ service cloud.firestore {
         && ('email' in request.auth.token)
         && request.auth.token.email != null
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == '__OWNER_EMAIL__'
+        && request.auth.token.email.lower() == 'owner@example.com'
         && ('email_verified' in request.auth.token)
         && request.auth.token.email_verified == true;
     }

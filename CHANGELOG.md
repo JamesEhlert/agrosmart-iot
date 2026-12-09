@@ -16,6 +16,16 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.0.2] — 2026-12-09
+
+### Fixed
+- Firestore rules CI: the owner e-mail placeholder is now `owner@example.com`. The rules compare
+  `request.auth.token.email.lower()` with it, so the previous upper-case placeholder could never match
+  and every positive owner test failed (42/51). The rules test now fails early with the cause if the
+  e-mail in the rules is not lower-case.
+- Publishing script: commit and tag messages are passed through a file (PowerShell 5.1 does not escape
+  embedded quotes when calling native programs).
+
 ## [repo 1.0.1] — 2026-12-09
 
 ### Fixed
