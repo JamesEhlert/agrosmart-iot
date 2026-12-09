@@ -10,7 +10,7 @@ bench, with measurements recorded in UTC.
 | Web app | `apps/web/src/test/` | Node.js (Vitest) | `cd apps/web && npm test` |
 | Firmware logic | `firmware/station/test_host/` | g++ on the PC, no board | `bash firmware/station/test_host/rodar_todos.sh` |
 | Firmware build | `firmware/station/` | PlatformIO | `pio run` with `secrets.example.h` |
-| Cloud functions | `cloud/aws/tests/` | Python `unittest`, no AWS access | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` |
+| Cloud functions | `cloud/aws/tests/` | Python `unittest` + `pytest` (characterization), no AWS access | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` |
 | Security rules | `cloud/firebase/rules-tests/` | Firestore emulator (demo project) | `bash cloud/firebase/rules-tests/run_testes.sh` |
 | Hardware and cloud | bench station + production cloud | real ESP32, real AWS and Firebase | serial logs, DynamoDB audits (below) |
 
@@ -48,6 +48,12 @@ production build fails if the initial JavaScript exceeds 300 KB gzip or any page
 - **Lambdas** are loaded straight from their source files with fake `firebase_admin`, `boto3` and IoT
   clients. Suites cover per-user and per-station rate limits, OTA command robustness, the station
   presence handler and the display-button burst ACK.
+- **Characterization tests** (`cloud/aws/tests/caracterizacao/`, 93 tests, pytest) pin down what the
+  command function and the scheduler do today, before they are split into modules: command
+  authorship and reserved prefixes, guest-pass claim and lockout, guest limits at their exact
+  boundaries, OTA refusals (same version, downgrade, unknown version, missing or tampered signature),
+  time zones per station and rain forecast. They are the safety net for refactoring: same inputs,
+  same outputs. Each one is linked from the business rule it proves (`docs/especificacao/`).
 - **Firestore rules** run in the official emulator with owner, owner with an unverified e-mail,
   guest pass (current and replaced session), intruder and anonymous contexts (R01–R51), including
   the rule that only the owner may delete audit history.

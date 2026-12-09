@@ -97,7 +97,7 @@ All commands run from the repository root. No cloud account, board or secret is 
 | Web app | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Unit/component tests, type check, production build, bundle budget |
 | Firmware logic | g++ (C++17), Python 3, git | see below | 7 host test suites (fakes for Arduino, FreeRTOS, I²C and SD), prototype, build-flag and link checks |
 | Firmware build | [PlatformIO Core](https://platformio.org/install/cli) | `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run` | Full ESP32 image with placeholder secrets |
-| Cloud functions | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` | Lambdas with fake Firestore, IoT and DynamoDB clients |
+| Cloud functions | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas with fake Firestore, IoT and DynamoDB clients |
 | Firestore rules | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 51 rules tests on the local emulator (demo project) |
 
 Firmware logic tests (they only need the ArduinoJson headers, pinned to the same version as the firmware):
@@ -113,7 +113,7 @@ apps/web/                    React dashboard (Vite, TanStack Query, Zod, ECharts
 firmware/station/            ESP32 firmware (PlatformIO, Arduino, FreeRTOS)
 firmware/station/test_host/  Firmware logic tests on the PC (g++), with fakes and build checks
 cloud/aws/lambdas/           AWS Lambda functions (Python) and the Firebase authorizer (Node.js)
-cloud/aws/tests/             Lambda unit tests (no AWS access)
+cloud/aws/tests/             Lambda unit and characterization tests (no AWS access)
 cloud/firebase/              Firestore security rules and their emulator test suite
 docs/                        Architecture, security, testing strategy and decision records
 docs/especificacao/          System specification: business rules, permissions, data model (Portuguese)

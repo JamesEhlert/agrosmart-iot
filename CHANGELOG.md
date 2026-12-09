@@ -16,6 +16,16 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.3.0] — 2026-12-09
+
+### Added
+- 93 characterization tests (pytest) for the command function and the scheduler in
+  `cloud/aws/tests/caracterizacao/`, run by the **Cloud functions** workflow. They are the safety net
+  for splitting the command function into modules. Eleven of them had drifted from the code (a fake
+  Firestore without batched reads, and expectations from older versions) and were brought up to date
+  without changing what they check.
+- The business rules now link to these tests as their proof.
+
 ## [repo 1.2.1] — 2026-12-09
 
 ### Security

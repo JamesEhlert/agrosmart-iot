@@ -44,7 +44,7 @@ Todos os comandos rodam a partir da raiz do repositório. Não precisa de conta 
 | Site | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Testes, tipos, build de produção e orçamento de peso |
 | Lógica do firmware | g++ (C++17), Python 3, git | veja abaixo | 7 suítes no PC (com Arduino, FreeRTOS, I²C e SD falsos), protótipos, flags e linker |
 | Build do firmware | [PlatformIO Core](https://platformio.org/install/cli) | `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run` | Imagem completa do ESP32 com segredos de exemplo |
-| Funções na nuvem | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` | Lambdas com Firestore, IoT e DynamoDB falsos |
+| Funções na nuvem | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas com Firestore, IoT e DynamoDB falsos |
 | Regras do Firestore | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 51 testes no emulador local (projeto de demonstração) |
 
 Testes da lógica do firmware (só precisam dos cabeçalhos do ArduinoJson, na mesma versão do firmware):

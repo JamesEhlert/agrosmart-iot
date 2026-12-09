@@ -8,7 +8,7 @@ This repository is **generated automatically** from a private repository by a se
   - Web app: `cd apps/web && npm ci && npm test && npm run build`
   - Firmware logic: `ARDUINOJSON_SRC=<ArduinoJson v6.21.5>/src bash firmware/station/test_host/rodar_todos.sh`
   - Firmware build: `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run`
-  - Cloud functions: `python -m unittest discover -s cloud/aws/tests -p "test_*.py"`
+  - Cloud functions: `python -m unittest discover -s cloud/aws/tests -p "test_*.py"`; characterization: `pip install -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao`
   - Firestore rules: `bash cloud/firebase/rules-tests/run_testes.sh` (Java 21 + Node.js 22)
   - Docs (contracts vs code, links): `cd docs/contratos && npm install && npx redocly lint openapi.yaml && node verificar_contratos.mjs && node ../verificar_links.mjs ../..`
 - Changing a limit, route, field or MQTT topic in code? Update `docs/contratos/` and `docs/especificacao/` in the same change (the Docs workflow fails otherwise).
