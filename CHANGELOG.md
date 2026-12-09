@@ -18,6 +18,32 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.9.0] — 2026-12-09
+
+### Added
+- **GitHub Releases for every version tag** (`.github/workflows/release.yml`). The notes of each release
+  come from its section of this changelog (`.github/scripts/release_notes.py`, 12 tests): shared sections
+  say so, a version that a later one rolled back is flagged, and relative links are pinned to the files
+  as they were at that tag. A tag without a changelog section stops the workflow before anything is
+  created. Each release carries the source archive of the repository at that tag, its SHA-256 and a
+  signed build provenance (Sigstore keyless, GitHub artifact attestations), verifiable with
+  `gh attestation verify`; repository releases also carry the SBOM. The plan job only reads; only the
+  publish job can write, sign and attest. Releases for the 58 existing tags are created by running the
+  workflow by hand (preview first, then publish), in tag order, with the newest `repo-v` marked Latest.
+- **Case studies** (`docs/estudos-de-caso.md`, Portuguese): eight real problems (OTA memory, 12-hour
+  outage with no reading lost, idempotent commands, refactoring in production, the authorizer cache
+  decision, open-loop control found by the FMEA, a CI-only failure, dependency alerts), each with the
+  measured result and links to its evidence.
+- **README "In 60 seconds"** (both languages): six proven results with their evidence, a reading path by
+  available time (1, 10 and 30 minutes) and a release badge. The Portuguese README now has the
+  screenshots too.
+
+### Changed
+- Changelog sections added for releases that had none: web 5.67.0, web 5.67.1 and repo 1.5.2.
+- Versioning policy: how releases are built and verified; the presence function's tag is listed.
+- The Docs workflow also runs the release notes tests, so a changelog heading the generator cannot read
+  fails the build.
+
 ## [repo 1.8.0] — 2026-12-09
 
 ### Added
@@ -158,6 +184,12 @@ history contains release snapshots rather than every working commit.
 - Threat model 1.1: the AWS hardening package was applied — failures of the IoT rules now raise an alarm,
   the backups bucket refuses non-TLS access, the rate-limit table is protected against deletion and the
   duplicate permission statements are gone (D-05, D-07 and the open items P-06 and P-10 updated).
+
+## [repo 1.5.2] — 2026-12-09
+
+### Changed
+- Changelog note: repo 1.5.1 was published together with cmd 5.41.0. The rest of this release (an AWS
+  hardening script) lives in the private repository; its results are recorded in repo 1.5.3.
 
 ## [cmd 5.41.0] — 2026-12-09
 
@@ -339,6 +371,39 @@ account, a board or a secret. No firmware, web, cloud function or rules version 
 
 ### Tests
 - 17 new tests; 10/10 mutants of the trend and rain-risk rules killed. 451 web tests in total.
+
+## [web 5.67.1] — 2026-12-08
+
+### Changed
+- Readings history: the list, cards and table show barometric pressure in place of light when the
+  reading has a barometer (same rule as the dashboard). Older readings keep showing light; light stays
+  in the CSV and the charts.
+
+### Fixed
+- The pressure axis rounded its labels to whole numbers and repeated them ("1012, 1012, 1011, 1011");
+  it now keeps the decimal place when the step is 0.5 hPa.
+
+### Tests
+- 4 new tests (455 in the web app).
+
+## [web 5.67.0] — 2026-12-08
+
+### Added
+- **Barometric pressure on the dashboard** (firmware 5.31.0): with a barometer, the pressure card replaces
+  the light card and shows the standard **3-hour tendency** ("Falling · −2.1 hPa in 3 h"). The tendency
+  compares the current reading with the median of the readings from about 3 hours earlier; it costs one
+  small query every 10 minutes, shared by the dashboard and the notifications.
+- **"Rain likely" alert:** raised when the station's pressure fell at least 1.6 hPa in 3 hours and the
+  hourly forecast gives at least 50 % in the next 6 hours (or a 3.6 hPa drop with 30 %). A fast drop the
+  forecast does not confirm shows as information only. Smaller drops are ignored: the daily atmospheric
+  tide moves pressure 1–2 hPa on its own. The forecast hours come from the same Open-Meteo request.
+- Air sensor health warnings: barometer without readings, humidity frozen, and the two thermometers
+  disagreeing.
+- Pressure series in the charts (own right-hand axis) and a `Pressao_hPa` column at the end of the CSV,
+  so older columns keep their positions.
+
+### Tests
+- 17 new tests (451 in the web app); 10/10 mutations of the alert rules killed.
 
 ## [fw 5.31.0] — 2026-12-08
 

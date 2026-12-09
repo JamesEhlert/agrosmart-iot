@@ -1,0 +1,145 @@
+# GitHub Releases from the component tags (repo-v, web-v, fw-v, cmd-v, ...).
+#
+# The notes of each release come from its section of CHANGELOG.md (.github/scripts/release_notes.py);
+# a tag without a section is not released. Each release carries a source archive of the repository at
+# that tag, its SHA-256 and a signed build provenance (Sigstore, keyless, through GitHub artifact
+# attestations): anyone can check that the archive was built by this workflow from this repository.
+#
+# - A pushed tag is released automatically.
+# - "Run workflow" by hand releases every tag that still has no release (backfill). Mode "preview"
+#   (default) only shows the plan; mode "publish" creates the releases.
+# Least privilege: the plan job only reads; only the publish job can write, sign and attest.
+name: Release
+
+on:
+  push:
+    tags: ["repo-v*", "web-v*", "fw-v*", "cmd-v*", "sched-v*", "ack-v*", "rules-v*", "presence-v*"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "preview = show the plan only; publish = create the missing releases"
+        type: choice
+        options: [preview, publish]
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan (notes, archives, checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Notes generator tests
+        run: python3 -m unittest discover -s .github/scripts
+
+      - name: Plan
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git for-each-ref refs/tags --sort=creatordate --format='%(refname:short)' > "$RUNNER_TEMP/all-tags.txt"
+          if [ "$EVENT" = "push" ]; then
+            echo "$PUSHED_TAG" > "$RUNNER_TEMP/wanted.txt"
+          else
+            gh release list --repo "$REPO" --limit 1000 --json tagName --jq '.[].tagName' | sort > "$RUNNER_TEMP/have.txt"
+            grep -vxF -f "$RUNNER_TEMP/have.txt" "$RUNNER_TEMP/all-tags.txt" > "$RUNNER_TEMP/wanted.txt" || true
+          fi
+          mkdir -p dist
+          if [ ! -s "$RUNNER_TEMP/wanted.txt" ]; then
+            echo "count=0" >> "$GITHUB_OUTPUT"
+            echo "Nothing to release: every tag already has a release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # shellcheck disable=SC2046
+          python3 .github/scripts/release_notes.py plan --changelog CHANGELOG.md --repo "$REPO" \
+            --all-tags "$RUNNER_TEMP/all-tags.txt" --out dist $(cat "$RUNNER_TEMP/wanted.txt")
+          count="$(jq length dist/plan.json)"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          for tag in $(jq -r '.[].tag' dist/plan.json); do
+            git archive --format=tar.gz --prefix="agrosmart-iot-$tag/" -o "dist/agrosmart-iot-$tag.tar.gz" "$tag"
+            (cd dist && sha256sum "agrosmart-iot-$tag.tar.gz" > "agrosmart-iot-$tag.tar.gz.sha256")
+          done
+          {
+            echo "### Release plan ($EVENT): $count release(s)"
+            echo ""
+            echo "| Tag | Title | Latest | Archive SHA-256 |"
+            echo "|---|---|---|---|"
+            jq -r '.[] | "\(.tag)\t\(.title)\t\(.latest)"' dist/plan.json | while IFS=$'\t' read -r t ti la; do
+              echo "| \`$t\` | $ti | $la | \`$(cut -c1-16 "dist/agrosmart-iot-$t.tar.gz.sha256")…\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the plan
+        if: steps.plan.outputs.count != '0'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-plan
+          path: dist/
+          retention-days: 7
+
+  publish:
+    name: Publish (sign and create releases)
+    needs: plan
+    if: needs.plan.outputs.count != '0' && (github.event_name == 'push' || inputs.mode == 'publish')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write      # create the GitHub Releases
+      id-token: write      # Sigstore keyless signing certificate (OIDC)
+      attestations: write  # store the build provenance attestation
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-plan
+          path: dist
+
+      - name: Sign the archives (build provenance)
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Create the releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" dist/provenance.sigstore.json
+          jq -c '.[]' dist/plan.json | while read -r item; do
+            tag="$(jq -r .tag <<< "$item")"; title="$(jq -r .title <<< "$item")"; latest="$(jq -r .latest <<< "$item")"
+            if gh release view "$tag" --repo "$REPO" > /dev/null 2>&1; then
+              echo "skip $tag (release already exists)"; continue
+            fi
+            files=("dist/agrosmart-iot-$tag.tar.gz" "dist/agrosmart-iot-$tag.tar.gz.sha256" dist/provenance.sigstore.json)
+            if [ "$EVENT" = "push" ] && [[ "$tag" == repo-v* ]]; then
+              # The dependency graph describes the default branch, so the SBOM is attached only to the
+              # release being pushed now (never to an older tag during a backfill).
+              gh api "repos/$REPO/dependency-graph/sbom" --jq '.sbom' > dist/sbom.spdx.json && files+=(dist/sbom.spdx.json)
+            fi
+            gh release create "$tag" "${files[@]}" --repo "$REPO" --verify-tag \
+              --title "$title" --notes-file "dist/$tag.md" --latest="$latest"
+            echo "released $tag ($title)"
+          done
+          echo "Releases: https://github.com/$REPO/releases" >> "$GITHUB_STEP_SUMMARY"

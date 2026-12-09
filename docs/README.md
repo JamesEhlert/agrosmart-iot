@@ -11,6 +11,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | Você quer… | Leia |
 |---|---|
 | Entender o projeto em 5 minutos | [README](../README.pt-BR.md) ([English](../README.md)) |
+| Ver problemas reais e como foram resolvidos | [Estudos de caso](estudos-de-caso.md) (8 casos, cada um com a prova) |
 | Entender o desenho do sistema | [Arquitetura (arc42)](arquitetura/README.md) |
 | Saber por que uma decisão foi tomada | [Decisões de arquitetura (ADRs)](adr/README.md) |
 | Rodar os testes na sua máquina | Seção "Run it on your machine" do [README](../README.md) e a [estratégia de testes](testing.md) |
@@ -27,6 +28,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | [Modelo de ameaças](seguranca/modelo-de-ameacas.md) | Ativos, fronteiras de confiança, 37 ameaças STRIDE, riscos aceitos e pendências |
 | [Privacidade e LGPD](seguranca/privacidade-lgpd.md) | Registro das operações de tratamento, bases legais, retenção |
 | [Modos de falha (FMEA)](operacao/modos-de-falha.md) | 27 falhas, reação automática, detecção e onde investir |
+| [Estudos de caso](estudos-de-caso.md) | 8 problemas reais: contexto, decisão, resultado medido e evidência |
 
 ## Referência: fatos exatos
 
@@ -38,7 +40,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | [Glossário](especificacao/glossario.md) | Termos do projeto |
 | [Contratos (OpenAPI e AsyncAPI)](contratos/) | API REST e mensagens MQTT, conferidos contra o código no CI |
 | [Hardware](hardware/README.md) | Lista de materiais, pinagem, ligação elétrica, alimentação, testes de bancada |
-| [Política de versões](versionamento.md) | Versão no ar de cada componente, tags, SemVer adaptado |
+| [Política de versões](versionamento.md) | Versão no ar de cada componente, tags, releases, SemVer adaptado |
 | [Estratégia de testes](testing.md) | O que cada suíte cobre e como rodar (inglês) |
 
 ## Guias: resolver uma situação
@@ -55,6 +57,6 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 
   Cada documento existe em uma língua só, para não haver duas versões que se contradizem.
 - **Docs as code:** a documentação muda no mesmo Pull Request que o código. Os links e os contratos são
-  conferidos no CI ([ADR 0008](adr/0008-docs-as-code-with-verified-contracts.md)).
+  conferidos no CI, assim como a sintaxe dos diagramas e as notas de cada release ([ADR 0008](adr/0008-docs-as-code-with-verified-contracts.md)).
 - **Diagramas:** em Mermaid, que o GitHub desenha na página.
 - **Horários:** sempre em UTC.

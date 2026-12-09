@@ -7,6 +7,7 @@
 [![Secret scan](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml)
 [![Docs](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/JamesEhlert/agrosmart-iot/badge)](https://scorecard.dev/viewer/?uri=github.com/JamesEhlert/agrosmart-iot)
+[![Latest release](https://img.shields.io/github/v/release/JamesEhlert/agrosmart-iot?display_name=tag&label=release)](https://github.com/JamesEhlert/agrosmart-iot/releases)
 [![Live demo](https://img.shields.io/badge/live-agrosmart--v5.web.app-2E7D32)](https://agrosmart-v5.web.app/sobre)
 ![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)
 
@@ -16,12 +17,28 @@
 
 > Academic and portfolio project (started as my Systems Analysis and Development capstone). Not affiliated with the company Agrosmart.
 
-## For reviewers: 3 minutes
-1. **See it running:** open the [live project page](https://agrosmart-v5.web.app/sobre). A guest pass lets you operate the real station (temporary and revocable).
-2. **Run the tests yourself:** every part of the system has a one-command test suite — see [Run it on your machine](#run-it-on-your-machine). The badges above run the same commands on every release.
-3. **Read the reasoning:** [architecture](docs/architecture.md) (full [arc42 architecture with C4 diagrams](docs/arquitetura/README.md) in Portuguese), [security model](docs/security.md) (full [threat model](docs/seguranca/modelo-de-ameacas.md) and [LGPD data inventory](docs/seguranca/privacidade-lgpd.md) in Portuguese), [testing strategy](docs/testing.md) and the [decision records](docs/adr/). Everything is mapped in the [documentation index](docs/README.md).
-4. **Check the rules and contracts** (in Portuguese): the [system specification](docs/especificacao/) — business rules, roles and permissions, data model and glossary, each rule linked to the code that enforces it and the test that proves it — and the [API contracts](docs/contratos/) (OpenAPI + AsyncAPI), checked against the code in CI.
-5. **See how it is built and run** (in Portuguese): [hardware](docs/hardware/README.md) (parts, pinout, wiring, bench tests), [troubleshooting](docs/solucao-de-problemas.md), [failure modes (FMEA) and runbooks](docs/operacao/README.md), [versioning policy](docs/versionamento.md) and [how the project is developed](CONTRIBUTING.md).
+## In 60 seconds
+A **working** irrigation system, not a mock-up: an ESP32 station in a real garden, AWS IoT and serverless
+functions, Firebase and a React dashboard. You can operate the real valve with a temporary guest pass.
+It is built like production software: each claim below points to a test, a measurement or a decision.
+
+| What is proven | Result | Evidence |
+|---|---|---|
+| No reading lost when the internet drops | 12.3 h offline → **1,528/1,528** readings delivered, 0 duplicates | [Case study 2](docs/estudos-de-caso.md#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) |
+| A repeated command never acts twice | duplicate confirmations recognised, 0 extra valve openings | [ADR 0002](docs/adr/0002-idempotent-commands-with-durable-ack.md) |
+| Click → valve → confirmation from the station | ≈ **1.2 s** | [Quality scenario Q-05](docs/arquitetura/README.md) |
+| Firmware updates can't be tampered with | signed (ECDSA P-256), **3/3** tampered images rejected, automatic rollback | [ADR 0004](docs/adr/0004-signed-ota-without-secure-boot.md) |
+| A 4,100-line function split in production safely | 0 behaviour tests changed, 0 errors after each deploy | [Case study 4](docs/estudos-de-caso.md#4-dividir-4100-linhas-em-produção-provando-que-nada-mudou) |
+| Someone is told when the station goes silent | e-mail after 15 min without readings, and again when it is back | [Failure modes, FM-09](docs/operacao/modos-de-falha.md) |
+
+**Pick your path**
+- **1 minute:** the screenshots below, or open the [live project page](https://agrosmart-v5.web.app/sobre).
+- **10 minutes:** eight [case studies](docs/estudos-de-caso.md) (problem → decision → measured result → proof)
+  and the [architecture diagrams](docs/arquitetura/README.md). Both in Portuguese.
+- **30 minutes:** [run the tests yourself](#run-it-on-your-machine), then read the
+  [threat model](docs/seguranca/modelo-de-ameacas.md) and the [failure analysis](docs/operacao/modos-de-falha.md).
+- **Every version:** [Releases](https://github.com/JamesEhlert/agrosmart-iot/releases), each with notes,
+  the source archive and a signed build provenance.
 
 ## Screenshots
 | Dashboard (desktop) | Operation audit (desktop) |
@@ -31,6 +48,12 @@
 | Mobile dashboard | Mobile audit: physical button refused by a safety rule |
 |---|---|
 | <img src="docs/images/mobile-monitor.png" alt="Mobile dashboard with sensors in two columns and bottom navigation" width="300"> | <img src="docs/images/mobile-audit.png" alt="Mobile audit sheet showing a refused button press and its timeline" width="300"> |
+
+## For reviewers: where to look
+1. **Run the tests yourself:** every part of the system has a one-command test suite — see [Run it on your machine](#run-it-on-your-machine). The badges above run the same commands on every release.
+2. **Read the reasoning:** [case studies](docs/estudos-de-caso.md) (Portuguese), [architecture](docs/architecture.md) (full [arc42 architecture with C4 diagrams](docs/arquitetura/README.md) in Portuguese), [security model](docs/security.md) (full [threat model](docs/seguranca/modelo-de-ameacas.md) and [LGPD data inventory](docs/seguranca/privacidade-lgpd.md) in Portuguese), [testing strategy](docs/testing.md) and the [decision records](docs/adr/). Everything is mapped in the [documentation index](docs/README.md).
+3. **Check the rules and contracts** (in Portuguese): the [system specification](docs/especificacao/) — business rules, roles and permissions, data model and glossary, each rule linked to the code that enforces it and the test that proves it — and the [API contracts](docs/contratos/) (OpenAPI + AsyncAPI), checked against the code in CI.
+4. **See how it is built and run** (in Portuguese): [hardware](docs/hardware/README.md) (parts, pinout, wiring, bench tests), [troubleshooting](docs/solucao-de-problemas.md), [failure modes (FMEA) and runbooks](docs/operacao/README.md), [versioning policy](docs/versionamento.md) and [how the project is developed](CONTRIBUTING.md).
 
 ## What it does
 - Monitors air temperature and humidity (AHT20), **barometric pressure** (BMP280), soil moisture, light, UV and rain in real time.
@@ -99,7 +122,7 @@ All commands run from the repository root. No cloud account, board or secret is 
 | Web app | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Unit/component tests, type check, production build, bundle budget |
 | Firmware logic | g++ (C++17), Python 3, git | see below | 7 host test suites (fakes for Arduino, FreeRTOS, I²C and SD), prototype, build-flag and link checks |
 | Firmware build | [PlatformIO Core](https://platformio.org/install/cli) | `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run` | Full ESP32 image with placeholder secrets |
-| Cloud functions | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas with fake Firestore, IoT and DynamoDB clients |
+| Cloud functions | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install --require-hashes -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas with fake Firestore, IoT and DynamoDB clients |
 | Firestore rules | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 51 rules tests on the local emulator (demo project) |
 
 Firmware logic tests (they only need the ArduinoJson headers, pinned to the same version as the firmware):
@@ -124,12 +147,16 @@ docs/contratos/              API contracts: OpenAPI (REST) and AsyncAPI (MQTT), 
 docs/seguranca/              Threat model (STRIDE + data-flow diagram) and personal-data inventory (LGPD)
 docs/hardware/               Station hardware: bill of materials, pinout, wiring, power, bench tests
 docs/operacao/               Failure modes (FMEA) and operator runbooks (Portuguese)
+docs/estudos-de-caso.md      Eight real problems, each with the measured result and its evidence (Portuguese)
 .github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan, docs,
-                             OpenSSF Scorecard and SBOM export (every action pinned by commit SHA)
+                             OpenSSF Scorecard, SBOM export and signed releases (actions pinned by SHA)
+.github/scripts/             Release notes generator (from CHANGELOG.md) and its tests
 ```
 Secrets, certificates, account IDs and endpoints are **not** in this repository. Configuration values are placeholders, and `firmware/station/include/secrets.example.h` shows exactly what a real station needs.
 
 ## Challenges and lessons learned
+The full stories, each with its evidence, are in the [case studies](docs/estudos-de-caso.md) (Portuguese).
+
 | Problem found | What I learned and changed |
 |---|---|
 | The readings page fired ~500 requests in 20 s and hit rate limits | A React effect depended on a list rebuilt on every render. Memoized it, added a circuit breaker (max 12 queries per 10 s) and a test that reproduces the loop |
@@ -144,7 +171,7 @@ AI assistants generated a large part of the code. I defined the requirements and
 
 ## Roadmap
 - **Now:** field installation in the garden; backup battery monitoring (already supported in the firmware).
-- **Next:** hourly/daily aggregates for long-range charts; alerts delivered outside the dashboard.
+- **Next:** hourly/daily aggregates for long-range charts; more alerts by e-mail (the station-offline alarm is live).
 - **Future (V6):** more local autonomy, data engineering (bronze/silver/gold) and BI dashboards.
 
 ## Author

@@ -7,6 +7,7 @@
 [![Secret scan](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/security.yml)
 [![Docs](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml/badge.svg)](https://github.com/JamesEhlert/agrosmart-iot/actions/workflows/docs.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/JamesEhlert/agrosmart-iot/badge)](https://scorecard.dev/viewer/?uri=github.com/JamesEhlert/agrosmart-iot)
+[![Última release](https://img.shields.io/github/v/release/JamesEhlert/agrosmart-iot?display_name=tag&label=release)](https://github.com/JamesEhlert/agrosmart-iot/releases)
 
 **Sistema de irrigação inteligente de ponta a ponta**: estação ESP32 em campo, back-end serverless na AWS IoT, Firebase e painel web em React, construído com foco em segurança e testado do microcontrolador ao navegador.
 
@@ -14,12 +15,44 @@
 
 > Projeto acadêmico e de portfólio (nasceu no meu TCC de Análise e Desenvolvimento de Sistemas). Sem relação com a empresa Agrosmart.
 
-## Para quem vai avaliar: 3 minutos
-1. **Veja funcionando:** abra a [página do projeto](https://agrosmart-v5.web.app/sobre). Um passe de convidado permite operar a estação real (temporário e revogável).
-2. **Rode os testes você mesmo:** cada parte do sistema tem uma suíte de testes de um comando só — veja [Rodar na sua máquina](#rodar-na-sua-máquina). Os selos acima rodam os mesmos comandos a cada versão.
-3. **Entenda as decisões:** [arquitetura completa (arc42, com diagramas C4)](docs/arquitetura/README.md) ([resumo em inglês](docs/architecture.md)), [modelo de segurança](docs/security.md) ([modelo de ameaças](docs/seguranca/modelo-de-ameacas.md) completo e [inventário LGPD](docs/seguranca/privacidade-lgpd.md)), [estratégia de testes](docs/testing.md) e os [registros de decisão](docs/adr/) (em inglês). Tudo está no [mapa da documentação](docs/README.md).
-4. **Veja as regras e os contratos:** a [especificação do sistema](docs/especificacao/) — regras de negócio, papéis e permissões, modelo de dados e glossário, cada regra ligada ao código e ao teste que a prova — e os [contratos da API](docs/contratos/) (OpenAPI + AsyncAPI), conferidos contra o código no CI.
-5. **Veja como é montado e operado:** [hardware](docs/hardware/README.md) (peças, pinagem, ligações, testes de bancada), [solução de problemas](docs/solucao-de-problemas.md), [modos de falha (FMEA) e runbooks](docs/operacao/README.md), [política de versões](docs/versionamento.md) e [como o projeto é desenvolvido](CONTRIBUTING.md).
+## Em 60 segundos
+Um sistema de irrigação **funcionando**, não uma maquete: estação ESP32 num jardim de verdade, AWS IoT
+com funções serverless, Firebase e painel em React. Você pode operar a válvula real com um passe de
+convidado temporário. Foi construído como software de produção: cada afirmação abaixo aponta para um
+teste, uma medição ou uma decisão registrada.
+
+| O que está provado | Resultado | Prova |
+|---|---|---|
+| Nenhuma leitura se perde quando a internet cai | 12,3 h offline → **1.528 de 1.528** leituras entregues, 0 repetidas | [Estudo de caso 2](docs/estudos-de-caso.md#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) |
+| Comando repetido nunca age duas vezes | confirmações repetidas reconhecidas, 0 aberturas a mais | [ADR 0002](docs/adr/0002-idempotent-commands-with-durable-ack.md) |
+| Clique → válvula → confirmação da estação | ≈ **1,2 s** | [Cenário de qualidade Q-05](docs/arquitetura/README.md) |
+| Atualização de firmware não pode ser adulterada | assinada (ECDSA P-256), **3 de 3** imagens adulteradas recusadas, volta automática | [ADR 0004](docs/adr/0004-signed-ota-without-secure-boot.md) |
+| Função de 4.100 linhas dividida em produção com segurança | 0 testes de comportamento alterados, 0 erros depois de cada deploy | [Estudo de caso 4](docs/estudos-de-caso.md#4-dividir-4100-linhas-em-produção-provando-que-nada-mudou) |
+| Alguém fica sabendo quando a estação some | e-mail depois de 15 min sem leitura, e outro quando ela volta | [Modos de falha, FM-09](docs/operacao/modos-de-falha.md) |
+
+**Escolha o seu caminho**
+- **1 minuto:** as telas abaixo, ou a [página do projeto](https://agrosmart-v5.web.app/sobre).
+- **10 minutos:** os oito [estudos de caso](docs/estudos-de-caso.md) (problema → decisão → resultado medido
+  → prova) e os [diagramas da arquitetura](docs/arquitetura/README.md).
+- **30 minutos:** [rode os testes você mesmo](#rodar-na-sua-máquina) e leia o
+  [modelo de ameaças](docs/seguranca/modelo-de-ameacas.md) e a [análise de falhas](docs/operacao/modos-de-falha.md).
+- **Cada versão:** [Releases](https://github.com/JamesEhlert/agrosmart-iot/releases), com notas, o arquivo-fonte
+  e a proveniência assinada.
+
+## Telas
+| Painel (computador) | Auditoria de um comando (computador) |
+|---|---|
+| ![Painel em tempo real com sensores, clima, controle da irrigação e saúde da estação](docs/images/desktop-monitor.png) | ![Auditoria de um comando de irrigação: linha do tempo do pedido até a confirmação da estação](docs/images/desktop-audit.png) |
+
+| Painel no celular | Auditoria no celular: botão físico recusado por uma regra de segurança |
+|---|---|
+| <img src="docs/images/mobile-monitor.png" alt="Painel no celular com sensores em duas colunas e navegação inferior" width="300"> | <img src="docs/images/mobile-audit.png" alt="Folha de auditoria no celular mostrando um aperto de botão recusado e sua linha do tempo" width="300"> |
+
+## Para quem vai avaliar: onde olhar
+1. **Rode os testes você mesmo:** cada parte do sistema tem uma suíte de testes de um comando só — veja [Rodar na sua máquina](#rodar-na-sua-máquina). Os selos acima rodam os mesmos comandos a cada versão.
+2. **Entenda as decisões:** [estudos de caso](docs/estudos-de-caso.md), [arquitetura completa (arc42, com diagramas C4)](docs/arquitetura/README.md) ([resumo em inglês](docs/architecture.md)), [modelo de segurança](docs/security.md) ([modelo de ameaças](docs/seguranca/modelo-de-ameacas.md) completo e [inventário LGPD](docs/seguranca/privacidade-lgpd.md)), [estratégia de testes](docs/testing.md) e os [registros de decisão](docs/adr/) (em inglês). Tudo está no [mapa da documentação](docs/README.md).
+3. **Veja as regras e os contratos:** a [especificação do sistema](docs/especificacao/) — regras de negócio, papéis e permissões, modelo de dados e glossário, cada regra ligada ao código e ao teste que a prova — e os [contratos da API](docs/contratos/) (OpenAPI + AsyncAPI), conferidos contra o código no CI.
+4. **Veja como é montado e operado:** [hardware](docs/hardware/README.md) (peças, pinagem, ligações, testes de bancada), [solução de problemas](docs/solucao-de-problemas.md), [modos de falha (FMEA) e runbooks](docs/operacao/README.md), [política de versões](docs/versionamento.md) e [como o projeto é desenvolvido](CONTRIBUTING.md).
 
 ## O que faz
 - Mede temperatura e umidade do ar (AHT20), **pressão atmosférica** (BMP280), umidade do solo, luz, UV e chuva em tempo real.
@@ -46,7 +79,7 @@ Todos os comandos rodam a partir da raiz do repositório. Não precisa de conta 
 | Site | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Testes, tipos, build de produção e orçamento de peso |
 | Lógica do firmware | g++ (C++17), Python 3, git | veja abaixo | 7 suítes no PC (com Arduino, FreeRTOS, I²C e SD falsos), protótipos, flags e linker |
 | Build do firmware | [PlatformIO Core](https://platformio.org/install/cli) | `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run` | Imagem completa do ESP32 com segredos de exemplo |
-| Funções na nuvem | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas com Firestore, IoT e DynamoDB falsos |
+| Funções na nuvem | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install --require-hashes -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas com Firestore, IoT e DynamoDB falsos |
 | Regras do Firestore | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 51 testes no emulador local (projeto de demonstração) |
 
 Testes da lógica do firmware (só precisam dos cabeçalhos do ArduinoJson, na mesma versão do firmware):
@@ -56,7 +89,7 @@ ARDUINOJSON_SRC=/tmp/ArduinoJson/src bash firmware/station/test_host/rodar_todos
 ```
 No Windows, rode os comandos `bash` no WSL ou no Git Bash (o PlatformIO e o site funcionam direto no Windows).
 
-A arquitetura, os resultados medidos, a estrutura do repositório e as lições aprendidas estão no [README em inglês](README.md).
+O diagrama da arquitetura, todos os resultados medidos, a estrutura do repositório e a tabela de lições aprendidas estão no [README em inglês](README.md); a versão completa e em português de cada assunto está no [mapa da documentação](docs/README.md).
 
 ## Como usei IA
 Assistentes de IA geraram boa parte do código. Eu defini requisitos e arquitetura, revisei cada mudança, testei no hardware e na nuvem reais, auditei a segurança e tomei as decisões. Este repositório é publicado por um exportador automático que barra segredos e dados pessoais antes de qualquer arquivo sair do meu repositório privado.

@@ -13,11 +13,11 @@ parte tem a sua própria versão**, e uma mudança só aumenta a versão da part
 | Comandos (Lambda SendCommand) | 5.43.0 | `cmd-vX.Y.Z` | cabeçalho `VERSAO:` e campo `fw_backend` da resposta, em [`AgroSmart_V5_SendCommand.py`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) (módulos em [`sendcommand/`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/sendcommand/README.md)) |
 | Confirmações (Lambda AckToFirestore) | 5.34.0 | `ack-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_V5_AckToFirestore.py`](../cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFirestore.py) |
 | Agendador (Lambda Scheduler_Logic) | 5.30.0 | `sched-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_Scheduler_Logic.py`](../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
-| Presença (Lambda PresenceToFirestore) | 5.29.1 | — | cabeçalho `VERSAO:` |
+| Presença (Lambda PresenceToFirestore) | 5.29.1 | `presence-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` |
 | Leituras (Lambda GetTelemetry) | 5.27.0 | — | cabeçalho `VERSAO:` |
 | Autorizador (Lambda Node.js) | 5.32.0 | — | cabeçalho `VERSAO:` |
 | Regras do Firestore | 5.32.0 | `rules-vX.Y.Z` | comentário `VERSAO:` no topo de [`firestore.rules`](../cloud/firebase/firestore.rules) |
-| Repositório (CI, documentação, testes publicados) | 1.8.0 | `repo-vX.Y.Z` | [`CHANGELOG.md`](../CHANGELOG.md) |
+| Repositório (CI, documentação, testes publicados) | 1.9.0 | `repo-vX.Y.Z` | [`CHANGELOG.md`](../CHANGELOG.md) |
 
 As tags `cmd-v`, `ack-v` e `rules-v` passaram a ser usadas a partir das versões 5.40.0, 5.35.0 e
 5.33.0. As Lambdas sem tag própria seguem a mesma regra de versão; a tag é criada na próxima mudança
@@ -68,5 +68,28 @@ das dependências de teste).
 4. Depois do deploy conferido, a tag do componente (`fw-v…`, `web-v…`) marca o commit.
 5. Este repositório público é regenerado pelo exportador com a mesma tag; as releases daqui são
    retratos dessas tags, sem os commits intermediários.
+6. A tag chegando aqui dispara o workflow [**Release**](../.github/workflows/release.yml), que cria a
+   [GitHub Release](https://github.com/JamesEhlert/agrosmart-iot/releases) da versão.
+
+## Releases no GitHub
+
+Cada tag de componente tem uma release com:
+- **as notas** tiradas da seção daquela versão no [`CHANGELOG.md`](../CHANGELOG.md) (gerador em
+  [`.github/scripts/release_notes.py`](../.github/scripts/release_notes.py), com testes). Uma versão
+  que outra desfez aparece marcada como **revertida**, e uma seção compartilhada (por exemplo,
+  firmware e site lançados juntos) diz isso. **Tag sem seção no CHANGELOG não vira release**: o
+  workflow para antes de criar qualquer coisa;
+- **o arquivo-fonte** do repositório naquela tag (`agrosmart-iot-<tag>.tar.gz`) e o SHA-256 dele;
+- **a proveniência assinada** (`provenance.sigstore.json`): uma atestação de build do GitHub, assinada
+  pelo Sigstore sem chave guardada, que prova que o arquivo foi gerado por este workflow a partir deste
+  repositório. Para conferir:
+  ```bash
+  gh attestation verify agrosmart-iot-repo-v1.9.0.tar.gz -R JamesEhlert/agrosmart-iot
+  ```
+- nas releases do repositório (`repo-v…`), também o **SBOM** (lista de dependências em SPDX).
+
+A release marcada como **Latest** é sempre a do repositório (`repo-v…`), que representa o conjunto
+publicado; as releases de componentes não tiram essa marca. O workflow separa permissões: o plano só lê,
+e só o passo que publica pode criar releases e assinar.
 
 Detalhes do fluxo de trabalho: [CONTRIBUTING.md](../CONTRIBUTING.md).

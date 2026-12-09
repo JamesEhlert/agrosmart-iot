@@ -48,6 +48,10 @@ jobs:
       - name: Mermaid diagrams (syntax, official mermaid parser)
         run: node verificar_mermaid.mjs ../..
 
+      - name: Release notes generator (every changelog section is parsable)
+        working-directory: .
+        run: python3 -m unittest discover -s .github/scripts
+
       - name: Summary
         if: always()
         run: |
