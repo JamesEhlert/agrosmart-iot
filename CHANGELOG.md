@@ -16,6 +16,12 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.3.1] — 2026-12-09
+
+### Security
+- Test-only dependencies updated to the latest releases (`pytest` 9.2.0, `cryptography` 51.0.1): the
+  first pins were old and Dependabot flagged them. They only run in CI; nothing here is deployed.
+
 ## [repo 1.3.0] — 2026-12-09
 
 ### Added
