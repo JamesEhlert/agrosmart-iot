@@ -6,21 +6,21 @@ parte tem a sua própria versão**, e uma mudança só aumenta a versão da part
 
 ## Componentes e onde a versão está escrita
 
-| Componente | Versão no ar (2026-12-09) | Tag | Onde a versão está no código |
+| Componente | Versão no ar (2026-12-10) | Tag | Onde a versão está no código |
 |---|---|---|---|
 | Firmware da estação | 5.31.0 | `fw-vX.Y.Z` | `FW_VERSION` em [`platformio.ini`](../firmware/station/platformio.ini) (valor de reserva em [`app_config.h`](../firmware/station/include/config/app_config.h)) |
 | Site (painel web) | 5.68.0 | `web-vX.Y.Z` | `version` em [`apps/web/package.json`](../apps/web/package.json); o build injeta como `__APP_VERSION__` |
-| Comandos (Lambda SendCommand) | 5.43.0 | `cmd-vX.Y.Z` | cabeçalho `VERSAO:` e campo `fw_backend` da resposta, em [`AgroSmart_V5_SendCommand.py`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) (módulos em [`sendcommand/`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/sendcommand/README.md)) |
+| Comandos (Lambda SendCommand) | 5.45.0 | `cmd-vX.Y.Z` | cabeçalho `VERSAO:` e campo `fw_backend` da resposta, em [`AgroSmart_V5_SendCommand.py`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) (módulos em [`sendcommand/`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/sendcommand/README.md)) |
 | Confirmações (Lambda AckToFirestore) | 5.34.0 | `ack-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_V5_AckToFirestore.py`](../cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFirestore.py) |
 | Agendador (Lambda Scheduler_Logic) | 5.30.0 | `sched-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_Scheduler_Logic.py`](../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
 | Presença (Lambda PresenceToFirestore) | 5.29.1 | `presence-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` |
-| Leituras (Lambda GetTelemetry) | 5.27.0 | — | cabeçalho `VERSAO:` |
+| Leituras (Lambda GetTelemetry) | 5.29.0 | `tel-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` e campo `fw_backend` dos logs, em [`AgroSmart_V5_GetTelemetry.py`](../cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetry.py) |
 | Autorizador (Lambda Node.js) | 5.32.0 | — | cabeçalho `VERSAO:` |
 | Regras do Firestore | 5.32.0 | `rules-vX.Y.Z` | comentário `VERSAO:` no topo de [`firestore.rules`](../cloud/firebase/firestore.rules) |
 | Repositório (CI, documentação, testes publicados) | 1.13.0 | `repo-vX.Y.Z` | [`CHANGELOG.md`](../CHANGELOG.md) |
 
-As tags `cmd-v`, `ack-v` e `rules-v` passaram a ser usadas a partir das versões 5.40.0, 5.35.0 e
-5.33.0. As Lambdas sem tag própria seguem a mesma regra de versão; a tag é criada na próxima mudança
+As tags `cmd-v`, `ack-v`, `rules-v` e `tel-v` passaram a ser usadas a partir das versões 5.40.0, 5.35.0,
+5.33.0 e 5.29.0. As Lambdas sem tag própria seguem a mesma regra de versão; a tag é criada na próxima mudança
 de cada uma. Uma tag que aparece no histórico mas não está na tabela marca uma versão que foi
 **revertida** (o motivo fica no CHANGELOG): o histórico não é reescrito.
 

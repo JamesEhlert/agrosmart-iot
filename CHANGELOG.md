@@ -8,6 +8,7 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 |---|---|---|
 | Web app (React + TypeScript) | `web-v` | `apps/web/` |
 | Command function (AWS Lambda, Python) | `cmd-v` | `cloud/aws/lambdas/AgroSmart_V5_SendCommand/` |
+| Telemetry reading function (AWS Lambda, Python) | `tel-v` (since 5.29.0) | `cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/` |
 | Acknowledgement function (AWS Lambda, Python) | `ack-v` | `cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/` |
 | Scheduler (AWS Lambda, Python) | `sched-v` | `cloud/aws/lambdas/AgroSmart_Scheduler_Logic/` |
 | Station firmware (ESP32) | `fw-v` | `firmware/station/` |
@@ -17,6 +18,39 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 This repository is generated from a private repository by an allowlist-based exporter with
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
+
+## [cmd 5.45.0 + tel 5.29.0] — 2026-12-10
+
+Command function 5.44.0 and telemetry function 5.28.0 were never deployed on their own: both changes reached
+production together in 5.45.0 and 5.29.0, and are described here.
+
+### Security
+- **CORS fails closed on a wildcard (5.44.0 / 5.28.0).** If the allowed-origins setting is ever set to `*` by
+  mistake, both functions ignore it and fall back to the official list of site addresses, so a misconfiguration
+  can no longer let any website call the API from a browser. One warning (`cors_wildcard_ignored`) is logged
+  per container, without the configured value. With the current configuration nothing changes.
+- **Authentication and ownership checks are fail-closed (5.45.0 / 5.29.0).** `REQUIRE_AUTH` and
+  `ENFORCE_DEVICE_OWNERSHIP` can only be turned off by the exact value `"false"`. Before, any value other than
+  `"true"` (such as `"1"` or `"true "`) silently disabled the check that the caller owns the station. Turning a
+  check off on purpose now logs the warning `security_flag_disabled`.
+- **No internal error text in stored command results (5.45.0).** When an unexpected error happens after a
+  command is published, the command document now stores only an error code (exception class plus the AWS error
+  code), never the exception message, which could contain internal endpoints. The full text stays in the
+  function's log only.
+
+### Tests
+- `test_cors_wildcard_v544.py` (10 cases, both functions): `*` alone, `*` inside the list, log without the
+  value, unchanged behaviour with the current configuration, and no wildcard in any HTTP response.
+- `test_flags_erro_v545.py` (11 cases): the two flags in both functions, the error-code helper, and the
+  handler storing only the code. All 11 fail on the previous code and pass on the new one.
+- The 82 unit tests and the 201 characterization tests pass.
+
+### Changed (repository tooling, released with these tags; there is no `repo-v1.14.0`)
+- The release script can publish **several functions that are already deployed in one release**: one tag and
+  one deployment manifest per function, in the same order. Each function's code must match the manifest printed
+  by the deployment, every changed production file must belong to one of the listed functions, and each tag
+  prefix must match its function.
+- New `tel-v` tag prefix for the telemetry reading function.
 
 ## [repo 1.13.0] — 2026-12-10
 

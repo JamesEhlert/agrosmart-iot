@@ -27,9 +27,8 @@ def _resolve_cors_origin(
       - Se `Origin` estiver presente e NÃO constar na allowlist, retorna `None`;
       - Se não houver header `Origin`, devolve `allowed[0]`.
     """
-    if ALLOWED_ORIGINS_RAW == "*":
-        return "*"
-    allowed = [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",") if o.strip()]
+    # CORS-01 (v5.44.0): o curinga "*" nunca é devolvido, mesmo se a configuração mudar em tempo de execução.
+    allowed = [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",") if o.strip() and o.strip() != "*"]
     if not allowed:
         return None
     if not event:

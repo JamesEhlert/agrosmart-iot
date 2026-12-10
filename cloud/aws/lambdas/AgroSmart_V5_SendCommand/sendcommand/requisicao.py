@@ -11,6 +11,8 @@ principal nem fala com a rede.
 
 v5.43.0 (P-04): `_hash_ip` vira `_sha256_ip` (plano B) e entra `_hmac_ip`, que recebe a chave por parâmetro.
 O `_hash_ip` passou para o arquivo principal, que é quem lê a chave do SSM.
+
+v5.45.0 (ERR-LEAK-01): entra `_safe_error_code(exc)`, o código do erro que pode ir para o Firestore.
 """
 
 from __future__ import annotations
@@ -74,6 +76,25 @@ def _hmac_ip(source_ip: str, chave: bytes) -> str:
     """HMAC-SHA256 do IP com chave secreta, truncado em 24 hex como antes (P-04, v5.43.0). Sem a chave,
     ninguém refaz o pseudônimo de um IP: testar os 2^32 endereços não adianta."""
     return hmac.new(chave, source_ip.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+
+
+def _safe_error_code(exc: BaseException) -> str:
+    """Código curto e estável de uma exceção, seguro para gravar no Firestore (ERR-LEAK-01, v5.45.0).
+
+    Nunca usa o texto da exceção: mensagens do boto3/botocore podem trazer o endereço do IoT Core,
+    ARNs ou o número da conta, e o documento do comando é lido pelo site (inclusive pelo convidado).
+    Devolve só o nome da classe e, num `ClientError`, o código da AWS: ex. `ClientError:ForbiddenException`
+    ou `EndpointConnectionError`. O texto completo continua só no log (CloudWatch, 30 dias).
+    """
+    permitidos = "_.-"
+    nome = type(exc).__name__ if isinstance(exc, BaseException) else ""
+    nome = "".join(c for c in nome if c.isascii() and (c.isalnum() or c in permitidos))[:48] or "Erro"
+    codigo = ""
+    resposta = getattr(exc, "response", None)
+    if isinstance(resposta, dict) and isinstance(resposta.get("Error"), dict):
+        codigo = str(resposta["Error"].get("Code") or "")
+    codigo = "".join(c for c in codigo if c.isascii() and (c.isalnum() or c in permitidos))[:48]
+    return f"{nome}:{codigo}" if codigo else nome
 
 
 def _hash_rate_subject(raw: str) -> str:

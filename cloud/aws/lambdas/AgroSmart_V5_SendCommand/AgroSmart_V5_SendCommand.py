@@ -4,9 +4,28 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-09T08:00:00Z (UTC)
-VERSAO: v5.43.0 — P-04: IP pseudonimizado com HMAC-SHA256 e chave secreta (SSM SecureString)
+ULTIMA ATUALIZACAO: 2026-12-10T10:30:00Z (UTC)
+VERSAO: v5.45.0 — FLAG-01 (chaves de segurança fail-closed) + ERR-LEAK-01 (erro sem detalhe interno no Firestore)
 =====================================================================================
+CHANGELOG v5.45.0 (2026-12-10, auditoria de segurança de 10/12: FLAG-01 e ERR-LEAK-01):
+- FLAG-01: `REQUIRE_AUTH` e `ENFORCE_DEVICE_OWNERSHIP` só desligam com o valor explícito "false"
+  (`_env_flag_default_true`, a mesma regra do `LEGACY_CLAIM_ON_COMMAND`). Antes, qualquer valor diferente
+  de "true" ("1", "yes", "true " com espaço, erro de digitação) DESLIGAVA a conferência de posse (IDOR).
+  Desligada de propósito, sai um WARN `security_flag_disabled` uma vez por container.
+- ERR-LEAK-01: numa falha inesperada depois da publicação, o documento `commands/{id}` (lido pelo site,
+  inclusive pelo convidado) recebe só o código do erro (`_safe_error_code`: classe + código da AWS, ex.
+  `EndpointConnectionError`), nunca o texto da exceção, que pode trazer o endereço do IoT Core. O texto
+  completo continua só no log `send_command_internal_error`.
+- Com a configuração no ar (flags "true" ou ausentes) o comportamento é idêntico ao da v5.44.0, que
+  nunca foi implantada: o próximo deploy leva CORS-01 + FLAG-01 + ERR-LEAK-01 juntos.
+
+CHANGELOG v5.44.0 (2026-12-10, backlog CORS-01):
+- `ALLOWED_ORIGINS` com "*" (configuração errada) não libera mais qualquer site: o curinga é ignorado e,
+  se só sobrar ele, a função volta para a lista oficial `DEFAULT_ALLOWED_ORIGINS`. Um WARN
+  `cors_wildcard_ignored` sai uma vez por container, sem mostrar o valor configurado.
+- `sendcommand/respostas.py`: `_resolve_cors_origin` nunca devolve "*". Com a configuração atual (lista
+  restrita) o comportamento é idêntico ao da v5.43.0.
+
 CHANGELOG v5.43.0 (2026-12-09, modelo de ameaças P-04 / LGPD O5):
 - O IP de quem tenta resgatar um passe vira HMAC-SHA256 com uma chave secreta, truncado em 24 hex como
   antes, na chave do limite de tentativas (DynamoDB, ~2 min) e nos logs (30 dias). Antes era um SHA-256
@@ -244,6 +263,7 @@ from sendcommand.requisicao import (  # noqa: E402,F401
     _hash_rate_subject,
     _hmac_ip,
     _rate_limited_message,
+    _safe_error_code,
     _sha256_ip,
     parse_int,
 )
@@ -302,7 +322,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.43.0",
+        "fw_backend": "v5.45.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -441,8 +461,13 @@ _GENERIC_CLAIM_DENIED_MSG = "Código de convite inválido, expirado ou já utili
 _GENERIC_DEMO_UNAVAILABLE_MSG = "Conta de demonstração indisponível."
 _NO_STORE_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
-REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "true").lower() == "true"
-ENFORCE_DEVICE_OWNERSHIP = os.getenv("ENFORCE_DEVICE_OWNERSHIP", "true").lower() == "true"
+# v5.45.0 (FLAG-01): fail-closed. Só o valor explícito "false" desliga; qualquer outro valor (inclusive
+# "1", "yes" ou erro de digitação) mantém a conferência ligada. Antes, tudo que não fosse "true" desligava.
+REQUIRE_AUTH = _env_flag_default_true("REQUIRE_AUTH")
+ENFORCE_DEVICE_OWNERSHIP = _env_flag_default_true("ENFORCE_DEVICE_OWNERSHIP")
+for _flag_nome, _flag_valor in (("REQUIRE_AUTH", REQUIRE_AUTH), ("ENFORCE_DEVICE_OWNERSHIP", ENFORCE_DEVICE_OWNERSHIP)):
+    if not _flag_valor:
+        _log("WARN", "security_flag_disabled", flag=_flag_nome)
 
 DEFAULT_ALLOWED_ORIGINS = (
     "https://agrosmart-v5.web.app,"
@@ -451,6 +476,12 @@ DEFAULT_ALLOWED_ORIGINS = (
     "http://127.0.0.1:5173"
 )
 ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS).strip()
+# v5.44.0 (CORS-01): curinga "*" nunca vale (fail-closed). Se aparecer na configuração, é ignorado;
+# se só sobrar ele, volta para a lista oficial acima. O aviso no log não mostra o valor configurado.
+if "*" in [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",")]:
+    _sem_curinga = [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",") if o.strip() and o.strip() != "*"]
+    ALLOWED_ORIGINS_RAW = ",".join(_sem_curinga) if _sem_curinga else DEFAULT_ALLOWED_ORIGINS
+    _log("WARN", "cors_wildcard_ignored", fallback_default=not _sem_curinga)
 
 # Firebase App Check (Fase 2C.2) — usado na rota sem Authorizer `POST /demo/claim`
 _APPCHECK_MODE_RAW = os.getenv("APPCHECK_MODE", "log").strip().lower()
@@ -3259,7 +3290,7 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
                     payload["device_id"],
                     payload["command_id"],
                     payload["action"],
-                    str(e),
+                    _safe_error_code(e),  # v5.45.0 (ERR-LEAK-01): nunca o texto da exceção
                 )
         except Exception:
             pass

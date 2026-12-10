@@ -88,7 +88,7 @@ Uma mudança só está pronta quando:
 | Assunto | Padrão |
 |---|---|
 | Mensagens de commit | [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/): `feat(fw): …`, `fix(web): …`, `docs: …`, `chore(deps): …` |
-| Versões e tags | SemVer por componente: `fw-v`, `web-v`, `cmd-v`, `ack-v`, `sched-v`, `rules-v`, `repo-v` ([detalhes](docs/versionamento.md)) |
+| Versões e tags | SemVer por componente: `fw-v`, `web-v`, `cmd-v`, `tel-v`, `ack-v`, `sched-v`, `rules-v`, `repo-v` ([detalhes](docs/versionamento.md)) |
 | Changelog | [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); o do público é em inglês |
 | Idioma | Documentação em português do Brasil; README bilíngue; nomes técnicos (tópicos MQTT, tabelas, funções) não são renomeados |
 | Horários | Sempre em UTC, com segundos, em logs, relatórios e diagnósticos |

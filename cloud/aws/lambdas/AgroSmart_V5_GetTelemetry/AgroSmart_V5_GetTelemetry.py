@@ -4,14 +4,28 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetr
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 & 3 — F1.1, F1.5, F3.3, F3.4)
 DATA DE CRIACAO: 2026-02-18 06:45
-ULTIMA ATT: 2026-11-21T02:05:00Z (UTC)
-VERSAO: v5.27.0 (private/demo_auth + Revogacao Imediata Demo + TOKEN_SECRET Fail-Closed)
+ULTIMA ATT: 2026-12-10T10:30:00Z (UTC)
+VERSAO: v5.29.0 (FLAG-01: REQUIRE_AUTH/ENFORCE_DEVICE_OWNERSHIP fail-closed)
 =====================================================================================
 PROPÓSITO ARQUITETURAL:
 Função AWS Lambda acionada pelo Amazon API Gateway (`GET /telemetry`) para consultar
 séries temporais de telemetria armazenadas na tabela `AgroTelemetryData_V5` do Amazon
 DynamoDB, com validação estrita de propriedade Multi-Tenant (`owner_uid`) ou sessão
 temporária Zero-Credential (`demo_sid` e `demo_device_id`) via `private/demo_auth`.
+
+CHANGELOG v5.29.0 (2026-12-10, auditoria de segurança de 10/12: FLAG-01):
+- `REQUIRE_AUTH` e `ENFORCE_DEVICE_OWNERSHIP` só desligam com o valor explícito "false". Antes, qualquer
+  valor diferente de "true" ("1", "yes", "true " com espaço) desligava a conferência de posse e da sessão
+  do convidado: qualquer token aceito pelo autorizador (inclusive de um passe já expirado) leria a
+  telemetria de qualquer estação. Desligada de propósito, sai um WARN `security_flag_disabled` uma vez por
+  container. Com a configuração no ar o comportamento é idêntico ao da v5.28.0 (que nunca foi implantada:
+  o próximo deploy leva CORS-01 + FLAG-01 juntos).
+
+CHANGELOG v5.28.0 (2026-12-10, backlog CORS-01):
+- `ALLOWED_ORIGINS` com "*" (configuração errada) não libera mais qualquer site: o curinga é ignorado e,
+  se só sobrar ele, volta a lista oficial `DEFAULT_ALLOWED_ORIGINS`. WARN `cors_wildcard_ignored` uma vez
+  por container, sem o valor configurado. `_resolve_cors_origin` nunca devolve "*". Com a configuração
+  atual (lista restrita) o comportamento é idêntico ao da v5.27.0.
 
 CHANGELOG v5.27.0 (2026-11-21):
 - F1.1 & F1.5: Valida sessão Demo exclusivamente contra `devices/{id}/private/demo_auth`
@@ -111,7 +125,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "GetTelemetry",
-        "fw_backend": "v5.27.0",
+        "fw_backend": "v5.29.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -126,8 +140,21 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
 AWS_REGION = os.getenv("AWS_REGION", "us-east-2")
 TABLE_NAME = os.getenv("DYNAMODB_TABLE", "AgroTelemetryData_V5")
 
-REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "true").lower() == "true"
-ENFORCE_DEVICE_OWNERSHIP = os.getenv("ENFORCE_DEVICE_OWNERSHIP", "true").lower() == "true"
+
+def _env_flag_default_true(name: str) -> bool:
+    """v5.29.0 (FLAG-01): flag de segurança fail-closed. Só "false" (sem diferenciar maiúsculas, ignorando
+    espaços) desliga; ausente ou qualquer outro valor mantém ligada. Mesma regra da SendCommand."""
+    raw = os.getenv(name)
+    if raw is None:
+        return True
+    return raw.strip().lower() != "false"
+
+
+REQUIRE_AUTH = _env_flag_default_true("REQUIRE_AUTH")
+ENFORCE_DEVICE_OWNERSHIP = _env_flag_default_true("ENFORCE_DEVICE_OWNERSHIP")
+for _flag_nome, _flag_valor in (("REQUIRE_AUTH", REQUIRE_AUTH), ("ENFORCE_DEVICE_OWNERSHIP", ENFORCE_DEVICE_OWNERSHIP)):
+    if not _flag_valor:
+        _log("WARN", "security_flag_disabled", flag=_flag_nome)
 
 MAX_LIMIT = int(os.getenv("MAX_LIMIT", "200"))
 MAX_RANGE_LIMIT = int(os.getenv("MAX_RANGE_LIMIT", "3000"))
@@ -156,6 +183,12 @@ DEFAULT_ALLOWED_ORIGINS = (
     "http://127.0.0.1:5173"
 )
 ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS).strip()
+# v5.28.0 (CORS-01): curinga "*" nunca vale (fail-closed). Se aparecer na configuração, é ignorado;
+# se só sobrar ele, volta para a lista oficial acima. O aviso no log não mostra o valor configurado.
+if "*" in [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",")]:
+    _sem_curinga = [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",") if o.strip() and o.strip() != "*"]
+    ALLOWED_ORIGINS_RAW = ",".join(_sem_curinga) if _sem_curinga else DEFAULT_ALLOWED_ORIGINS
+    _log("WARN", "cors_wildcard_ignored", fallback_default=not _sem_curinga)
 
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
 
@@ -222,9 +255,8 @@ def _get_headers(event: Dict[str, Any]) -> Dict[str, str]:
 
 def _resolve_cors_origin(event: Optional[Dict[str, Any]] = None) -> Optional[str]:
     """Resolve a origem permitida para CORS, omitindo o cabeçalho para origens não autorizadas (F3.4)."""
-    if ALLOWED_ORIGINS_RAW == "*":
-        return "*"
-    allowed = [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",") if o.strip()]
+    # CORS-01 (v5.28.0): o curinga "*" nunca é devolvido, mesmo se a configuração mudar em tempo de execução.
+    allowed = [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",") if o.strip() and o.strip() != "*"]
     if not allowed:
         return None
     if not event:
