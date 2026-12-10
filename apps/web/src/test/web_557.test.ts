@@ -66,8 +66,8 @@ describe('WEB-557 página Sobre', () => {
     const bloco = about.slice(about.indexOf('const ROADMAP'), about.indexOf('export function AboutProjectPage'));
     const itens = [...bloco.matchAll(/items: \[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1].toLowerCase()));
     expect(itens.length).toBe(9);
-    const ci = itens.filter((i) => i.includes('(ci)'));
-    expect(ci.length).toBe(1);
+    // v5.68.0: o CI no GitHub e a recuperação automática de falhas já foram feitos (dez/2026)
+    expect(itens.filter((i) => i.includes('(ci)') || i.includes('recuperação automática'))).toEqual([]);
     expect(new Set(itens).size).toBe(itens.length);
     expect(bloco).not.toContain('Diagramas e decisões de arquitetura no repositório público');
   });

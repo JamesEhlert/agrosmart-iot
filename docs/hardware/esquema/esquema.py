@@ -110,7 +110,8 @@ def gerar_svg(d) -> str:
         return f'GPIO{g[nome]["gpio"]}'
 
     def val(ref):
-        return comp[ref]["valor"] + (" *" if comp[ref].get("confirmar") else "")
+        marca = " *" if comp[ref].get("confirmar") else (" †" if comp[ref].get("recomendado") else "")
+        return comp[ref]["valor"] + marca
 
     s = Desenho()
     s.add(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
@@ -189,7 +190,7 @@ def gerar_svg(d) -> str:
         s.texto(mx + 10, y + 4, sinal, 11.5, 600)
     wv = s.etiqueta(mx + mw - 96, sy + 62, "3V3", COR["3v3"])
     s.etiqueta(mx + mw - 96 + wv + 6, sy + 62, "GND", COR["gnd"])
-    s.texto(mx + mw - 14, sy + 100, f'C3 {val("C3")} + C4 {val("C4")}', 11.5, 600, ancora="end")
+    s.texto(mx + mw - 14, sy + 100, f'C3 {val("C3")} + C4 {val("C4")}', 11, 600, ancora="end")
     s.texto(mx + mw - 14, sy + 116, "entre VCC e GND, soldados no módulo", 11, 400, COR["suave"], "end")
     s.texto(mx + mw - 14, sy + 132, "(seguram a tensão na gravação)", 11, 400, COR["suave"], "end")
 
@@ -328,7 +329,7 @@ def gerar_svg(d) -> str:
              f'2. {n("PIN_VALVE")} fica em alta impedância no reset: o relé não pulsa no boot nem durante uma atualização.',
              "3. ADC1 (GPIO32 a GPIO36) funciona com o Wi-Fi ligado; por isso os sensores analógicos estão nele.",
              "4. Endereços I²C não podem repetir: o BMP280 é procurado em 0x76 e 0x77 na partida.",
-             "* Instalados na estação de referência; valor exato a confirmar."]
+             "† Recomendado, ainda não instalado na estação de referência."]
     for k, t in enumerate(notas):
         s.texto(nx + 14, ny + 22 + k * 17.5, t, 12 if k else 13, 700 if k == 0 else 400)
     s.add("</svg>")

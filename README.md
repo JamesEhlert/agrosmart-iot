@@ -34,7 +34,8 @@ It is built like production software: each claim below points to a test, a measu
 | Someone is told when the station goes silent | e-mail after 15 min without readings, and again when it is back | [Failure modes, FM-09](docs/operacao/modos-de-falha.md) |
 
 **Pick your path**
-- **1 minute:** the screenshots below, or open the [live project page](https://agrosmart-v5.web.app/sobre).
+- **1 minute:** the screenshots below, or open the [live project page](https://agrosmart-v5.web.app/sobre): an interactive
+  architecture map and a "what if…?" failure simulator, in Portuguese, no login needed.
 - **10 minutes:** eight [case studies](docs/estudos-de-caso.md) (problem → decision → measured result → proof)
   and the [architecture diagrams](docs/arquitetura/README.md). Both in Portuguese.
 - **30 minutes:** [run the tests yourself](#run-it-on-your-machine), then read the

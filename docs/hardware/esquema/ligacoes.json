@@ -1,44 +1,168 @@
 {
-  "versao": "1.0",
+  "versao": "1.1",
   "firmware_de_referencia": "5.31.0",
   "placa": "ESP32 DOIT DevKit V1",
   "gpio": {
-    "PIN_I2C_SDA": {"gpio": 21, "sinal": "SDA", "grupo": "i2c"},
-    "PIN_I2C_SCL": {"gpio": 22, "sinal": "SCL", "grupo": "i2c"},
-    "PIN_SPI_SCK": {"gpio": 18, "sinal": "SCK", "grupo": "spi"},
-    "PIN_SPI_MISO": {"gpio": 19, "sinal": "MISO", "grupo": "spi"},
-    "PIN_SPI_MOSI": {"gpio": 23, "sinal": "MOSI", "grupo": "spi"},
-    "SD_CS_PIN": {"gpio": 5, "sinal": "CS", "grupo": "spi"},
-    "PIN_SOLO": {"gpio": 34, "sinal": "AO", "grupo": "analogico", "modulo": "Sensor de umidade do solo"},
-    "PIN_CHUVA": {"gpio": 35, "sinal": "AO", "grupo": "analogico", "modulo": "Sensor de chuva"},
-    "PIN_UV": {"gpio": 32, "sinal": "AO", "grupo": "analogico", "modulo": "Sensor UV"},
-    "PIN_LUZ": {"gpio": 33, "sinal": "AO", "grupo": "analogico", "modulo": "Sensor de luz (LDR)"},
-    "PIN_BATTERY": {"gpio": 36, "sinal": "VP", "grupo": "opcional", "modulo": "Divisor da bateria"},
-    "PIN_VALVE": {"gpio": 26, "sinal": "IN1", "grupo": "digital", "modulo": "Módulo relé"},
-    "PIN_VALVE_STATUS_LED": {"gpio": 2, "sinal": "LED", "grupo": "digital", "modulo": "LED azul da DevKit"},
-    "PIN_BTN_DISPLAY": {"gpio": 27, "sinal": "BTN", "grupo": "digital", "modulo": "Botão do display"},
-    "PIN_BTN_IRRIGATION": {"gpio": 25, "sinal": "BTN", "grupo": "digital", "modulo": "Botão de irrigação"}
+    "PIN_I2C_SDA": {
+      "gpio": 21,
+      "sinal": "SDA",
+      "grupo": "i2c"
+    },
+    "PIN_I2C_SCL": {
+      "gpio": 22,
+      "sinal": "SCL",
+      "grupo": "i2c"
+    },
+    "PIN_SPI_SCK": {
+      "gpio": 18,
+      "sinal": "SCK",
+      "grupo": "spi"
+    },
+    "PIN_SPI_MISO": {
+      "gpio": 19,
+      "sinal": "MISO",
+      "grupo": "spi"
+    },
+    "PIN_SPI_MOSI": {
+      "gpio": 23,
+      "sinal": "MOSI",
+      "grupo": "spi"
+    },
+    "SD_CS_PIN": {
+      "gpio": 5,
+      "sinal": "CS",
+      "grupo": "spi"
+    },
+    "PIN_SOLO": {
+      "gpio": 34,
+      "sinal": "AO",
+      "grupo": "analogico",
+      "modulo": "Sensor de umidade do solo"
+    },
+    "PIN_CHUVA": {
+      "gpio": 35,
+      "sinal": "AO",
+      "grupo": "analogico",
+      "modulo": "Sensor de chuva"
+    },
+    "PIN_UV": {
+      "gpio": 32,
+      "sinal": "AO",
+      "grupo": "analogico",
+      "modulo": "Sensor UV"
+    },
+    "PIN_LUZ": {
+      "gpio": 33,
+      "sinal": "AO",
+      "grupo": "analogico",
+      "modulo": "Sensor de luz (LDR)"
+    },
+    "PIN_BATTERY": {
+      "gpio": 36,
+      "sinal": "VP",
+      "grupo": "opcional",
+      "modulo": "Divisor da bateria"
+    },
+    "PIN_VALVE": {
+      "gpio": 26,
+      "sinal": "IN1",
+      "grupo": "digital",
+      "modulo": "Módulo relé"
+    },
+    "PIN_VALVE_STATUS_LED": {
+      "gpio": 2,
+      "sinal": "LED",
+      "grupo": "digital",
+      "modulo": "LED azul da DevKit"
+    },
+    "PIN_BTN_DISPLAY": {
+      "gpio": 27,
+      "sinal": "BTN",
+      "grupo": "digital",
+      "modulo": "Botão do display"
+    },
+    "PIN_BTN_IRRIGATION": {
+      "gpio": 25,
+      "sinal": "BTN",
+      "grupo": "digital",
+      "modulo": "Botão de irrigação"
+    }
   },
   "i2c": {
-    "I2C_ADDR_RTC": {"endereco": "0x68", "modulo": "RTC DS3231"},
-    "I2C_ADDR_AHT": {"endereco": "0x38", "modulo": "AHT20 (temperatura e umidade)"},
-    "I2C_ADDR_BMP_A": {"endereco": "0x76", "modulo": "BMP280 (pressão), SDO no GND"},
-    "I2C_ADDR_BMP_B": {"endereco": "0x77", "modulo": "BMP280 (pressão), SDO no 3,3 V"},
-    "I2C_ADDR_OLED": {"endereco": "0x3C", "modulo": "OLED SSD1306 128×64"}
+    "I2C_ADDR_RTC": {
+      "endereco": "0x68",
+      "modulo": "RTC DS3231"
+    },
+    "I2C_ADDR_AHT": {
+      "endereco": "0x38",
+      "modulo": "AHT20 (temperatura e umidade)"
+    },
+    "I2C_ADDR_BMP_A": {
+      "endereco": "0x76",
+      "modulo": "BMP280 (pressão), SDO no GND"
+    },
+    "I2C_ADDR_BMP_B": {
+      "endereco": "0x77",
+      "modulo": "BMP280 (pressão), SDO no 3,3 V"
+    },
+    "I2C_ADDR_OLED": {
+      "endereco": "0x3C",
+      "modulo": "OLED SSD1306 128×64"
+    }
   },
   "componentes": {
-    "C1": {"valor": "470–1000 µF / 10 V", "onde": "entre 5 V e GND, perto do JD-VCC do relé"},
-    "C2": {"valor": "100 nF", "onde": "em paralelo com C1"},
-    "C3": {"valor": "100 µF", "onde": "entre VCC e GND do módulo microSD", "confirmar": true},
-    "C4": {"valor": "100 nF", "onde": "em paralelo com C3", "confirmar": true},
-    "C5": {"valor": "10–47 µF", "onde": "entre 3,3 V e GND, perto do conector dos sensores"},
-    "C6": {"valor": "100 nF", "onde": "em paralelo com C5"},
-    "R1": {"valor": "100 kΩ", "onde": "bateria → GPIO36 (opcional)"},
-    "R2": {"valor": "100 kΩ", "onde": "GPIO36 → GND (opcional)"},
-    "F1": {"valor": "0,5–1 A retardado", "onde": "fase da válvula"},
-    "RV1": {"valor": "varistor 275 V CA (S10K275)", "onde": "nos bornes da válvula"},
-    "DR": {"valor": "30 mA", "onde": "entrada da rede"},
-    "K1": {"valor": "JQC-3FF-S-Z, 10 A 250 V CA", "onde": "módulo relé 5 V optoacoplado, ativo em LOW"},
-    "FONTE": {"valor": "5 V 2 A", "onde": "USB-C ou borne de 5 V da placa de expansão"}
+    "C1": {
+      "valor": "470–1000 µF / 10 V",
+      "onde": "entre 5 V e GND, perto do JD-VCC do relé"
+    },
+    "C2": {
+      "valor": "100 nF",
+      "onde": "em paralelo com C1"
+    },
+    "C3": {
+      "valor": "1000 µF / 10 V eletrolítico",
+      "onde": "entre VCC e GND do módulo microSD (instalado em 09/12)"
+    },
+    "C4": {
+      "valor": "100 nF cerâmico",
+      "onde": "em paralelo com C3",
+      "recomendado": true
+    },
+    "C5": {
+      "valor": "10–47 µF",
+      "onde": "entre 3,3 V e GND, perto do conector dos sensores"
+    },
+    "C6": {
+      "valor": "100 nF",
+      "onde": "em paralelo com C5"
+    },
+    "R1": {
+      "valor": "100 kΩ",
+      "onde": "bateria → GPIO36 (opcional)"
+    },
+    "R2": {
+      "valor": "100 kΩ",
+      "onde": "GPIO36 → GND (opcional)"
+    },
+    "F1": {
+      "valor": "0,5–1 A retardado",
+      "onde": "fase da válvula"
+    },
+    "RV1": {
+      "valor": "varistor 275 V CA (S10K275)",
+      "onde": "nos bornes da válvula"
+    },
+    "DR": {
+      "valor": "30 mA",
+      "onde": "entrada da rede"
+    },
+    "K1": {
+      "valor": "JQC-3FF-S-Z, 10 A 250 V CA",
+      "onde": "módulo relé 5 V optoacoplado, ativo em LOW"
+    },
+    "FONTE": {
+      "valor": "5 V 2 A",
+      "onde": "USB-C ou borne de 5 V da placa de expansão"
+    }
   }
 }

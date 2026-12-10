@@ -3,8 +3,9 @@
  * ARQUIVO: src/pages/AboutProjectPage.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-24T21:30:00Z (UTC)
- * VERSÃO: v5.57.0 (TCC, resumo em 30 s, linha do tempo datada, números atualizados);
+ * DATA DE ATUALIZAÇÃO: 2026-12-09T23:00:00Z (UTC)
+ * VERSÃO: v5.68.0 (arquitetura interativa, "E se…?", documentação técnica, conteúdo de dez/2026);
+ *         v5.57.0 (TCC, resumo em 30 s, linha do tempo datada, números atualizados);
  *         v5.55.0 (sem App Check, desligado por decisão do titular); v5.41.0
  * PROPÓSITO: Página "Sobre o Projeto" (F1.4): o que é o AgroSmart, como funciona,
  *            arquitetura em 4 camadas, fluxos principais, segurança, robustez, hardware,
@@ -12,6 +13,11 @@
  *            Não publica identificadores internos (contas, ARNs, e-mails, UIDs, IPs,
  *            regras completas, limiares de alarme, nomes de chaves).
  * CHANGELOG:
+ * - v5.68.0: explorador interativo da arquitetura no lugar das 4 camadas estáticas; simulador
+ *   "E se…?" com as falhas da FMEA; seção "Documentação técnica" com os documentos do repositório;
+ *   "Provas e testes" com os números de dez/2026; 7 grandezas (pressão); linha do tempo de dez/2026;
+ *   próximos passos sem itens já feitos (CI, recuperação de falhas); robustez, segurança, hardware,
+ *   dados e tecnologias atualizados.
  * - v5.57.0: link para o TCC (página do acervo da biblioteca do IFSul, endereço estável);
  *   seção "Em 30 segundos"; linha do tempo com datas e marcos de nov–dez/2026; decisão de
  *   engenharia do caminho reserva da confirmação; número de testes conferido por teste
@@ -29,11 +35,7 @@ import { ReactNode } from 'react';
 import {
   Sprout,
   Cpu,
-  Cloud,
-  Flame,
-  MonitorSmartphone,
   ArrowRight,
-  ArrowDown,
   ShieldCheck,
   Zap,
   Database,
@@ -65,12 +67,18 @@ import {
   Github,
   GraduationCap,
   Gauge,
+  BookOpen,
+  Siren,
+  Compass,
 } from 'lucide-react';
 import { AgroColors } from '../shared/theme/agroColors';
 import { FlowLanesDiagram } from '../features/about/FlowLanesDiagram';
 import { CommandTimeline } from '../features/about/CommandTimeline';
 import { DefenseLayersDiagram } from '../features/about/DefenseLayersDiagram';
 import { AuthorContact } from '../features/about/AuthorContact';
+import { ArchitectureExplorer } from '../features/about/ArchitectureExplorer';
+import { FailureScenarios } from '../features/about/FailureScenarios';
+import { ENGINEERING_DOCS, REPO_URL, repoDoc } from '../features/about/engineeringDocs';
 
 /** v5.57.0: TCC (2024) — página do acervo da biblioteca do IFSul (endereço estável; o link
  *  direto do PDF é um token longo que pode mudar se o sistema da biblioteca for atualizado). */
@@ -82,22 +90,24 @@ export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação 
  * O teste WEB-557 falha se ele passar do total real ou ficar mais de 10% abaixo — assim o
  * número não envelhece em silêncio (a página dizia 270 com 367 testes).
  */
-export const SITE_TESTS_FLOOR = 425;  // v5.65.0: 431 testes (piso honesto, até 10% abaixo)
+export const SITE_TESTS_FLOOR = 460;  // v5.68.0: 467 testes (piso honesto, até 10% abaixo)
 
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },
   { id: 'resumo', label: 'Em 30 segundos' },
   { id: 'como', label: 'Como funciona' },
-  { id: 'arquitetura', label: 'Arquitetura' },
+  { id: 'arquitetura', label: 'Arquitetura interativa' },
   { id: 'diagrama', label: 'Fluxos animados' },
   { id: 'comando', label: 'Um comando' },
   { id: 'fluxos', label: 'Fluxos' },
   { id: 'seguranca', label: 'Segurança' },
+  { id: 'falhas', label: 'E se…?' },
   { id: 'robustez', label: 'Robustez' },
   { id: 'hardware', label: 'Hardware' },
   { id: 'dados', label: 'Dados' },
   { id: 'decisoes', label: 'Decisões de engenharia' },
-  { id: 'testes', label: 'Como foi testado' },
+  { id: 'testes', label: 'Provas e testes' },
+  { id: 'docs', label: 'Documentação técnica' },
   { id: 'historia', label: 'Linha do tempo' },
   { id: 'stack', label: 'Tecnologias' },
   { id: 'roadmap', label: 'Próximos passos' },
@@ -131,41 +141,10 @@ function Bullet({ children }: { children: ReactNode }) {
 
 /** v5.57.0: o essencial para quem tem pouco tempo (recrutador): fatos, sem jargão. */
 const SUMMARY: ReadonlyArray<{ title: string; text: string }> = [
-  { title: 'Hardware de verdade', text: 'Uma estação ESP32 mede 6 grandezas e abre uma válvula real; do clique à confirmação na tela leva cerca de 1,3 s.' },
+  { title: 'Hardware de verdade', text: 'Uma estação ESP32 mede 7 grandezas e abre uma válvula real; do clique à confirmação na tela leva cerca de 1,3 s.' },
   { title: 'Segurança em camadas', text: 'O servidor confere a posse da estação em toda chamada, o firmware é assinado e o convidado fica isolado e com prazo.' },
   { title: 'Feito para falhar bem', text: 'Sem internet, nada se perde; a válvula fecha sozinha no prazo; comandos repetidos não regam duas vezes.' },
-  { title: 'Engenharia rastreável', text: `Mais de ${SITE_TESTS_FLOOR} testes automáticos no site, versões com histórico de mudanças e incidentes investigados com registros.` },
-];
-
-const LAYERS: ReadonlyArray<{ title: string; subtitle: string; icon: ReactNode; tone: string; items: string[] }> = [
-  {
-    title: 'Estação ESP32',
-    subtitle: 'Campo / bancada',
-    icon: <Cpu className="w-5 h-5" />,
-    tone: 'from-brand to-brand-strong',
-    items: ['6 medições + válvula', 'FreeRTOS com tarefas separadas', 'Fila no cartão SD (offline)', 'OTA assinado com rollback'],
-  },
-  {
-    title: 'Nuvem AWS',
-    subtitle: 'Processamento',
-    icon: <Cloud className="w-5 h-5" />,
-    tone: 'from-[#F57C00] to-[#E65100]',
-    items: ['IoT Core (MQTT com certificado)', 'API Gateway + autorizador (Node.js)', '5 funções Lambda (Python)', 'DynamoDB, S3, Scheduler'],
-  },
-  {
-    title: 'Firebase',
-    subtitle: 'Identidade e tempo real',
-    icon: <Flame className="w-5 h-5" />,
-    tone: 'from-[#FFA000] to-[#FF6F00]',
-    items: ['Login Google (titular)', 'Passe temporário (convidados)', 'Firestore com regras testadas', 'Hosting com CSP'],
-  },
-  {
-    title: 'Aplicação web',
-    subtitle: 'Você está aqui',
-    icon: <MonitorSmartphone className="w-5 h-5" />,
-    tone: 'from-[#1976D2] to-[#0D47A1]',
-    items: ['React + TypeScript', 'Atualização em tempo real', 'Gráficos e exportação', 'Funciona no celular'],
-  },
+  { title: 'Engenharia rastreável', text: `Mais de ${SITE_TESTS_FLOOR} testes no site e 10 verificações automáticas no GitHub a cada mudança; cada versão publicada com notas e assinatura.` },
 ];
 
 const FLOWS: ReadonlyArray<{ title: string; icon: ReactNode; steps: string[]; note: string }> = [
@@ -283,17 +262,18 @@ const STACK: ReadonlyArray<{ group: string; items: string[] }> = [
   { group: 'Firmware', items: ['ESP32', 'C++ / Arduino', 'FreeRTOS', 'PlatformIO', 'MQTT + TLS mútuo', 'NVS', 'microSD'] },
   { group: 'Nuvem', items: ['AWS IoT Core', 'API Gateway', 'Lambda (Python e Node.js)', 'DynamoDB', 'S3', 'EventBridge Scheduler', 'SSM Parameter Store', 'CloudWatch', 'CloudTrail'] },
   { group: 'Firebase', items: ['Authentication', 'Cloud Firestore', 'Hosting'] },
-  { group: 'Web', items: ['React 18', 'TypeScript', 'Vite', 'Tailwind CSS', 'TanStack Query', 'Apache ECharts', 'Zod', 'Vitest'] },
+  { group: 'Web', items: ['React 18', 'TypeScript', 'Vite', 'Tailwind CSS', 'TanStack Query', 'Apache ECharts', 'Zod'] },
+  { group: 'Qualidade', items: ['GitHub Actions', 'Vitest', 'pytest', 'testes do firmware no PC', 'AddressSanitizer', 'gitleaks', 'CodeQL', 'OpenSSF Scorecard', 'Sigstore'] },
 ];
 
 const TEST_STATS: ReadonlyArray<{ value: string; label: string; text: string }> = [
-  { value: `${SITE_TESTS_FLOOR}+`, label: 'testes automáticos do site', text: 'Regras de tela, confirmação da válvula, agendas, CSV e proteções, rodados a cada versão.' },
-  { value: '51', label: 'testes das regras do banco', text: 'Titular, convidado, intruso e anônimo, no emulador do Firestore, antes de publicar.' },
-  { value: '12/12', label: 'testes de injeção MQTT', text: 'Comandos forjados, repetidos e acima do limite: todos tratados como esperado.' },
-  { value: '0', label: 'leituras perdidas', text: 'Internet desligada por 7 minutos: a fila no cartão SD reenviou tudo, sem duplicar.' },
+  { value: '1.528/1.528', label: 'leituras em 12,3 h sem internet', text: 'Roteador desligado por meio dia, com 2 reinícios no meio: nada perdido, nada repetido.' },
+  { value: `${SITE_TESTS_FLOOR}+`, label: 'testes automáticos do site', text: 'Regras de tela, confirmação da válvula, agendas, CSV e proteções, a cada versão.' },
+  { value: '180+', label: 'testes das funções da nuvem', text: 'Unidade e caracterização: o comportamento conferido antes e depois de cada refatoração.' },
+  { value: '51', label: 'testes das regras do banco', text: 'Titular, convidado, intruso e anônimo, no emulador do Firestore.' },
+  { value: '10', label: 'verificações a cada mudança', text: 'No GitHub: site, firmware (inclusive com detectores de erro de memória), nuvem, regras, segredos e documentação.' },
   { value: '3/3', label: 'ataques ao OTA recusados', text: 'Firmware adulterado, assinatura errada e versão antiga: a placa recusa.' },
-  { value: '49', label: 'comandos de ponta a ponta', text: 'Robô de teste ligando e desligando a válvula, com 0 erros nas funções da nuvem.' },
-  { value: '0', label: 'vulnerabilidades conhecidas', text: 'Dependências Python auditadas; segredos conferidos antes de cada commit.' },
+  { value: '0', label: 'alertas de vulnerabilidade', text: 'Dependências vigiadas pelo GitHub; cada alerta analisado e corrigido no mesmo dia.' },
   { value: '1,2–1,5 s', label: 'do clique à confirmação', text: 'Medido do navegador até a tela, passando pela estação e pela nuvem.' },
 ];
 
@@ -316,6 +296,11 @@ const MILESTONES: ReadonlyArray<{ when: string; title: string; text: string; lin
   { when: 'nov/2026', title: 'Agendas no horário de cada estação', text: 'Fuso por estação, busca de cidade e previsão de chuva com um só salvar, testados de ponta a ponta em três fusos.' },
   { when: 'dez/2026', title: 'Experiência do convidado', text: 'Faixa com o tempo restante, tour de 3 passos, código fácil de digitar e tela de despedida.' },
   { when: 'dez/2026', title: 'Confirmação que resiste a rede bloqueada', text: 'Incidente real investigado com os registros da nuvem e do navegador; a tela ganhou um segundo caminho de confirmação.' },
+  { when: 'dez/2026', title: 'Sensor de pressão e aviso de chuva provável', text: 'AHT20 e BMP280: a queda da pressão em 3 h, cruzada com a previsão, avisa chuva; dois termômetros revelam sensor travado.' },
+  { when: 'dez/2026', title: 'Repositório reproduzível com CI', text: 'Qualquer pessoa clona e roda os testes; 10 verificações automáticas no GitHub e nota de segurança do OpenSSF Scorecard.' },
+  { when: 'dez/2026', title: 'Documentação de engenharia', text: 'Arquitetura arc42, modelo de ameaças, análise de modos de falha, 10 decisões registradas e esquema elétrico conferido contra o firmware.' },
+  { when: 'dez/2026', title: 'Refatoração em produção com prova', text: 'A função de comandos virou módulos sem mudar nenhum teste de comportamento, com versão imutável e volta automática no deploy.' },
+  { when: 'dez/2026', title: 'Operação: alertas e versões assinadas', text: 'E-mail quando a estação passa 15 min calada e quando volta; cada versão publicada com notas e proveniência assinada.' },
 ];
 
 const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; items: string[] }> = [
@@ -323,19 +308,19 @@ const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; ite
     title: 'Agora',
     icon: <Hourglass className="w-4 h-4 text-brand" />,
     tone: 'border-[#A5D6A7] bg-brand-tint/50',
-    items: ['Instalação da estação no jardim', 'Testes automáticos a cada envio ao GitHub (CI)', 'Gráficos e leituras mais leves no celular'],
+    items: ['Instalação da estação no jardim', 'Fotos e vídeo da estação montada', 'Estudo com dados reais: pressão do ar e chuva'],
   },
   {
     title: 'Próximo',
     icon: <Rocket className="w-4 h-4 text-info" />,
     tone: 'border-info-soft bg-info-tint/50',
-    items: ['Firmware com recuperação automática de falhas', 'Gráficos de meses e anos com resumos por hora e por dia', 'Instalar o site como aplicativo no celular (PWA)'],
+    items: ['Gráficos de meses e anos com resumos por hora e por dia', 'Instalar o site como aplicativo no celular (PWA)', 'Teste automático de ponta a ponta do convidado'],
   },
   {
     title: 'Futuro',
     icon: <Telescope className="w-4 h-4 text-[#7B1FA2]" />,
     tone: 'border-[#E1BEE7] bg-[#F3E5F5]/50',
-    items: ['Versão 6: nova arquitetura com mais autonomia local', 'Engenharia de dados em camadas (bronze, prata e ouro) e painéis de BI', 'Indicadores de água economizada e regas evitadas'],
+    items: ['Versão 6: sensor de vazão para confirmar que a água saiu', 'Engenharia de dados em camadas (bronze, prata e ouro) e painéis de BI', 'Indicadores de água economizada e regas evitadas'],
   },
 ];
 
@@ -416,7 +401,7 @@ export function AboutProjectPage() {
       <Section id="como" title="Como funciona em 1 minuto" icon={<Zap className="w-4 h-4" />}>
         <ol className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            ['Mede', 'A estação faz as 6 medições periodicamente e envia à nuvem por um canal criptografado.'],
+            ['Mede', 'A estação faz as 7 medições a cada 30 s e envia à nuvem por um canal criptografado.'],
             ['Decide', 'Na hora de uma agenda, a nuvem confere chuva, previsão e umidade do solo antes de regar.'],
             ['Age', 'A válvula abre por um tempo definido, com limite de segurança na própria placa.'],
             ['Confirma', 'A estação confirma cada ação; o site mostra o resultado e guarda tudo na auditoria.'],
@@ -430,39 +415,11 @@ export function AboutProjectPage() {
         </ol>
       </Section>
 
-      <Section id="arquitetura" title="Arquitetura em 4 camadas" icon={<Layers className="w-4 h-4" />}>
-        <div className="flex flex-col lg:flex-row items-stretch gap-2">
-          {LAYERS.map((l, i) => (
-            <div key={l.title} className="flex flex-col lg:flex-row items-center gap-2 flex-1">
-              <div className="w-full flex-1 rounded-2xl border border-line overflow-hidden bg-surface">
-                <div className={`bg-gradient-to-br ${l.tone} text-white px-4 py-3 flex items-center gap-2.5`}>
-                  {l.icon}
-                  <div>
-                    <p className="text-sm font-extrabold leading-tight">{l.title}</p>
-                    <p className="text-xs text-white/85">{l.subtitle}</p>
-                  </div>
-                </div>
-                <ul className="p-3 space-y-1.5">
-                  {l.items.map((it) => (
-                    <li key={it} className="text-xs text-ink-soft flex items-start gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-brand mt-1.5 shrink-0" />
-                      {it}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              {i < LAYERS.length - 1 && (
-                <span className="text-[#78909C] shrink-0" aria-hidden="true">
-                  <ArrowRight className="w-5 h-5 hidden lg:block" />
-                  <ArrowDown className="w-5 h-5 lg:hidden" />
-                </span>
-              )}
-            </div>
-          ))}
-        </div>
+      <Section id="arquitetura" title="Arquitetura interativa" icon={<Compass className="w-4 h-4" />}>
+        <ArchitectureExplorer />
         <p className="text-xs text-ink-muted leading-relaxed">
           A estação só conversa com a AWS (MQTT com certificado próprio). O site usa o Firebase para login e dados em tempo real, e chama a
-          API da AWS para comandos e telemetria. Cada função na nuvem tem permissões mínimas, só para o que precisa fazer.
+          API da AWS para comandos e leituras. Cada função na nuvem tem permissões mínimas, só para o que precisa fazer.
         </p>
       </Section>
 
@@ -517,7 +474,17 @@ export function AboutProjectPage() {
           <Bullet>Verificação de segredos antes de cada commit e dependências sem vulnerabilidades conhecidas.</Bullet>
           <Bullet>Alertas de segurança protegidos contra exclusão por 30 dias; ninguém edita a auditoria.</Bullet>
           <Bullet>Exportação CSV protegida contra “CSV injection” (fórmulas maliciosas no Excel).</Bullet>
+          <Bullet>O endereço IP de quem resgata um passe só é guardado como impressão com chave secreta (LGPD).</Bullet>
+          <Bullet>Código público gerado por um exportador que barra segredos; cada versão publicada com proveniência assinada.</Bullet>
         </ul>
+      </Section>
+
+      <Section id="falhas" title="E se…? Falhas e como o sistema reage" icon={<Siren className="w-4 h-4" />}>
+        <p className="text-xs text-ink-muted leading-relaxed">
+          Escolha o que pode dar errado e veja, passo a passo, o que cada parte faz sozinha e em que estado tudo termina. Os cenários vêm da
+          análise de modos de falha do projeto; cada um aponta a prova.
+        </p>
+        <FailureScenarios />
       </Section>
 
       <Section id="robustez" title="Robustez da estação" icon={<HardDrive className="w-4 h-4" />}>
@@ -528,6 +495,10 @@ export function AboutProjectPage() {
           <Bullet>Proteção contra comandos repetidos ou em rajada, com prioridade para o “desligar”.</Bullet>
           <Bullet>Comando antigo que chega depois da queda de rede é descartado, sem abrir a válvula.</Bullet>
           <Bullet>Watchdog, observação de 90 s após atualização e volta automática para a versão anterior.</Bullet>
+          <Bullet>Sem internet, as leituras esperam no cartão SD: em 12,3 h fora do ar chegaram 1.528 de 1.528, sem repetir.</Bullet>
+          <Bullet>Atualização em “boot limpo”: a placa reinicia antes de baixar, para ter memória contínua de sobra.</Bullet>
+          <Bullet>Sensores vigiados por canal: umidade travada ou termômetros discordando viram aviso.</Bullet>
+          <Bullet>Estação 15 min sem mandar leituras: e-mail de alerta, e outro quando ela volta.</Bullet>
         </ul>
       </Section>
 
@@ -544,10 +515,19 @@ export function AboutProjectPage() {
           ))}
         </div>
         <p className="text-xs text-ink-muted leading-relaxed">
-          Também: display OLED, cartão microSD para a fila offline e LED de estado. O projeto elétrico de campo separa a alimentação do relé
-          da placa e inclui proteção para a válvula de 220 V (dispositivo DR e supressão de surtos). Hoje a estação está em bancada; a
-          instalação no jardim é um dos próximos passos.
+          Também: display OLED, relógio com bateria, cartão microSD para a fila offline, dois botões físicos e LED de estado. O projeto
+          elétrico separa a alimentação do relé da placa e inclui proteção para a válvula de 220 V (dispositivo DR, fusível e varistor).
+          Hoje a estação está em bancada; a instalação no jardim é um dos próximos passos.
         </p>
+        <a
+          href={repoDoc('docs/hardware/esquema-eletrico.svg')}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:text-brand-strong underline underline-offset-2"
+        >
+          <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+          Ver o esquema elétrico (conferido automaticamente contra a pinagem do firmware)
+        </a>
       </Section>
 
       <Section id="dados" title="Onde os dados ficam" icon={<Database className="w-4 h-4" />}>
@@ -572,7 +552,7 @@ export function AboutProjectPage() {
               <span className="px-2 py-0.5 rounded-md bg-[#3949AB] text-white font-bold text-[11px] h-fit">CHAVE</span>
               <span className="text-ink-soft"><strong>estação</strong> + <strong>data/hora</strong> (consulta por período é rápida)</span>
               <span className="px-2 py-0.5 rounded-md bg-[#7986CB] text-white font-bold text-[11px] h-fit">DADOS</span>
-              <span className="text-ink-soft">solo, ar, luz, UV, chuva, válvula, sinal Wi-Fi, memória, firmware</span>
+              <span className="text-ink-soft">solo, ar, pressão, luz, UV, chuva, válvula, sinal Wi-Fi, memória, firmware</span>
               <span className="px-2 py-0.5 rounded-md bg-[#9FA8DA] text-white font-bold text-[11px] h-fit">PRÓXIMO</span>
               <span className="text-ink-soft">resumos por hora e por dia para gráficos de meses e anos</span>
             </div>
@@ -595,7 +575,7 @@ export function AboutProjectPage() {
         </div>
       </Section>
 
-      <Section id="testes" title="Como foi testado" icon={<FlaskConical className="w-4 h-4" />}>
+      <Section id="testes" title="Provas e testes" icon={<FlaskConical className="w-4 h-4" />}>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {TEST_STATS.map((s) => (
             <div key={s.label} className="rounded-xl bg-subtle border border-line p-3.5">
@@ -605,6 +585,40 @@ export function AboutProjectPage() {
             </div>
           ))}
         </div>
+      </Section>
+
+      <Section id="docs" title="Documentação técnica" icon={<BookOpen className="w-4 h-4" />}>
+        <p className="text-xs text-ink-muted leading-relaxed">
+          Para quem quer ir fundo: a documentação de engenharia mora no repositório público, versionada junto com o código e conferida
+          pelo CI.
+        </p>
+        <ul className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3" data-testid="engineering-docs">
+          {ENGINEERING_DOCS.map((d) => (
+            <li key={d.path}>
+              <a
+                href={repoDoc(d.path)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block h-full rounded-xl border border-line bg-subtle p-4 hover:border-brand hover:bg-brand-tint/40 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              >
+                <span className="flex items-center gap-1.5 text-sm font-extrabold text-ink">
+                  <BookOpen className="w-4 h-4 text-brand shrink-0" aria-hidden="true" />
+                  {d.title}
+                </span>
+                <span className="block text-xs text-ink-muted mt-1 leading-relaxed">{d.text}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+        <a
+          href={`${REPO_URL}/releases`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:text-brand-strong underline underline-offset-2"
+        >
+          <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+          Todas as versões, com notas e proveniência assinada
+        </a>
       </Section>
 
       <Section id="historia" title="Linha do tempo do projeto" icon={<History className="w-4 h-4" />}>

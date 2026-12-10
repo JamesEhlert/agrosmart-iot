@@ -68,7 +68,7 @@ flowchart LR
 | Fonte 5 V 2 A certificada (protótipo: carregador USB-C de marca; campo: fonte para trilho DIN, ex.: Mean Well HDR-15-5) | Toda a lógica e a bobina do relé |
 | Capacitor 470–1000 µF/10 V + 100 nF perto do JD-VCC | Segura a tensão quando a bobina liga |
 | Capacitor 10–47 µF + 100 nF perto do conector dos sensores | Referência estável para o ADC |
-| Capacitor 100 µF + 100 nF nos pinos VCC e GND do módulo microSD | Segura a tensão do cartão na gravação (o módulo não tem regulador próprio no 3,3 V). Instalado na estação de referência; valor exato a confirmar |
+| Capacitor eletrolítico 1000 µF / 10 V nos pinos VCC e GND do módulo microSD, com a faixa (negativo) no GND (+ 100 nF cerâmico em paralelo, recomendado) | Segura a tensão do cartão nos picos de corrente da gravação (o módulo não tem regulador próprio no 3,3 V). O de 1000 µF está instalado na estação de referência; o de 100 nF ainda não |
 | Disjuntor DR/IDR 30 mA | Proteção de pessoas (água + 220 V) |
 | Fusível retardado 0,5–1 A na fase da válvula | Curto na válvula ou no cabo |
 | Varistor 275 V CA (S10K275 / 10D431K) nos bornes da válvula | Picos ao desligar a bobina |
@@ -121,8 +121,9 @@ python3 docs/hardware/esquema/esquema.py gerar       # regrava o SVG depois de e
 ```
 
 É um esquema **de ligação entre módulos** (a estação é montada com plaquinhas prontas), não o
-esquema interno de cada plaquinha. Os itens marcados com `*` estão instalados na estação de
-referência, mas o valor exato ainda precisa ser confirmado.
+esquema interno de cada plaquinha. Itens marcados com `†` são recomendados e ainda não estão
+instalados na estação de referência. O esquema descreve a bancada de hoje; a instalação no jardim
+vai trazer ajustes, e o desenho muda junto (pelo `ligacoes.json`).
 
 ### Módulo relé (4 canais, optoacoplado, jumper JD-VCC)
 

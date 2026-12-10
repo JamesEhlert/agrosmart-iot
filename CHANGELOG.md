@@ -18,6 +18,37 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.68.0] — 2026-12-09
+
+### Added
+- **Interactive architecture map** on the project page (`/sobre`, no login): eleven parts of the system
+  grouped by where they run. Choosing one shows what it does, its technology, its safeguards, one measured
+  or tested fact and the document that explains it; the parts it talks to are marked and clickable, so a
+  visitor can follow the data. Keyboard: Tab and the arrow keys. On narrow screens the page scrolls to the
+  detail card.
+- **"What if…?" failure simulator** (Portuguese, "E se…?"): six situations taken from the failure-mode
+  analysis (internet down with the valve open, power loss, a repeated command, rain, a tampered firmware,
+  an abusive guest). The steps appear one by one, each marked with who acts (station, cloud, site, person),
+  and end in the final state and the evidence. Animations stop with the system's "reduce motion" setting.
+- **"Technical documentation"** section linking the case studies, arc42, threat model, FMEA, wiring
+  schematic, business rules, API contracts, ADRs and privacy notes.
+
+### Changed
+- Content brought up to December 2026: 7 measurements (barometric pressure), "Proofs and tests" with the
+  12.3-hour offline result, 180+ cloud-function tests and the 10 CI checks; timeline with the pressure
+  sensor, the reproducible repository, the engineering documentation, the refactoring in production and the
+  offline alert; next steps without items already done; robustness, security, hardware, data and stack.
+
+### Tests
+- 13 new tests (468 in the web app). They check that every architecture link is two-way, that every
+  documentation link points to a file that exists in this repository, and that the numbers in the
+  scenarios match the business rules (3 minutes offline, 70 % rain forecast, 200 ms rain sampling, guest
+  limits). Initial bundle unchanged (281.3 KB gzip); the page chunk is 19.3 KB.
+
+### Hardware documentation
+- Wiring schematic 1.1: the microSD module has a 1000 µF / 10 V electrolytic capacitor (installed); a
+  100 nF ceramic in parallel is recommended.
+
 ## [repo 1.10.0] — 2026-12-09
 
 ### Added

@@ -9,7 +9,7 @@ parte tem a sua própria versão**, e uma mudança só aumenta a versão da part
 | Componente | Versão no ar (2026-12-09) | Tag | Onde a versão está no código |
 |---|---|---|---|
 | Firmware da estação | 5.31.0 | `fw-vX.Y.Z` | `FW_VERSION` em [`platformio.ini`](../firmware/station/platformio.ini) (valor de reserva em [`app_config.h`](../firmware/station/include/config/app_config.h)) |
-| Site (painel web) | 5.67.1 | `web-vX.Y.Z` | `version` em [`apps/web/package.json`](../apps/web/package.json); o build injeta como `__APP_VERSION__` |
+| Site (painel web) | 5.68.0 | `web-vX.Y.Z` | `version` em [`apps/web/package.json`](../apps/web/package.json); o build injeta como `__APP_VERSION__` |
 | Comandos (Lambda SendCommand) | 5.43.0 | `cmd-vX.Y.Z` | cabeçalho `VERSAO:` e campo `fw_backend` da resposta, em [`AgroSmart_V5_SendCommand.py`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) (módulos em [`sendcommand/`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/sendcommand/README.md)) |
 | Confirmações (Lambda AckToFirestore) | 5.34.0 | `ack-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_V5_AckToFirestore.py`](../cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFirestore.py) |
 | Agendador (Lambda Scheduler_Logic) | 5.30.0 | `sched-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_Scheduler_Logic.py`](../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
