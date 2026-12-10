@@ -1,6 +1,6 @@
 # Arquitetura do AgroSmart V5 (arc42)
 
-**Versão:** 1.0 · **Data:** 2026-12-09 · **Versões descritas:** firmware 5.31.0, site 5.67.1, Comandos 5.43.0
+**Versão:** 1.0 · **Data:** 2026-12-09 · **Versões descritas:** firmware 5.31.0, site 5.68.0, Comandos 5.43.0
 (as demais estão na [política de versões](../versionamento.md)).
 
 Este documento segue o modelo **arc42**: 12 seções que respondem, em ordem, o que o sistema precisa

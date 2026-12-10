@@ -18,6 +18,32 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.12.0] — 2026-12-10
+
+### Added
+- **Business-rule tests for the cloud functions** (73 new pytest cases, `cloud/aws/tests/caracterizacao/`):
+  - `test_regras_sendcommand.py` proves RN-001, RN-002, RN-004, RN-005, RN-006 and RN-008 through the real
+    handler with the in-memory Firestore and a captured MQTT publish: unknown actions (400, nothing
+    published), the 1–900 s duration and its ceiling even with a larger environment value, the 120 s
+    validity, a busy valve (open or still pending) answered with 409 and who holds it, a stale lock that
+    expires, "OFF is always accepted", the 6-in-a-row burst guard with its 30 s refill and `Retry-After`,
+    and "valve on" during a firmware update.
+  - `test_regras_agendador.py` proves RN-009, RN-022, RN-023, RN-025, RN-032 and RN-062: each reason a
+    schedule is skipped (and its history entry), the order of the decision chain, the telemetry age formula
+    and the fail-closed cases (old, 61 s in the future, missing or text rain flag, missing soil-fault flag,
+    moisture out of range), at most 50 schedules per run and the time budget, Open-Meteo retries and cache,
+    and which commands become "unconfirmed".
+  - Every rule was also checked the other way round: 14 deliberate code breaks, 14 caught. The telemetry
+    tests run on a frozen clock (an early version passed or failed depending on runner speed; found by
+    running the suite 15 times).
+- Business-rule table: 12 gaps closed; 7 remain (6 firmware rules and RN-026, not yet enforced on the
+  server), plus the firmware half of RN-002, RN-004 and RN-006.
+
+### Fixed
+- Out-of-date numbers: web tests (455 / ~450 → 468 at web 5.68.0, "460+" in the READMEs), the arc42 header
+  (site 5.67.1 → 5.68.0) and threat-model entry P-09, which said the App Check code was "still ready": the web
+  app removed it in 5.59.0, so turning it back on means re-implementing it.
+
 ## [repo 1.11.0] — 2026-12-10
 
 ### Added

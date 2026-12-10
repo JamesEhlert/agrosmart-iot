@@ -105,7 +105,7 @@ flowchart LR
 | Access control | Device ownership checked on the server for every route (no IDOR); per-user and per-station rate limits; 51 Firestore rules tests in the emulator; guest passes expire and can be revoked |
 | Device identity | One X.509 certificate per station, MQTT over mutual TLS, per-thing topics and policies |
 | Sensor health | Per-channel fault detection: humidity frozen while temperature moves, and the two independent thermometers (AHT20 vs BMP280) drifting apart |
-| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, ~450 automated tests |
+| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 460+ automated tests |
 
 ## Measured results
 | Metric | Value |

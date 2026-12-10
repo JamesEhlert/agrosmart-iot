@@ -53,6 +53,12 @@ production build fails if the initial JavaScript exceeds 300 KB gzip or any page
 - **Lambdas** are loaded straight from their source files with fake `firebase_admin`, `boto3` and IoT
   clients. Suites cover per-user and per-station rate limits, OTA command robustness, the station
   presence handler and the display-button burst ACK.
+- **Business-rule tests** (`cloud/aws/tests/caracterizacao/test_regras_sendcommand.py` and
+  `test_regras_agendador.py`, 73 tests, pytest) prove one rule each, named after it (`test_rn005_...`):
+  allowed actions, 1–900 s duration, 120 s validity, busy valve and "OFF is always accepted", per-station
+  burst guard, OTA lock, the scheduler's decision chain and its order, fail-closed telemetry, the per-run
+  limits, Open-Meteo outages and the unconfirmed-command sweep. Each was checked against deliberately broken
+  code (14 of 14 mutations caught) and against a frozen clock, so no test depends on how fast the runner is.
 - **Characterization tests** (`cloud/aws/tests/caracterizacao/`, 93 tests plus 35 guard tests for the module split, pytest) pin down what the
   command function and the scheduler do today, before they are split into modules: command
   authorship and reserved prefixes, guest-pass claim and lockout, guest limits at their exact

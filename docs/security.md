@@ -62,7 +62,7 @@ The first Scorecard run (2026-12-09, repo 1.4.0) gave **4.7/10**. What moved sin
 | OTA tampering (bad signature, modified image, old version) | 3/3 rejected |
 | 12.3-hour network outage (audited by sequence number in DynamoDB) | 1,528/1,528 readings delivered, 0 lost, 0 duplicated |
 | 7-minute outage with a command sent meanwhile | stale command not executed |
-| Web app automated tests | 455 passing (web 5.67.1) |
+| Web app automated tests | 468 passing (web 5.68.0) |
 | Rate limits (SendCommand 5.40.0) | 7th display change in the same minute refused with HTTP 429, nothing published to the station |
 
 Found a problem? See [SECURITY.md](../SECURITY.md).

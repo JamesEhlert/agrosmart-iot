@@ -202,7 +202,7 @@ flowchart LR
 | P-08 | Chaves de contas de serviço de longa duração | ⚠️ aceito por ora | O Firebase Admin SDK fora do Google exige credencial; estão como SecureString com leitura mínima | Federação de identidade (sem chave) numa versão futura |
 | P-10 | Erros das regras do IoT iam para um log sem alarme | ✅ resolvido em 2026-12-09 | Os 5 alarmes de erro por função viraram 1 alarme da soma de erros de todas as Lambdas (que passou a cobrir também o autorizador); a vaga foi para o alarme das regras do IoT. Total: 7 de 10 alarmes gratuitos | — |
 | P-11 | Certificado da estação vale até 2049 | ⚠️ aceito | Validade longa é o padrão dos certificados emitidos pelo AWS IoT; a proteção real é poder **revogar** e trocar. Procedimento escrito: [RB-07](../operacao/runbooks/rb-07-troca-de-certificado.md) (chave gerada no PC, troca com volta automática pela OTA) | Ensaiar o RB-07 uma vez |
-| P-09 | App Check desligado | ⚠️ aceito | Ligado, ele bloqueava avaliadores com VPN ou bloqueadores; o código continua pronto | Religar se surgir abuso automatizado |
+| P-09 | App Check desligado | ⚠️ aceito | Ligado, ele bloqueava avaliadores com VPN ou bloqueadores. O site **removeu** o App Check na 5.59.0, então religar exige reimplementar no site; na função de comandos resta só o modo `log`, que sai junto com a limpeza das rotas antigas do passe (SC-05) | Reimplementar se surgir abuso automatizado |
 
 ## 7. Como este documento é mantido
 
