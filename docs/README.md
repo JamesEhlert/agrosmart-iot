@@ -22,6 +22,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | Documento | Conteúdo |
 |---|---|
 | [Arquitetura (arc42)](arquitetura/README.md) | Metas, restrições, contexto e contêineres (C4), fluxos, implantação, conceitos transversais, cenários de qualidade, riscos e dívida técnica |
+| [Função de comandos](arquitetura/funcao-de-comandos.md) | Como a Lambda principal foi dividida em módulos, o caminho de um LIGAR, os testes e o que falta |
 | [Architecture (English summary)](architecture.md) | Os três fluxos principais, em inglês |
 | [ADRs](adr/README.md) | 10 decisões, com contexto e consequências |
 | [Segurança: visão geral](security.md) | Controles, cadeia de suprimentos, Scorecard (inglês) |

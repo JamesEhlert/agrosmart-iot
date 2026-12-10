@@ -1,5 +1,8 @@
 # `sendcommand/` — módulos da Lambda SendCommand
 
+> Visão geral com diagramas (mapa dos módulos, caminho de um LIGAR, testes e o que falta):
+> [`docs/arquitetura/funcao-de-comandos.md`](../../../../../docs/arquitetura/funcao-de-comandos.md).
+
 A função `AgroSmart_V5_SendCommand` era um arquivo único de ~4.100 linhas. O CODE-01 divide esse arquivo
 em módulos **dentro da mesma Lambda**: mesmo nome, mesmo handler (`lambda_function.lambda_handler`),
 mesma rota, mesmo papel IAM e mesmas variáveis.

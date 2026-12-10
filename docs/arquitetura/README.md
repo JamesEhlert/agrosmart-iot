@@ -225,6 +225,8 @@ flowchart TB
 
 ### 5.3 Dentro da SendCommand (C4 nível 3)
 
+Detalhe completo (módulos, rotas, caminho de um LIGAR, testes e o que falta): [função de comandos](funcao-de-comandos.md).
+
 A função mais crítica da nuvem foi dividida sem virar várias Lambdas
 ([ADR 0009](../adr/0009-composition-root-for-the-command-function.md)). O arquivo principal lê o
 ambiente, cria os clientes e liga as peças; os módulos de `sendcommand/` não guardam estado e recebem

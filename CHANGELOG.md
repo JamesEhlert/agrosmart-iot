@@ -18,6 +18,17 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.11.0] — 2026-12-10
+
+### Added
+- **Command function guide** (`docs/arquitetura/funcao-de-comandos.md`, Portuguese): the function after
+  the refactoring into modules. Numbers before and after, a module map, one table per module (lines,
+  purpose, business rules, functions), what stayed in the main file and why, every route, a sequence
+  diagram of one "valve on" command with every early exit (400, 401, 403, 404, 409, 429, 503), the
+  composition root in ten lines, packaging and the deploy with immutable versions, the tests that
+  guard it, and what is still left, with a recommendation for each item. Linked from the arc42 document,
+  the documentation index and the package README.
+
 ## [web 5.68.0] — 2026-12-09
 
 ### Added
