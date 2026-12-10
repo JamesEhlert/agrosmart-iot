@@ -1,0 +1,11 @@
+# AgroSmart V5 - um comando para rodar todas as suites de teste do CI, em qualquer maquina com Docker.
+#   docker compose run --rm testes            # tudo (a 1a vez baixa as ferramentas: alguns minutos)
+#   docker compose run --rm testes rapido     # sem compilar o firmware e sem os sanitizadores
+#   docker compose run --rm testes nuvem site # so as suites escolhidas
+# Suites: nuvem, regras, site, docs, firmware, firmware-san, firmware-build. Ver docs/testing.md.
+services:
+  testes:
+    build:
+      context: .
+      dockerfile: tools/dev/Dockerfile
+    image: agrosmart-testes:local

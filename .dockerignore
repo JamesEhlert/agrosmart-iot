@@ -1,0 +1,23 @@
+# O que NUNCA entra na imagem de testes (tools/dev/Dockerfile).
+# Segredos e credenciais (o repositorio publico nao tem nenhum; isto protege uma copia local de quem
+# criou o firmware/station/include/secrets.h para gravar a propria placa):
+**/secrets.h
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.pfx
+**/*service-account*.json
+**/*adminsdk*.json
+# Saidas de build e dependencias (sao recriadas dentro da imagem, nas versoes fixadas):
+.git
+**/node_modules
+**/.pio
+**/dist
+**/coverage
+**/__pycache__
+**/.pytest_cache
+**/*.tsbuildinfo
+**/.firebase

@@ -1,0 +1,44 @@
+# Proves the test image (tools/dev/Dockerfile) still builds and that every suite passes inside it, so
+# "docker compose run --rm testes" keeps working on any machine. Runs on main and weekly, because base
+# images and package registries change even when this repository does not.
+name: Test image
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# shell: bash means "bash -eo pipefail". Without it, the "| tee" below hides a failing suite and the step
+# stays green (found on the first run of this workflow).
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  image:
+    name: Build the test image and run every suite in it
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build
+        run: docker compose build 2>&1 | tail -40
+
+      - name: Run every suite (same commands as the other workflows)
+        run: docker compose run --rm testes 2>&1 | tee "$RUNNER_TEMP/testes.txt"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Test image"
+            sed -n '/^## Resumo/,$p' "$RUNNER_TEMP/testes.txt" 2>/dev/null || echo "(no summary)"
+            echo
+            echo "Image size: $(docker image ls agrosmart-testes:local --format '{{.Size}}' 2>/dev/null || echo '?')"
+          } >> "$GITHUB_STEP_SUMMARY"

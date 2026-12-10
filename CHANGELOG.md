@@ -18,6 +18,33 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.13.0] — 2026-12-10
+
+### Added
+- **Every test suite with one command, on any machine with Docker:** `docker compose run --rm testes`.
+  - `tools/dev/Dockerfile` builds a test image with the CI's own tool versions: Ubuntu 24.04 with g++ 13 (the
+    GitHub runner), Python 3.11 (the Lambda runtime), Node.js 22, Java 21, PlatformIO with the ESP32
+    toolchain, ArduinoJson v6.21.5, and the hash-pinned Python and npm lock files. The Firestore emulator is
+    downloaded while the image is built.
+  - `tools/dev/testar.sh` runs the same commands as the workflows: cloud functions, Firestore rules, web app,
+    documentation checks, firmware host tests, the same tests under ASan/UBSan, and the ESP32 build with
+    placeholder secrets. It ends with a summary table and exit code 0 only if everything passed; `rapido`
+    skips the two slow suites, and suites can be named one by one. It also works without Docker.
+  - Base images pinned by digest; layers go from stable to volatile, so a code-only change rebuilds in
+    seconds.
+  - `.dockerignore` keeps secrets, keys and certificates out of the image even if a local copy has them. The
+    firmware build uses `secrets.example.h` and refuses to run if a real `secrets.h` is present.
+- **"Test image" workflow:** builds the image and runs every suite on `main` and every Monday, so the
+  one-command path cannot rot unnoticed.
+
+### Notes
+- Building the image found two problems before release:
+  - **Different compiler:** the first base (Debian 12, g++ 12) reported a false `-Wformat-truncation` under
+    the sanitizers that the CI's g++ 13 does not. Fixed by using the runner's own OS.
+  - **Hidden failure:** a `| tee` without `pipefail` kept the step green while a suite failed. Fixed with
+    `shell: bash`; every earlier workflow already declared it.
+- Measured on a GitHub runner: all seven suites in about 3 min 10 s inside the image.
+
 ## [repo 1.12.0] — 2026-12-10
 
 ### Added

@@ -77,6 +77,15 @@ teste, uma medição ou uma decisão registrada.
 ## Rodar na sua máquina
 Todos os comandos rodam a partir da raiz do repositório. Não precisa de conta na nuvem, de placa nem de segredo.
 
+**Tudo com um comando (Docker):** a imagem de testes tem as mesmas versões do CI (Node.js 22, Python 3.11,
+Java 21, g++, PlatformIO com a toolchain do ESP32) e roda todas as suítes abaixo.
+```bash
+docker compose run --rm testes          # tudo (a 1ª vez baixa as ferramentas: alguns minutos)
+docker compose run --rm testes rapido   # tudo menos compilar o firmware e os sanitizadores
+```
+No fim aparece uma tabela-resumo, e o código de saída só é 0 se todas as suítes passarem. Sem Docker, rode
+cada parte separadamente:
+
 | Parte | Precisa de | Comando | O que confere |
 |---|---|---|---|
 | Site | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Testes, tipos, build de produção e orçamento de peso |

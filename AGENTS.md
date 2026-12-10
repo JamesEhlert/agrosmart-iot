@@ -4,7 +4,8 @@ This repository is **generated automatically** from a private repository by a se
 
 - Do **not** edit files here directly: changes are overwritten on the next sync. Make changes in the private repository.
 - Never add secrets, certificates, account IDs, endpoints, IP addresses, coordinates, user IDs or personal data.
-- Test commands (same as CI, see README "Run it on your machine"):
+- Test commands (same as CI, see README "Run it on your machine"). All of them at once, in the CI tool
+  versions: `docker compose run --rm testes` (`rapido` skips the ESP32 build and sanitizers):
   - Web app: `cd apps/web && npm ci && npm test && npm run build`
   - Firmware logic: `ARDUINOJSON_SRC=<ArduinoJson v6.21.5>/src bash firmware/station/test_host/rodar_todos.sh`
   - Firmware build: `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run`

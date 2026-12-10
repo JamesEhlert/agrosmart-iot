@@ -120,6 +120,15 @@ flowchart LR
 ## Run it on your machine
 All commands run from the repository root. No cloud account, board or secret is needed.
 
+**Everything with one command (Docker):** the test image has the same tool versions as CI (Node.js 22,
+Python 3.11, Java 21, g++, PlatformIO with the ESP32 toolchain) and runs every suite below.
+```bash
+docker compose run --rm testes          # everything (first run downloads the tools: a few minutes)
+docker compose run --rm testes rapido   # everything except the ESP32 build and the sanitizers
+```
+It ends with a summary table and exit code 0 only if every suite passed. Without Docker, run any part on
+its own:
+
 | Part | You need | Command | What it checks |
 |---|---|---|---|
 | Web app | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Unit/component tests, type check, production build, bundle budget |

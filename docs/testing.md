@@ -16,6 +16,32 @@ bench, with measurements recorded in UTC.
 
 Every row except the last runs in GitHub Actions on each release (see the badges in the README).
 
+## Everything with one command (Docker)
+`docker compose run --rm testes` builds the test image (`tools/dev/Dockerfile`) and runs
+`tools/dev/testar.sh` inside it: the same commands as the CI workflows, in this order — cloud functions,
+Firestore rules, web app (tests, build, bundle budget), documentation checks, firmware host tests, the same
+tests under AddressSanitizer + UndefinedBehaviorSanitizer, and the ESP32 build with placeholder secrets.
+`docker compose run --rm testes rapido` skips the last two; `docker compose run --rm testes nuvem site`
+runs only the suites named.
+
+- **Same versions as CI:** Ubuntu 24.04 with g++ 13 (the GitHub runner), Node.js 22, Python 3.11 (the Lambda
+  runtime), Java 21, the PlatformIO and Python
+  test packages from the same hash-pinned lists, ArduinoJson v6.21.5, the npm lock files. The Firestore
+  emulator is downloaded while the image is built, so the rules suite does not download anything.
+- **Layers from stable to volatile:** tools, then pinned dependencies, then the code. Changing only code
+  rebuilds in seconds.
+- **No secrets inside:** `.dockerignore` keeps out `secrets.h`, `.env` files, keys and certificates even if a
+  local copy has them; the firmware build copies `secrets.example.h` and refuses to run if a real
+  `secrets.h` is present. Nothing talks to AWS, Firebase or the station.
+- **Why the same OS matters:** the first build used Debian 12 (g++ 12). With the sanitizers on, g++ 12
+  reported a false `-Wformat-truncation` in a test that passes a deliberately small buffer, while the CI's
+  g++ 13 does not — exactly the "works on my machine" difference the image exists to remove. The base is
+  now the runner's own Ubuntu 24.04.
+- **It does not rot:** the "Test image" workflow builds it and runs every suite on `main` and every Monday.
+- **Windows:** install Docker Desktop (free for personal use; it uses WSL 2), open a terminal in the
+  repository folder and run the same command.
+
+
 ## Firmware: test the logic without the board
 Decision rules live in small modules under `firmware/station/include/core/` and `src/core/`
 (command parsing, durable ACK outbox, valve controller, reboot guard, sensor health, OTA clean
