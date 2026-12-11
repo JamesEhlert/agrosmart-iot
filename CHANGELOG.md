@@ -19,6 +19,12 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.80.1] — 2026-12-11
+
+### Changed
+- Everything that expands now has a clear way to collapse: a "Hide" button at the end of the expanded area (focus and
+  scroll return to the toggle), toggles that say "Hide …" while open, and "Cancel" on the custom date panels.
+
 ## [web 5.80.0] — 2026-12-11
 
 ### Changed

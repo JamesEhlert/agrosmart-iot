@@ -35,7 +35,8 @@
  * =====================================================================================
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { HideFooter } from '../../../shared/ui/HideFooter';
 import {
   Cpu,
   ArrowUpCircle,
@@ -45,6 +46,7 @@ import {
   ShieldCheck,
   RotateCcw,
   Lock,
+  ChevronDown,
 } from 'lucide-react';
 import { ApiException } from '../../../shared/api/httpClient';
 import { compareSemver } from '../../../shared/lib/formatters';
@@ -198,6 +200,11 @@ export function OtaExecutivePanel({
   const otaStale = isOtaStale(device.otaStatus, nowMs);
   const otaDeadline = otaDeadlineMs(device.otaStatus);
   const { currentStep, stateTone } = computeActiveOtaStep(device, nowMs);
+  // v5.80.1 (UX-30): etapas abrem sozinhas durante uma atualização (ou erro); fora disso, pelo botão
+  const otaInProgress = stateTone === 'active' || stateTone === 'error';
+  const [stepsOpen, setStepsOpen] = useState(otaInProgress);
+  const stepsBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (otaInProgress) setStepsOpen(true); }, [otaInProgress]);
   const supersededByInstalled = isOtaSupersededByInstalledFw(device.otaStatus, device.currentFw, nowMs);
   const isOtaBusy = isOtaEffectivelyActive(device.otaStatus, nowMs) || isTriggering || sendLocked;
   const fmtTime = (ms: number) =>
@@ -400,16 +407,20 @@ export function OtaExecutivePanel({
       )}
 
       {/* 2. As 4 etapas: abertas durante uma atualização (ou erro); fechadas em "Como funciona" no resto (v5.79.0, UX-20) */}
-      <details
-        className="group rounded-xl"
-        open={stateTone === 'active' || stateTone === 'error'}
-        data-testid="ota-steps"
-      >
-        <summary className="cursor-pointer select-none text-xs font-bold text-ink-soft hover:text-ink list-none inline-flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded">
-          <span className="transition-transform group-open:rotate-90" aria-hidden="true">›</span>
-          Como a atualização funciona (4 etapas)
-        </summary>
-      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div data-testid="ota-steps">
+        <button
+          ref={stepsBtnRef}
+          type="button"
+          aria-expanded={stepsOpen}
+          aria-controls="ota-steps-list"
+          onClick={() => setStepsOpen((v) => !v)}
+          className="select-none text-xs font-bold text-ink-soft hover:text-ink inline-flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
+        >
+          {stepsOpen ? 'Ocultar as 4 etapas' : 'Como a atualização funciona (4 etapas)'}
+          <ChevronDown className={`w-4 h-4 transition-transform ${stepsOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+        </button>
+      {stepsOpen && (
+      <div id="ota-steps-list" className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {OTA_STEPS.map((item) => {
           const isCompleted =
             (stateTone === 'success' && item.step <= 4) ||
@@ -452,7 +463,11 @@ export function OtaExecutivePanel({
           );
         })}
       </div>
-      </details>
+      )}
+      {stepsOpen && (
+        <HideFooter label="Ocultar as 4 etapas" onHide={() => setStepsOpen(false)} returnTo={stepsBtnRef} testId="ota-steps-hide" />
+      )}
+      </div>
 
       {/* Status Detalhado do Último Ciclo OTA */}
       {device.otaStatus.status && (

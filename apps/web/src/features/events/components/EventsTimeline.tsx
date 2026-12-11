@@ -508,6 +508,15 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
             >
               Aplicar
             </button>
+            {/* v5.80.1 (UX-30): fechar o painel de datas sem aplicar */}
+            <button
+              type="button"
+              data-testid="log-custom-cancel"
+              onClick={() => setCustomOpen(false)}
+              className="px-3 py-2 rounded-xl text-xs font-bold text-ink-muted hover:bg-sunken"
+            >
+              Cancelar
+            </button>
             <div className="flex flex-wrap gap-1.5">
               {[
                 { label: 'Este mês', delta: 0 },

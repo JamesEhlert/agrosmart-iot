@@ -50,8 +50,13 @@ class GlobalErrorBoundary extends React.Component<
             <p className="text-sm text-ink-muted mt-2 leading-relaxed">
               Recarregue a página. A estação continua funcionando normalmente e nenhum comando foi enviado.
             </p>
-            <details className="mt-3 text-left">
-              <summary className="text-xs font-semibold text-ink-muted cursor-pointer">Detalhes técnicos</summary>
+            <details className="group mt-3 text-left">
+              <summary className="text-xs font-semibold text-ink-muted cursor-pointer list-none inline-flex items-center gap-1">
+              {/* v5.80.1 (UX-30): o texto e a seta dizem se abre ou fecha */}
+              <span className="group-open:hidden">Detalhes técnicos</span>
+              <span className="hidden group-open:inline">Ocultar detalhes técnicos</span>
+              <span className="transition-transform group-open:rotate-180" aria-hidden="true">▾</span>
+            </summary>
               <p className="mt-2 text-xs text-ink-muted break-words bg-sunken p-3 rounded-xl font-mono">
                 {this.state.errorMessage.slice(0, 200)}
               </p>

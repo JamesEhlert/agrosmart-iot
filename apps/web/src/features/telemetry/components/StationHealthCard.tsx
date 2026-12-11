@@ -27,7 +27,8 @@
  * =====================================================================================
  */
 
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
+import { HideFooter } from '../../../shared/ui/HideFooter';
 import {
   Cpu,
   Wifi,
@@ -96,6 +97,7 @@ export function StationHealthCard({
 }: StationHealthCardProps) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
   if (!telemetry) return null;
 
@@ -202,6 +204,7 @@ export function StationHealthCard({
           )}
 
           <button
+            ref={toggleRef}
             type="button"
             data-testid="health-toggle"
             aria-expanded={expanded}
@@ -320,6 +323,8 @@ export function StationHealthCard({
         })()}
 
         <StationTechDetails telemetry={telemetry} timezoneOffset={timezoneOffset} />
+        {/* v5.80.1 (UX-30): os detalhes são longos; fechar também pelo fim */}
+        {expanded && <HideFooter onHide={() => setExpanded(false)} returnTo={toggleRef} testId="health-hide" />}
         </div>
       </div>
     </div>

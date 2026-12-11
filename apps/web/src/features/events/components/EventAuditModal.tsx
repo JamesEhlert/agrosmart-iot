@@ -173,8 +173,13 @@ export function EventAuditModal({
           )}
 
           {(Boolean(fwReported) || heapBytes !== null || rssiDbm !== null) && (
-          <details className="rounded-xl border border-line p-3">
-            <summary className="cursor-pointer font-bold text-ink-muted">Detalhes técnicos da estação</summary>
+          <details className="group rounded-xl border border-line p-3">
+            <summary className="cursor-pointer font-bold text-ink-muted list-none inline-flex items-center gap-1">
+              {/* v5.80.1 (UX-30): o texto e a seta dizem se abre ou fecha */}
+              <span className="group-open:hidden">Detalhes técnicos da estação</span>
+              <span className="hidden group-open:inline">Ocultar detalhes técnicos</span>
+              <span className="transition-transform group-open:rotate-180" aria-hidden="true">▾</span>
+            </summary>
             <div className="space-y-3 pt-3">
           {fwReported && (
             <div className="flex items-start gap-2.5">

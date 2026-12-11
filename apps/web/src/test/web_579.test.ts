@@ -82,7 +82,9 @@ describe('WEB-579 UX-20: títulos em português simples', () => {
 
   it('WEB-579-07 as 4 etapas do firmware ficam fechadas, e abertas durante uma atualização ou erro', () => {
     const ota = src('features/firmware-update/components/OtaExecutivePanel.tsx');
-    expect(ota).toContain("open={stateTone === 'active' || stateTone === 'error'}");
+    // v5.80.1 (UX-30): virou botão com estado; abre sozinho durante a atualização ou erro
+    expect(ota).toContain("const otaInProgress = stateTone === 'active' || stateTone === 'error';");
+    expect(ota).toContain('useState(otaInProgress)');
     expect(ota).toContain('Como a atualização funciona (4 etapas)');
     expect(translateOtaStatus('idle')).toBe('Parada');
   });

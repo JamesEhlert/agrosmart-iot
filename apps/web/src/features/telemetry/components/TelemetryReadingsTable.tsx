@@ -23,8 +23,10 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { HideFooter } from '../../../shared/ui/HideFooter';
 import {
   Thermometer,
+  ChevronDown,
   Droplets,
   Sprout,
   Sun,
@@ -136,6 +138,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
   // v5.79.0: a visão escolhida fica lembrada neste navegador
   const setViewMode = (mode: ReadingsViewMode) => { setViewModeState(mode); saveReadingsView(mode); };
   const [showLegend, setShowLegend] = useState(false);
+  const legendBtnRef = useRef<HTMLButtonElement>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const inflightRef = useRef<string>('');
@@ -325,13 +328,19 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
               <p className="text-xs text-ink-muted">
                 {interval ? `Envio ${formatInterval(interval)}` : 'Leituras guardadas na nuvem'}
                 {estimate !== null ? ` · ≈ ${formatCount(estimate)} leituras no período` : ''}
+                {/* v5.80.1 (UX-30): o texto diz o que o clique faz (abrir ou ocultar), com seta */}
                 <button
+                  ref={legendBtnRef}
                   type="button"
                   onClick={() => setShowLegend((v) => !v)}
                   className="ml-2 inline-flex items-center gap-1 font-bold text-brand hover:underline"
                   aria-expanded={showLegend}
+                  aria-controls="readings-legend"
+                  data-testid="readings-legend-toggle"
                 >
-                  <Info className="w-3.5 h-3.5" />O que significa cada medida?
+                  <Info className="w-3.5 h-3.5" />
+                  {showLegend ? 'Ocultar explicação' : 'O que significa cada medida?'}
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showLegend ? 'rotate-180' : ''}`} aria-hidden="true" />
                 </button>
               </p>
             </div>
@@ -445,6 +454,15 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
             >
               Aplicar
             </button>
+            {/* v5.80.1 (UX-30): fechar o painel de datas sem aplicar */}
+            <button
+              type="button"
+              data-testid="readings-custom-cancel"
+              onClick={() => setCustomOpen(false)}
+              className="px-3 py-2 rounded-xl text-xs font-bold text-ink-muted hover:bg-sunken"
+            >
+              Cancelar
+            </button>
             <p className={`w-full text-xs ${draftCheck.error ? 'font-semibold text-danger' : 'text-ink-muted'}`}>
               {draftCheck.error ?? 'Dias inteiros no horário da estação; até 90 dias por vez.'}
             </p>
@@ -452,7 +470,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
         )}
 
         {showLegend && (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 p-3 rounded-xl bg-subtle border border-line">
+          <div id="readings-legend" className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 p-3 rounded-xl bg-subtle border border-line">
             {LEGEND.map((l) => (
               <div key={l.name} className="flex items-start gap-2 text-xs">
                 <span className="mt-0.5">{l.icon}</span>
@@ -465,6 +483,8 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
               Os dados vêm da nuvem pela API protegida por login; a paginação usa um cursor assinado, que não pode ser
               alterado para ler dados de outra estação.
             </p>
+            <HideFooter label="Ocultar explicação" onHide={() => setShowLegend(false)} returnTo={legendBtnRef}
+              className="mt-0 sm:col-span-2 lg:col-span-3" testId="readings-legend-hide" />
           </div>
         )}
       </div>

@@ -11,7 +11,8 @@
  *            o relógio a cada 30 s. Funciona igual para titular e convidado (só leitura).
  * =====================================================================================
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { HideFooter } from '../../../shared/ui/HideFooter';
 import { AlertTriangle, CalendarClock, CheckCircle2, ChevronDown, Clock, Droplets, Sprout, XCircle } from 'lucide-react';
 import type { DeviceModel } from '../../devices/model/device.types';
 import type { TelemetryModel } from '../../telemetry/model/telemetry.types';
@@ -76,6 +77,7 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
   const tz = device.settings.timezoneOffset;
   // v5.56.0: no celular os quadros ficam recolhidos até tocar em "Detalhes"
   const [expanded, setExpanded] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
   const nextRun = useMemo(() => {
     if (!schedules) return null;
@@ -161,8 +163,9 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
           ))}
         </ul>
       </div>
-      <button type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} aria-controls="station-now-details"
-        className="mt-1.5 inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-xs font-bold text-ink-muted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+      <button ref={toggleRef} type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} aria-controls="station-now-details"
+        data-testid="station-now-toggle"
+        className="mt-1.5 inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-xs font-bold text-ink-soft hover:text-ink underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
         {expanded ? 'Ocultar detalhes' : 'Ver detalhes'}
         <ChevronDown className={`w-4 h-4 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
@@ -181,6 +184,8 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
           </div>
         ))}
       </dl>
+      {/* v5.80.1 (UX-30): fechar também pelo fim (no celular o botão de cima sai da tela) */}
+      {expanded && <HideFooter onHide={() => setExpanded(false)} returnTo={toggleRef} className="mt-2 bg-surface/60" testId="station-now-hide" />}
     </section>
   );
 }

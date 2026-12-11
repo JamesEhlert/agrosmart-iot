@@ -9,3 +9,4 @@ export { Dialog, trapFocusTarget } from './Dialog';
 export { FeedbackProvider, useConfirm, useToast, toastDuration, type ConfirmOptions, type ToastTone } from './Feedback.providers';
 export { PageHeader } from './PageHeader';
 export { OfflineBanner, useOnlineStatus, readOnline } from './OfflineBanner';
+export { HideFooter } from './HideFooter';
