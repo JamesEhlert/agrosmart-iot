@@ -19,6 +19,20 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.77.0] — 2026-12-11
+
+### Changed
+- Charts: the chart sits right under the sensor chips (visible without scrolling on a phone); the selected sensor
+  is filled with its own colour; short sensor names; period summary as Last/Min/Average/Max tiles; plain coverage
+  sentence without internal service names.
+- Logs: five main filters plus "More filters" (new "Alerts" filter); entries grouped by day in the station's
+  time zone with the time first; operation number moved to the details window; selection checkboxes only after
+  "Select".
+- Schedules: "climate AI" renamed to what it is, the rain forecast; one tile for active schedules and the limit;
+  filters on one line on desktop.
+- New schedule time picker: large hour and minute with +/− buttons (1 h and 5 min, 44 px touch targets), direct
+  typing with range checks, arrow and Page keys, and six common times. Always 24 h.
+
 ## [web 5.76.0] — 2026-12-11
 
 ### Changed

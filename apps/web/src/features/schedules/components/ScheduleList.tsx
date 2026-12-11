@@ -274,7 +274,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
     const ok = await confirm({
       title: enabled ? `Ativar ${targets.length} agendamento(s)?` : `Pausar ${targets.length} agendamento(s)?`,
       message: enabled
-        ? 'As rotinas voltam a irrigar nos horários programados (a IA climática continua pulando regas com chuva prevista).'
+        ? 'As rotinas voltam a irrigar nos horários programados (com a previsão de chuva ligada, a rega continua sendo pulada quando houver chuva prevista).'
         : 'Nenhuma dessas rotinas vai irrigar até você ativá-las de novo. A irrigação manual continua disponível.',
       confirmLabel: enabled ? 'Ativar todas' : 'Pausar todas',
       tone: enabled ? 'primary' : 'danger',
@@ -516,7 +516,8 @@ export function ScheduleList({ device }: ScheduleListProps) {
             <h2 className="text-sm font-bold text-ink">Rotinas semanais programadas</h2>
             <p className="text-xs text-ink-muted">
               Conferidas a cada minuto na nuvem, no horário da estação ·{' '}
-              {device.settings.enableWeatherControl ? 'IA climática ativa (pula a rega se houver chuva prevista)' : 'IA climática desativada'}{' '}
+              {/* v5.77.0 (UX-16): sem "IA climática" (não é inteligência artificial; é a previsão de chuva) */}
+              {device.settings.enableWeatherControl ? 'Pula a rega se houver chuva prevista' : 'Previsão de chuva desligada: rega mesmo com chuva prevista'}{' '}
               <InfoTip k="iaClimatica" />
             </p>
           </div>
@@ -535,15 +536,9 @@ export function ScheduleList({ device }: ScheduleListProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-xl bg-sunken/70 p-3">
-            <p className="text-xs font-bold text-ink-muted">Ativas</p>
-            <p className="text-lg font-extrabold text-ink">
-              {activeCount}
-              <span className="text-xs font-bold text-ink-muted"> de {schedules.length}</span>
-            </p>
-          </div>
-          <div className="rounded-xl bg-brand-soft/40 p-3 col-span-2 lg:col-span-1 order-first lg:order-none">
+        {/* v5.77.0 (UX-16): 3 quadros; "Ativas" e "Limite" viraram um só ("Agendas") */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="rounded-xl bg-brand-soft/40 p-3 col-span-2 lg:col-span-1">
             <p className="text-xs font-bold text-brand-strong inline-flex items-center gap-1">
               <Timer className="w-3.5 h-3.5" /> Próxima rega <InfoTip k="proximaRega" align="left" />
             </p>
@@ -562,13 +557,18 @@ export function ScheduleList({ device }: ScheduleListProps) {
             <p className="text-xs font-bold text-ink-muted">Rega por semana</p>
             <p className="text-lg font-extrabold text-ink">{formatMinutes(weeklyMinutes)}</p>
           </div>
-          <div className="rounded-xl bg-sunken/70 p-3 col-span-2 lg:col-span-1">
-            <p className="text-xs font-bold text-ink-muted">
-              {isDemoUser ? 'Suas vagas nesta sessão' : 'Limite da estação'} <InfoTip k="limiteAgendas" align="right" />
+          <div className="rounded-xl bg-sunken/70 p-3" data-testid="schedules-count-tile">
+            <p className="text-xs font-bold text-ink-muted inline-flex items-center gap-1">
+              Agendas <InfoTip k="limiteAgendas" align="right" />
             </p>
-            <p className={`text-lg font-extrabold ${createBlocked ? 'text-warning' : 'text-ink'}`}>
-              {isDemoUser ? demoSessionScheduleCount : ownerCount}
-              <span className="text-xs font-bold text-ink-muted"> / {isDemoUser ? DEMO_MAX_SCHEDULES_PER_SESSION : OWNER_MAX_SCHEDULES}</span>
+            <p className="text-lg font-extrabold text-ink">
+              {activeCount}
+              <span className="text-xs font-bold text-ink-muted"> {activeCount === 1 ? 'ativa' : 'ativas'} de {schedules.length}</span>
+            </p>
+            <p className={`text-xs font-semibold ${createBlocked ? 'text-warning' : 'text-ink-muted'}`}>
+              {isDemoUser
+                ? `Suas vagas: ${demoSessionScheduleCount} de ${DEMO_MAX_SCHEDULES_PER_SESSION}`
+                : `Limite: ${ownerCount} de ${OWNER_MAX_SCHEDULES}`}
             </p>
           </div>
         </div>
@@ -576,8 +576,9 @@ export function ScheduleList({ device }: ScheduleListProps) {
 
       {/* 2. Filtros e visão */}
       {schedules.length > 0 && (
-        <div className="bg-surface rounded-2xl border border-line p-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
+        <div className="bg-surface rounded-2xl border border-line p-3 shadow-sm flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
+          {/* v5.77.0 (UX-16): numa linha só no computador (ordem sem rótulo, busca mais estreita) */}
+          <div className="flex flex-col sm:flex-row sm:flex-wrap xl:flex-nowrap sm:items-center gap-2 w-full sm:w-auto">
             <div className="flex rounded-xl bg-sunken p-1 overflow-x-auto max-w-full" role="group" aria-label="Situação">
               {statusChips.map((c) => (
                 <button
@@ -604,7 +605,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Buscar por nome ou horário"
-                className="w-full sm:w-56 pl-9 pr-8 py-2 rounded-xl border border-line text-xs focus:outline-none focus:border-brand"
+                className="w-full sm:w-48 pl-9 pr-8 py-2 rounded-xl border border-line text-xs focus:outline-none focus:border-brand"
               />
               {query && (
                 <button
@@ -619,17 +620,17 @@ export function ScheduleList({ device }: ScheduleListProps) {
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap xl:flex-nowrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
             {view === 'list' && (
               <label className="text-xs font-bold text-ink-muted inline-flex items-center gap-1.5">
-                Ordem
+                <span className="sr-only">Ordem</span>
                 <select
                   value={sortMode}
                   onChange={(e) => setSortMode(e.target.value as ScheduleSortMode)}
                   className="px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs font-bold text-ink focus:outline-none focus:border-brand"
                 >
-                  <option value="next">Próxima execução</option>
-                  <option value="time">Horário do dia</option>
+                  <option value="next">Ordem: próxima rega</option>
+                  <option value="time">Ordem: horário do dia</option>
                 </select>
               </label>
             )}

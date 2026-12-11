@@ -13,7 +13,6 @@ import { ScrollText, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../features/auth/hooks/useAuth';
 import { useSelectedDevice } from '../features/devices/hooks/useSelectedDevice';
 import { EventsTimeline } from '../features/events/components/EventsTimeline';
-import { InfoTip } from '../shared/ui/InfoTip';
 import { PageHeader } from '../shared/ui';
 
 export function LogsPage() {
@@ -27,7 +26,7 @@ export function LogsPage() {
       <PageHeader
         icon={<ScrollText className="w-5 h-5" />}
         title="Logs & auditoria"
-        description={<>Comandos, confirmações da estação (ACK <InfoTip k="ack" />), agendas, proteções e alertas</>}
+        description="Tudo o que aconteceu na estação: regas, agendas, ajustes e alertas"
         station={{ name: selectedDevice.settings.deviceName, id: selectedDevice.id }}
         actions={
           <span

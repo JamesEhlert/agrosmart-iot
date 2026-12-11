@@ -28,7 +28,7 @@ export function ChartsPage() {
       <PageHeader
         icon={<LineChart className="w-5 h-5" />}
         title="Gráficos analíticos"
-        description="Tendência dos 6 sensores; séries reduzidas no servidor (LTTB) para abrir rápido"
+        description="Como cada sensor variou no período; toque num sensor para mostrar ou esconder"
         station={{ name: selectedDevice.settings.deviceName, id: selectedDevice.id }}
       />
 

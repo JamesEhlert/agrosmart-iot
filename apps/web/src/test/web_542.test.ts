@@ -164,7 +164,7 @@ describe('WEB-542 logs', () => {
     expect(RANGE_OPTIONS.map((r) => r.key)).toEqual(['1h', '24h', '7d', '30d', 'all', 'custom']);
   });
   it('WEB-542-14 filtros novos: Irrigações, Regas puladas, Botões, Display', () => {
-    expect(LOG_CATEGORIES.map((c) => c.key)).toEqual(['all', 'irrigation', 'manual', 'schedule', 'skipped', 'local', 'display', 'demo', 'unconfirmed', 'failed', 'protection', 'ota_config', 'security']);
+    expect(LOG_CATEGORIES.map((c) => c.key)).toEqual(['all', 'irrigation', 'manual', 'schedule', 'skipped', 'local', 'display', 'demo', 'unconfirmed', 'failed', 'protection', 'ota_config', 'security', 'alerts']); // v5.77.0 (UX-15): + Alertas
     expect(localEventKind(disp)).toBe('disp');
     expect(isDisplayLog(disp) && isDisplayLog(cfg)).toBe(true);
     expect(isDisplayLog(btnOn)).toBe(false);

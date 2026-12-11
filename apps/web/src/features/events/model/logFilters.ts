@@ -54,11 +54,12 @@ export type LogCategoryKey =
   | 'failed'
   | 'protection'
   | 'ota_config'
-  | 'security';
+  | 'security'
+  | 'alerts';
 
 export const LOG_CATEGORIES: ReadonlyArray<{ key: LogCategoryKey; label: string; hint: string }> = [
   { key: 'all', label: 'Todos', hint: 'Todos os registros carregados' },
-  { key: 'irrigation', label: 'Irrigações', hint: 'Toda abertura e fechamento da válvula, de qualquer origem' },
+  { key: 'irrigation', label: 'Regas', hint: 'Toda abertura e fechamento da válvula, de qualquer origem' },
   { key: 'manual', label: 'Manuais', hint: 'Acionamentos pelo titular no site' },
   { key: 'schedule', label: 'Agendas', hint: 'Execuções e bloqueios das rotinas semanais' },
   { key: 'skipped', label: 'Regas puladas', hint: 'Agendas não executadas: chuva, previsão de chuva ou solo úmido' },
@@ -70,6 +71,8 @@ export const LOG_CATEGORIES: ReadonlyArray<{ key: LogCategoryKey; label: string;
   { key: 'protection', label: 'Proteções', hint: 'Chuva, solo úmido, anti-rajada e travas de segurança' },
   { key: 'ota_config', label: 'OTA e ajustes', hint: 'Atualizações de firmware, calibração, display e botões' },
   { key: 'security', label: 'Segurança', hint: 'Comandos sem registro no servidor e alertas de segurança' },
+  // v5.77.0 (UX-15): atalho "o que pede atenção" (falhas, sem confirmação e segurança) entre os filtros principais
+  { key: 'alerts', label: 'Alertas', hint: 'Falhas, comandos sem confirmação e alertas de segurança' },
 ];
 
 const SECURITY_PROTECTION_MS = 30 * DAY_MS;
@@ -193,6 +196,44 @@ export function isOtaOrConfigLog(log: ActivityLogModel): boolean {
   );
 }
 
+/** v5.77.0 (UX-15): o que pede atenção: falha, comando sem confirmação, erro ou alerta de segurança. */
+export function isAlertLog(log: ActivityLogModel): boolean {
+  return isSecurityLog(log) || isFailedLog(log) || isUnconfirmedLog(log) || log.type === 'error';
+}
+
+/** v5.77.0 (UX-15): filtros que ficam sempre à vista; os demais ficam em "Mais filtros". */
+export const PRIMARY_LOG_CATEGORIES: ReadonlyArray<LogCategoryKey> = ['all', 'irrigation', 'schedule', 'alerts', 'ota_config'];
+
+export function isPrimaryCategory(key: LogCategoryKey): boolean {
+  return PRIMARY_LOG_CATEGORIES.includes(key);
+}
+
+const WEEKDAYS = ['dom.', 'seg.', 'ter.', 'qua.', 'qui.', 'sex.', 'sáb.'];
+
+/** v5.77.0 (UX-15): dia do registro no fuso da estação, como chave ("2026-12-11"). */
+export function stationDayKey(date: Date | null | undefined, offsetHours: number): string {
+  if (!date || Number.isNaN(date.getTime())) return 'sem-data';
+  const d = new Date(date.getTime() + offsetHours * 3600 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+/** v5.77.0 (UX-15): título do grupo do dia ("Hoje", "Ontem" ou "qua., 09/12/2026"). */
+export function stationDayLabel(date: Date | null | undefined, offsetHours: number, nowMs: number = Date.now()): string {
+  const key = stationDayKey(date, offsetHours);
+  if (key === 'sem-data') return 'Sem data';
+  if (key === stationDayKey(new Date(nowMs), offsetHours)) return 'Hoje';
+  if (key === stationDayKey(new Date(nowMs - DAY_MS), offsetHours)) return 'Ontem';
+  const d = new Date(`${key}T00:00:00Z`);
+  const [y, m, dd] = key.split('-');
+  return `${WEEKDAYS[d.getUTCDay()]}, ${dd}/${m}/${y}`;
+}
+
+/** v5.77.0 (UX-15): só a hora (HH:MM:SS) no fuso informado; a data fica no título do grupo. */
+export function stationTimeLabel(date: Date | null | undefined, offsetHours: number): string {
+  if (!date || Number.isNaN(date.getTime())) return '--:--';
+  return new Date(date.getTime() + offsetHours * 3600 * 1000).toISOString().slice(11, 19);
+}
+
 export function matchesCategory(log: ActivityLogModel, category: LogCategoryKey): boolean {
   switch (category) {
     case 'all':
@@ -221,6 +262,8 @@ export function matchesCategory(log: ActivityLogModel, category: LogCategoryKey)
       return isOtaOrConfigLog(log);
     case 'security':
       return isSecurityLog(log);
+    case 'alerts':
+      return isAlertLog(log);
     default:
       return true;
   }

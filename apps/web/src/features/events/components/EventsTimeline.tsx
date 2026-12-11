@@ -3,8 +3,9 @@
  * ARQUIVO: src/features/events/components/EventsTimeline.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-24T19:30:00Z (UTC)
- * VERSÃO: v5.37.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-11T07:40:00Z (UTC)
+ * VERSÃO: v5.77.0 (5 filtros + "Mais filtros", registros agrupados por dia com a hora primeiro,
+ *         nº da operação só no detalhe, seleção atrás de "Selecionar"); v5.37.0
  * PROPÓSITO: Linha do tempo paginada de auditoria, alertas de segurança e eventos OTA,
  *            agora como página própria "Logs & Auditoria".
  * CHANGELOG:
@@ -57,6 +58,7 @@ import {
   Lock,
   Trash2,
   Eraser,
+  CheckSquare,
   X,
 } from 'lucide-react';
 import { DeviceModel } from '../../devices/model/device.types';
@@ -73,10 +75,15 @@ import {
 } from '../model/event.types';
 import {
   isDeletionProtected,
+  isPrimaryCategory,
+  PRIMARY_LOG_CATEGORIES,
   isSecurityLog,
   LOG_CATEGORIES,
   LogCategoryKey,
   protectionDaysLeft,
+  stationDayKey,
+  stationDayLabel,
+  stationTimeLabel,
 } from '../model/logFilters';
 import {
   CustomRangeInput,
@@ -241,7 +248,13 @@ function getEventBadgeStyle(log: ActivityLogModel): {
   };
 }
 
-const CHIP_ALERT: ReadonlySet<LogCategoryKey> = new Set<LogCategoryKey>(['security', 'failed', 'unconfirmed']);
+/** v5.77.0 (UX-15): os 5 filtros principais primeiro, na ordem combinada; depois os demais. */
+const ORDERED_CATEGORIES = [
+  ...PRIMARY_LOG_CATEGORIES.map((k) => LOG_CATEGORIES.find((c) => c.key === k)).filter((c): c is (typeof LOG_CATEGORIES)[number] => Boolean(c)),
+  ...LOG_CATEGORIES.filter((c) => !PRIMARY_LOG_CATEGORIES.includes(c.key)),
+];
+
+const CHIP_ALERT: ReadonlySet<LogCategoryKey> = new Set<LogCategoryKey>(['security', 'failed', 'unconfirmed', 'alerts']);
 
 export function EventsTimeline({ device, canManage = false }: EventsTimelineProps) {
   const tzOffset = device.settings.timezoneOffset;
@@ -289,11 +302,15 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
   const [selected, setSelected] = useState<Map<string, ActivityLogModel>>(new Map());
   const [selectedLog, setSelectedLog] = useState<ActivityLogModel | null>(null);
   const [modal, setModal] = useState<'none' | 'delete' | 'cleanup'>('none');
+  // v5.77.0 (UX-15): filtros secundários e modo de seleção só aparecem quando pedidos
+  const [moreFilters, setMoreFilters] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setSelected(new Map());
     setSelectedLog(null);
+    setSelectMode(false);
   }, [device.id, range]);
 
   const listTopRef = useRef<HTMLDivElement | null>(null);
@@ -513,9 +530,9 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
           </div>
         )}
 
-        {/* 2. Categorias (rolagem horizontal no celular) */}
-        <div className="-mx-1 px-1 flex gap-2 overflow-x-auto md:overflow-visible md:flex-wrap pb-1" role="group" aria-label="Categorias">
-          {LOG_CATEGORIES.map((chip) => {
+        {/* 2. Categorias. v5.77.0 (UX-15): 5 principais à vista; as outras em "Mais filtros" */}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Categorias">
+          {ORDERED_CATEGORIES.filter((c) => isPrimaryCategory(c.key) || moreFilters || c.key === category).map((chip) => {
             const isSelected = category === chip.key;
             const n =
               browser.mode === 'operation'
@@ -555,15 +572,42 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
               </button>
             );
           })}
+          <button
+            type="button"
+            aria-expanded={moreFilters}
+            data-testid="log-more-filters"
+            onClick={() => setMoreFilters((v) => !v)}
+            className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold border border-dashed border-line text-ink-muted hover:text-ink"
+          >
+            <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+            {moreFilters ? 'Menos filtros' : 'Mais filtros'}
+          </button>
         </div>
 
-        {browser.categoryCounts === null && browser.mode === 'server' && (
-          <p className="text-xs text-ink-muted">Escolha uma categoria para ver quantos registros de cada tipo há no período.</p>
+        {/* 3. Seleção e manutenção (somente titular). v5.77.0 (UX-15): caixinhas só depois de "Selecionar" */}
+        {canManage && !selectMode && (
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              data-testid="log-select-mode"
+              onClick={() => setSelectMode(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-line text-xs font-bold text-ink hover:bg-sunken"
+            >
+              <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
+              Selecionar
+            </button>
+            <button
+              type="button"
+              onClick={() => setModal('cleanup')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-danger/40 text-danger text-xs font-bold hover:bg-[#FFEBEE]"
+            >
+              <Eraser className="w-3.5 h-3.5" />
+              Limpar antigos…
+            </button>
+          </div>
         )}
-
-        {/* 3. Barra de seleção e manutenção (somente titular) */}
-        {canManage && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        {canManage && selectMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 p-2.5 rounded-xl bg-sunken/60 border border-line">
             <label className="inline-flex items-center gap-2 text-xs font-bold text-ink cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -578,15 +622,6 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
               </span>
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              {selected.size > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelected(new Map())}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold text-ink-muted hover:bg-sunken"
-                >
-                  Limpar seleção
-                </button>
-              )}
               <button
                 type="button"
                 disabled={selected.size === 0}
@@ -598,11 +633,13 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
               </button>
               <button
                 type="button"
-                onClick={() => setModal('cleanup')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-danger/40 text-danger text-xs font-bold hover:bg-[#FFEBEE]"
+                onClick={() => {
+                  setSelected(new Map());
+                  setSelectMode(false);
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold text-ink-muted hover:bg-sunken"
               >
-                <Eraser className="w-3.5 h-3.5" />
-                Limpar antigos…
+                Cancelar
               </button>
             </div>
           </div>
@@ -695,20 +732,31 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
         </div>
       ) : (
         <ul className={`divide-y divide-[#E0E6ED] transition-opacity ${browser.loading && browser.mode === 'server' ? 'opacity-60' : ''}`}>
-          {browser.items.map((log) => {
+          {browser.items.map((log, idx) => {
             const badge = getEventBadgeStyle(log);
+            // v5.77.0 (UX-15): registros agrupados por dia (no fuso da estação); a linha mostra só a hora
+            const when = log.deviceEventAt ?? log.timestamp;
+            const tzInfo = eventTimezone(log, tzOffset);
+            const prev = idx > 0 ? browser.items[idx - 1] : null;
+            const newDay =
+              !prev || stationDayKey(prev.deviceEventAt ?? prev.timestamp, tzOffset) !== stationDayKey(when, tzOffset);
             const security = isSecurityLog(log);
             const locked = isDeletionProtected(log, nowMs);
             const checked = selected.has(log.id);
             return (
+              <React.Fragment key={log.id}>
+              {newDay && (
+                <li className="px-4 sm:px-5 pt-3 pb-1.5 bg-sunken/40 text-[11px] font-extrabold uppercase tracking-wide text-ink-muted" data-testid="log-day">
+                  {stationDayLabel(when, tzOffset, nowMs)}
+                </li>
+              )}
               <li
-                key={log.id}
                 id={`evento-${log.id}`}
                 className={`scroll-mt-40 flex items-stretch transition ${
                   checked ? 'bg-brand-soft/25' : security ? 'bg-red-50/50' : ''
                 } ${security ? 'shadow-[inset_4px_0_0_#D32F2F]' : ''}`}
               >
-                {canManage && (
+                {canManage && selectMode && (
                   <div className="pl-4 flex items-center">
                     {locked ? (
                       <span
@@ -742,13 +790,15 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
                         </span>
                       )}
                       <p className="text-sm font-bold text-ink line-clamp-2">{formatLogMessageDuration(log.message)}</p>
-                      <p className="text-xs text-ink-muted mt-0.5">
-                        {log.deviceEventAt ? 'Horário da estação · ' : 'Registro no servidor · '}
-                        {formatWithDeviceTimezone(log.deviceEventAt ?? log.timestamp, eventTimezone(log, tzOffset).offset)}
-                        {eventTimezone(log, tzOffset).differsFromCurrent && (
-                          <span className="font-semibold"> ({formatOffset(eventTimezone(log, tzOffset).offset)}, fuso na época)</span>
+                      <p
+                        className="text-xs text-ink-muted mt-0.5"
+                        title={`${log.deviceEventAt ? 'Horário da estação' : 'Horário do registro no servidor'}: ${formatWithDeviceTimezone(when, tzInfo.offset)}`}
+                      >
+                        <span className="font-bold text-ink tabular-nums">{stationTimeLabel(when, tzInfo.offset)}</span>
+                        {tzInfo.differsFromCurrent && (
+                          <span className="font-semibold"> ({formatOffset(tzInfo.offset)}, fuso na época)</span>
                         )}{' '}
-                        • {auditEventSource(log)}
+                        · {auditEventSource(log)}
                       </p>
                       {log.scheduleLabel && (
                         <p className="mt-1 truncate text-xs text-ink" title={log.scheduleLabel}>
@@ -756,14 +806,12 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
                           <span className="font-semibold">{log.scheduleLabel}</span>
                         </p>
                       )}
-                      {log.commandId && (
-                        <p className="mt-1 text-[11px] font-mono text-ink-muted truncate">Operação {log.commandId}</p>
-                      )}
                     </div>
                   </div>
                   <ChevronRight className="w-4 h-4 text-ink-muted shrink-0" />
                 </button>
               </li>
+              </React.Fragment>
             );
           })}
         </ul>

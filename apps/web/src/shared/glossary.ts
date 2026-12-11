@@ -33,7 +33,7 @@ export const GLOSSARY = {
   boot: { term: 'Reinícios', text: 'Quantas vezes a placa já ligou e o motivo do último reinício (energia, atualização, proteção).' },
   heap: { term: 'Memória livre', text: 'Memória RAM disponível na placa. Valores estáveis indicam que o programa não está “vazando” memória.' },
   protecoes: { term: 'Proteções da estação', text: 'Travas da própria placa: tempo máximo de rega, limite de comandos seguidos e modo seguro após falhas.' },
-  iaClimatica: { term: 'IA climática', text: 'Antes de cada rega agendada, a nuvem consulta a previsão e pula a rega se houver chuva provável.' },
+  iaClimatica: { term: 'Previsão de chuva', text: 'Antes de cada rega agendada, a nuvem consulta a previsão e pula a rega se houver chuva provável.' },
   proximaRega: { term: 'Próxima rega', text: 'A próxima agenda ativa, no horário da estação. Chuva ou solo úmido ainda podem fazer a rega ser pulada.' },
   sobreposicao: { term: 'Sobreposição', text: 'Duas regas cujo horário e duração se cruzam no mesmo dia: a segunda começaria com a válvula já aberta.' },
   limiteAgendas: { term: 'Limite de agendas', text: 'Até 20 rotinas por estação para o titular e 5 por sessão de convidado, para manter o sistema simples e seguro.' },

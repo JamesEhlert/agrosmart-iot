@@ -220,8 +220,8 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
           kind: 'state',
           title: `Chuva prevista ${when} (${Math.round(d.rainProbabilityMax)}%, ${d.precipitationSumMm.toFixed(1)} mm)`,
           body: ai
-            ? 'A IA climática está ligada: regas agendadas podem ser puladas para economizar água.'
-            : 'A IA climática está desligada: considere pausar as agendas ou ligá-la em Configurações.',
+            ? 'A previsão de chuva está ligada: regas agendadas podem ser puladas para economizar água.'
+            : 'A previsão de chuva está desligada: considere pausar as agendas ou ligá-la em Configurações.',
           at: null,
           link: { to: ai ? '/schedules' : '/settings', label: ai ? 'Ver agendas' : 'Abrir configurações', anchors: [ai ? 'lista-agendas' : 'localizacao'] },
         });
@@ -246,7 +246,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
         body:
           `A pressão do ar na estação caiu (${fall}) e a previsão dá ${risk.next6hProbPct}% de chance de chuva nas próximas 6 h. ` +
           (ai
-            ? 'A IA climática está ligada: regas agendadas podem ser puladas.'
+            ? 'A previsão de chuva está ligada: regas agendadas podem ser puladas.'
             : 'Considere adiar a próxima rega.'),
         at: null,
         link,

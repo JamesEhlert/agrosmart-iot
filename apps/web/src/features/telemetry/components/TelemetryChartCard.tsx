@@ -4,7 +4,8 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T00:45:00-03:00
- * VERSÃO: v5.67.1 (rótulos do eixo da pressão sem repetição); v5.67.0 (pressão do ar com eixo próprio); v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
+ * VERSÃO: v5.77.0 (gráfico logo abaixo dos sensores; chip escolhido aceso; nomes curtos; resumo em quadrinhos; sem jargão);
+ *         v5.67.1 (rótulos do eixo da pressão sem repetição); v5.67.0 (pressão do ar com eixo próprio); v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
  * PROPÓSITO: Gráfico analítico multi-série renderizado em HTML5 Canvas via Apache ECharts.
  * CHANGELOG:
  * - v5.67.0: (SENS-01) série "Pressão do Ar" (hPa). Só aparece quando o período tem pressão
@@ -39,7 +40,6 @@ import {
   Info,
   AlertTriangle,
   Check,
-  BarChart3,
   Download,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -53,6 +53,7 @@ import {
   toDateTimeLocalInputValue,
 } from '../../../shared/lib/formatters';
 import { buildTimeSeriesData, findGaps, formatAxisTime, formatGapDuration, gapThresholdMs } from '../model/chartTime';
+import { formatQuickValue } from '../model/quickChart';
 import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface TelemetryChartCardProps {
@@ -67,6 +68,8 @@ export interface SensorSeriesConfig {
   key: string;
   capability: SensorCapability;
   label: string;
+  /** v5.77.0 (UX-14): nome curto do chip (o nome completo fica no title e no aria-label). */
+  short: string;
   unit: string;
   color: string;
   defaultActive: boolean;
@@ -102,9 +105,38 @@ export function formatPressureAxis(v: number): string {
   return Number.isInteger(r) ? String(r) : r.toFixed(1);
 }
 
+/**
+ * v5.77.0 (UX-14): cor do texto sobre o chip aceso (fundo na cor do sensor). Cores claras
+ * (laranja, dourado) pedem texto escuro; as demais, branco. Luminância relativa da WCAG.
+ */
+export function chipTextColor(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return '#FFFFFF';
+  const n = parseInt(m[1], 16);
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  // contraste com branco = 1.05 / (L + 0.05); com quase-preto (#0D1218, L≈0.006) = (L + 0.05) / 0.056
+  return 1.05 / (L + 0.05) >= (L + 0.05) / 0.056 ? '#FFFFFF' : '#0D1218';
+}
+
+/** v5.77.0 (UX-14): frase da cobertura sem jargão (antes: "LTTB", "DynamoDB", "amostradas"). */
+export function coverageSentence(meta: { rawScannedCount: number; partialWindow: boolean; downsampled: boolean }, points: number): string {
+  const lidas = meta.rawScannedCount.toLocaleString('pt-BR');
+  if (meta.partialWindow) {
+    return `Período grande: o gráfico mostra só as ${lidas} leituras mais recentes. Escolha um período menor para ver tudo.`;
+  }
+  return meta.downsampled
+    ? `Mostrando ${points.toLocaleString('pt-BR')} pontos que resumem ${lidas} leituras deste período.`
+    : `Mostrando todas as ${points.toLocaleString('pt-BR')} leituras deste período.`;
+}
+
 export const SENSOR_SERIES: SensorSeriesConfig[] = [
   {
     key: 'soil',
+    short: 'Solo',
     capability: 'soil',
     label: 'Umidade do Solo',
     unit: '%',
@@ -115,6 +147,7 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
   },
   {
     key: 'air_hum',
+    short: 'Umidade do ar',
     capability: 'air',
     label: 'Umidade do Ar',
     unit: '%',
@@ -125,6 +158,7 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
   },
   {
     key: 'temp',
+    short: 'Temperatura',
     capability: 'air',
     label: 'Temperatura do Ar',
     unit: '°C',
@@ -135,6 +169,7 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
   },
   {
     key: 'pressure',
+    short: 'Pressão',
     capability: 'air',
     label: 'Pressão do Ar',
     unit: 'hPa',
@@ -147,6 +182,7 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
   },
   {
     key: 'light',
+    short: 'Luz',
     capability: 'light',
     label: 'Luminosidade',
     unit: '%',
@@ -158,6 +194,7 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
   },
   {
     key: 'rain',
+    short: 'Chuva',
     capability: 'rain',
     label: 'Sensor de Chuva',
     unit: '%',
@@ -169,6 +206,7 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
   },
   {
     key: 'uv',
+    short: 'UV',
     capability: 'uv',
     label: 'Índice UV',
     unit: '',
@@ -544,14 +582,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
       .map((conf) => {
         const validItems = chartItems.filter((item) => conf.isValidSample(item));
         if (validItems.length === 0) {
-          return {
-            ...conf,
-            last: 'FALHA',
-            min: '--',
-            avg: '--',
-            max: '--',
-            validCount: 0,
-          };
+          return { ...conf, last: null, min: null, avg: null, max: null, validCount: 0 };
         }
         let min = Infinity;
         let max = -Infinity;
@@ -563,14 +594,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
           sum += val;
         }
         const lastVal = conf.getter(validItems[validItems.length - 1]);
-        return {
-          ...conf,
-          last: lastVal.toFixed(1),
-          min: min.toFixed(1),
-          avg: (sum / validItems.length).toFixed(1),
-          max: max.toFixed(1),
-          validCount: validItems.length,
-        };
+        return { ...conf, last: lastVal, min, avg: sum / validItems.length, max, validCount: validItems.length };
       });
   }, [chartItems, activeKeys, availableSeries, isDataForCurrentDevice]);
 
@@ -603,7 +627,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
   return (
     <div className="bg-surface rounded-2xl border border-line p-4 sm:p-5 shadow-sm space-y-4">
       {/* 1. Barra de Períodos, Escala e Exportação */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-line pb-3 sm:pb-4">
         {/* v5.75.0 (WEB-58): no celular quebra a linha em vez de rolar escondido (os botões pareciam cortados) */}
         <div className="flex flex-wrap items-center gap-2 max-w-full">
           {(
@@ -626,7 +650,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
                     loadChartWindow(btn.key);
                   }
                 }}
-                className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`shrink-0 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                   isSelected
                     ? 'bg-brand text-white shadow-sm'
                     : 'bg-sunken text-ink-muted hover:text-ink'
@@ -646,22 +670,22 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
             type="button"
             onClick={() => setAutoScaleY((prev) => !prev)}
             title="Alternar entre foco nos picos (Escala Dinâmica) ou escala a partir do zero"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line hover:bg-sunken text-xs font-bold text-ink transition"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-line hover:bg-sunken text-xs font-bold text-ink transition"
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-brand" />
-            <span className="sm:hidden">{autoScaleY ? 'Y: Dinâmica' : 'Y: Base zero'}</span>
-            <span className="hidden sm:inline">{autoScaleY ? 'Escala Y: Dinâmica' : 'Escala Y: Base Zero'}</span>
+            <SlidersHorizontal className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
+            {/* v5.77.0 (UX-14): só o ícone no celular, para o gráfico subir na tela */}
+            <span className="sr-only sm:not-sr-only">{autoScaleY ? 'Escala Y: Dinâmica' : 'Escala Y: Base Zero'}</span>
           </button>
 
           {showCanvas && (
             <button
               type="button"
               onClick={handleExportPng}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line hover:bg-sunken text-xs font-bold text-ink transition"
+              title="Baixar o gráfico como imagem (PNG)"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-line hover:bg-sunken text-xs font-bold text-ink transition"
             >
-              <Download className="w-3.5 h-3.5 text-brand" />
-              <span className="sm:hidden">PNG</span>
-              <span className="hidden sm:inline">Baixar PNG</span>
+              <Download className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
+              <span className="sr-only sm:not-sr-only">Baixar PNG</span>
             </button>
           )}
 
@@ -669,10 +693,11 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
             type="button"
             disabled={isLoading}
             onClick={() => loadChartWindow()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sunken hover:bg-brand-soft/50 text-xs font-bold text-brand transition disabled:opacity-50"
+            title="Atualizar o gráfico"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl bg-sunken hover:bg-brand-soft/50 text-xs font-bold text-brand transition disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Atualizar</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">Atualizar</span>
           </button>
         </div>
       </div>
@@ -719,141 +744,39 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
         </div>
       )}
 
-      {/* 2. Seletor de Séries dos Sensores */}
-      {/* v5.58.0 (MOB-07): os chips são a legenda; no celular rolam numa linha só */}
-      <div className="flex flex-wrap items-center gap-2 pb-1" role="group" aria-label="Sensores no gráfico (legenda)">
+      {/* 2. Sensores (os chips são a legenda). v5.77.0 (UX-14): nome curto, chip escolhido "aceso" na cor do sensor */}
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2" role="group" aria-label="Sensores no gráfico (legenda)">
         {availableSeries.map((sensor) => {
           const isActive = activeKeys.includes(sensor.key);
+          const fullName = `${sensor.label}${sensor.unit ? ` (${sensor.unit})` : ''}`;
           return (
             <button
               key={sensor.key}
               type="button"
               aria-pressed={isActive}
+              aria-label={fullName}
+              title={fullName}
+              data-testid={`series-chip-${sensor.key}`}
               onClick={() => toggleSensorKey(sensor.key)}
-              style={{
-                borderColor: isActive ? sensor.color : pal.border,
-                backgroundColor: isActive ? `${sensor.color}18` : pal.bg,
-                color: isActive ? sensor.color : pal.muted,
-              }}
-              className="shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-xl border text-xs font-bold transition inline-flex items-center gap-1.5 shadow-sm"
+              style={
+                isActive
+                  ? { backgroundColor: sensor.color, borderColor: sensor.color, color: chipTextColor(sensor.color) }
+                  : { borderColor: pal.border, color: pal.text }
+              }
+              className="whitespace-nowrap px-3 py-1.5 rounded-full border text-xs font-bold transition inline-flex items-center gap-1.5 hover:brightness-110"
             >
-              {isActive ? <Check className="w-3.5 h-3.5" /> : <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: sensor.color }} aria-hidden="true" />}
-              <span>
-                {sensor.label} {sensor.unit ? `(${sensor.unit})` : ''}
-              </span>
+              {isActive ? (
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: sensor.color }} aria-hidden="true" />
+              )}
+              <span>{sensor.short}</span>
             </button>
           );
         })}
       </div>
 
-      {/* 3. Barra de Transparência de Cobertura */}
-      {isDataForCurrentDevice && coverageMeta && chartItems.length > 0 && (
-        <div
-          className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
-            coverageMeta.partialWindow
-              ? 'bg-amber-50 border-amber-200 text-warning'
-              : 'bg-sunken/60 border-line text-ink-muted'
-          }`}
-        >
-          <div className="flex items-center gap-2 font-semibold">
-            {coverageMeta.partialWindow ? (
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-            ) : (
-              <Info className="w-4 h-4 text-brand shrink-0" />
-            )}
-            <span>
-              {coverageMeta.partialWindow
-                ? `Janela parcial (alta frequência): varridos ${coverageMeta.rawScannedCount.toLocaleString('pt-BR')} registros mais recentes -> exibindo ${chartItems.length} pontos amostrados.`
-                : `Cobertura completa: ${coverageMeta.rawScannedCount.toLocaleString('pt-BR')} leituras analisadas no DynamoDB (${
-                    coverageMeta.downsampled
-                      ? `amostradas em ${chartItems.length} pontos`
-                      : `${chartItems.length} pontos exatos`
-                  }).`}
-            </span>
-          </div>
-
-          {timeInfo.gaps.length > 0 && (
-            <span className="font-semibold" data-testid="chart-gaps">
-              {timeInfo.gaps.length === 1
-                ? `1 intervalo sem leituras (${formatGapDuration(timeInfo.longest)})`
-                : `${timeInfo.gaps.length} intervalos sem leituras (o maior: ${formatGapDuration(timeInfo.longest)})`}
-              : a linha fica interrompida.
-            </span>
-          )}
-
-          {coverageMeta.coveredStartTs && coverageMeta.coveredEndTs && (
-            <span className="font-bold text-ink">
-              Coberto:{' '}
-              {formatWithDeviceTimezone(
-                new Date(coverageMeta.coveredStartTs * 1000),
-                tzOffset,
-                false,
-              )}{' '}
-              até{' '}
-              {formatWithDeviceTimezone(
-                new Date(coverageMeta.coveredEndTs * 1000),
-                tzOffset,
-                false,
-              )}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* 4. Estatísticas Resumidas da Amostra Exibida */}
-      {summaryStats.length > 0 && (
-        <div className="flex sm:grid overflow-x-auto sm:overflow-visible snap-x snap-mandatory sm:grid-cols-2 lg:grid-cols-3 gap-3 -mx-1 px-1 pb-1 sm:pb-0">
-          {summaryStats.map((st) => (
-            <div
-              key={st.key}
-              className={`shrink-0 ${summaryStats.length > 1 ? 'w-[82%]' : 'w-full'} sm:w-auto snap-start p-3.5 rounded-xl border flex flex-col justify-between gap-1.5`}
-              style={{
-                backgroundColor: `${st.color}0D`,
-                borderColor: `${st.color}38`,
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <span
-                  className="text-xs font-extrabold flex items-center gap-1.5"
-                  style={{ color: st.color }}
-                >
-                  <BarChart3 className="w-4 h-4" />
-                  {st.label}
-                </span>
-                <span className="text-xs font-extrabold text-ink">
-                  Último: {st.last}
-                  {st.last !== 'FALHA' ? st.unit : ''}
-                </span>
-              </div>
-              <div className="text-xs font-semibold text-ink-muted flex justify-between pt-1 border-t border-black/5">
-                <span>
-                  Mín (amostra):{' '}
-                  <strong className="text-ink">
-                    {st.min}
-                    {st.min !== '--' ? st.unit : ''}
-                  </strong>
-                </span>
-                <span>
-                  Méd:{' '}
-                  <strong className="text-ink">
-                    {st.avg}
-                    {st.avg !== '--' ? st.unit : ''}
-                  </strong>
-                </span>
-                <span>
-                  Máx:{' '}
-                  <strong className="text-ink">
-                    {st.max}
-                    {st.max !== '--' ? st.unit : ''}
-                  </strong>
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* 5. Container Sempre Montado com Dimensões Reais para o Canvas ECharts */}
+      {/* 3. Gráfico logo abaixo dos sensores (v5.77.0: no celular aparece sem rolar). Container sempre montado para o ECharts */}
       <div className="relative h-[300px] sm:h-[420px] w-full rounded-xl border border-[#EEF2F5] bg-subtle p-2">
         <div
           ref={chartContainerRef}
@@ -866,7 +789,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
           <div className="absolute inset-0 z-10 bg-white/85 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 rounded-xl">
             <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin" />
             <span className="text-xs font-bold text-brand">
-              Processando série temporal na AWS Lambda...
+              Carregando leituras…
             </span>
           </div>
         )}
@@ -903,6 +826,78 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
           </div>
         )}
       </div>
+
+      {/* 4. Resumo do período (v5.77.0, UX-14: mesmos quadrinhos da janela rápida de 24 h) */}
+      {summaryStats.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="chart-stats">
+          {summaryStats.map((st) => (
+            <div key={st.key} className="rounded-xl border border-line bg-subtle p-3">
+              <p className="flex items-center gap-1.5 text-xs font-extrabold text-ink mb-2">
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: st.color }} aria-hidden="true" />
+                {st.label}
+                {st.validCount === 0 && <span className="text-danger font-bold">· sem leitura válida</span>}
+              </p>
+              <dl className="grid grid-cols-4 gap-1.5 text-center">
+                {[
+                  { k: 'Última', v: st.last },
+                  { k: 'Mínima', v: st.min },
+                  { k: 'Média', v: st.avg },
+                  { k: 'Máxima', v: st.max },
+                ].map((cell) => (
+                  <div key={cell.k} className="rounded-lg bg-sunken/60 border border-line px-1 py-1.5">
+                    <dt className="text-[11px] font-semibold text-ink-muted">{cell.k}</dt>
+                    <dd className="text-sm font-extrabold text-ink tabular-nums">{formatQuickValue(cell.v, st.unit)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 5. De onde vêm os pontos (frase simples; aviso só quando o período foi cortado) */}
+      {isDataForCurrentDevice && coverageMeta && chartItems.length > 0 && (
+        <div
+          data-testid="chart-coverage"
+          className={`text-xs flex flex-wrap items-center gap-x-3 gap-y-1 ${
+            coverageMeta.partialWindow ? 'p-3 rounded-xl border bg-amber-50 border-amber-200 text-warning' : 'text-ink-muted'
+          }`}
+        >
+          <span className="flex items-center gap-1.5 font-semibold">
+            {coverageMeta.partialWindow ? (
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <Info className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden="true" />
+            )}
+            {coverageSentence(coverageMeta, chartItems.length)}
+          </span>
+          {timeInfo.gaps.length > 0 && (
+            <span className="font-semibold" data-testid="chart-gaps">
+              {timeInfo.gaps.length === 1
+                ? `1 intervalo sem leituras (${formatGapDuration(timeInfo.longest)})`
+                : `${timeInfo.gaps.length} intervalos sem leituras (o maior: ${formatGapDuration(timeInfo.longest)})`}
+              : a linha fica interrompida.
+            </span>
+          )}
+
+          {coverageMeta.coveredStartTs && coverageMeta.coveredEndTs && (
+            <span className="font-semibold">
+              De{' '}
+              {formatWithDeviceTimezone(
+                new Date(coverageMeta.coveredStartTs * 1000),
+                tzOffset,
+                false,
+              )}{' '}
+              até{' '}
+              {formatWithDeviceTimezone(
+                new Date(coverageMeta.coveredEndTs * 1000),
+                tzOffset,
+                false,
+              )}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

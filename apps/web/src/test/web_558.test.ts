@@ -83,13 +83,14 @@ describe('MOB-07 gráfico no celular', () => {
   it('WEB-558-07 chips dos sensores são a legenda (cor visível mesmo desligado) e quebram a linha no celular (v5.75.0, WEB-58)', () => {
     const card = src('features/telemetry/components/TelemetryChartCard.tsx');
     expect(card).toContain('aria-label="Sensores no gráfico (legenda)"');
-    expect(card).toContain('flex flex-wrap items-center gap-2 pb-1" role="group" aria-label="Sensores no gráfico (legenda)"');
+    // v5.77.0 (UX-14): chips menores (nome curto) e o escolhido "aceso" na cor do sensor
+    expect(card).toContain('flex flex-wrap items-center gap-1.5 sm:gap-2" role="group" aria-label="Sensores no gráfico (legenda)"');
     expect(card).not.toContain('flex-nowrap sm:flex-wrap');
     expect(card).toContain('style={{ backgroundColor: sensor.color }}');
   });
-  it('WEB-558-08 resumos em carrossel no celular e gráfico com 300 px (420 no computador)', () => {
+  it('WEB-558-08 resumos em quadrinhos (v5.77.0, antes carrossel) e gráfico com 300 px (420 no computador)', () => {
     const card = src('features/telemetry/components/TelemetryChartCard.tsx');
-    expect(card).toContain('snap-x snap-mandatory');
+    expect(card).toContain('data-testid="chart-stats"');
     expect(card).toContain('h-[300px] sm:h-[420px]');
   });
 });

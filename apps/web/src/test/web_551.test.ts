@@ -101,7 +101,10 @@ describe('WEB-551 eventos no fuso em que aconteceram', () => {
 
   it('WEB-551-08 lista e janela de auditoria usam o fuso do evento', () => {
     const tl = src('features/events/components/EventsTimeline.tsx');
-    expect(tl).toContain('formatWithDeviceTimezone(log.deviceEventAt ?? log.timestamp, eventTimezone(log, tzOffset).offset)');
+    // v5.77.0 (UX-15): a linha mostra a hora no fuso do evento; a data completa fica no title
+    expect(tl).toContain('const tzInfo = eventTimezone(log, tzOffset);');
+    expect(tl).toContain('stationTimeLabel(when, tzInfo.offset)');
+    expect(tl).toContain('formatWithDeviceTimezone(when, tzInfo.offset)');
     expect(tl).toContain('fuso na época');
     expect(tl).toContain('timezoneOffset={selectedLog ? eventTimezone(selectedLog, tzOffset).offset : tzOffset}');
   });

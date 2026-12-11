@@ -226,7 +226,7 @@ export function LoginPage() {
             <div className="p-4 rounded-2xl bg-black/20 border border-white/15 backdrop-blur-sm">
               <div className="flex items-center gap-2.5 text-[#00E676] font-bold text-sm mb-1">
                 <Activity className="w-4 h-4" />
-                <span>Gráficos Canvas & IA Climática</span>
+                <span>Gráficos e previsão de chuva</span>
               </div>
               <p className="text-xs text-emerald-100/80 leading-relaxed">
                 Visualização de séries temporais com downsampling server-side e bloqueio preventivo

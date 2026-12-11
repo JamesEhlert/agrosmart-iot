@@ -151,7 +151,7 @@ describe('WEB-5670 chuva provável (estação x Open-Meteo)', () => {
     expect(high?.severity).toBe('warning');
     expect(high?.body).toContain('−2,4 hPa em 3 h');
     expect(high?.body).toContain('70%');
-    expect(high?.body).toContain('IA climática está ligada');
+    expect(high?.body).toContain('previsão de chuva está ligada'); // v5.77.0 (UX-16): sem "IA climática"
     const watch = ids(-4, 10).find((n) => n.id === 'state:prain:watch');
     expect(watch?.severity).toBe('info');
     expect(watch?.body).toContain('Caiu 4,0 hPa em 3 h');

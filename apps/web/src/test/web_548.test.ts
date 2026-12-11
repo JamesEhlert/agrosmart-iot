@@ -27,7 +27,7 @@ describe('WEB-548 última versão da V5', () => {
   });
   it('WEB-548-05 MOB-08 filtros da agenda ocupam a largura no celular', () => {
     const t = src('features/schedules/components/ScheduleList.tsx');
-    expect(t).toContain('w-full sm:w-56');
+    expect(t).toContain('w-full sm:w-48'); // v5.77.0 (UX-16): busca mais estreita para os filtros caberem numa linha
     expect(t).not.toContain('Pausada — não será executada');
   });
   it('WEB-548-06 MOB-09 cabeçalho do cartão de clima empilha no celular', () => {

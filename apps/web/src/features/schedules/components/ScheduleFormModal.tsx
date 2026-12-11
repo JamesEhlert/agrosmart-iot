@@ -3,8 +3,8 @@
  * ARQUIVO: src/features/schedules/components/ScheduleFormModal.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Teto 5 min na Demo)
- * DATA DE ATUALIZAÇÃO: 2026-11-22T05:30:00Z (UTC)
- * VERSÃO: v5.30.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-11T07:50:00Z (UTC)
+ * VERSÃO: v5.77.0 (seletor de horário próprio, UX-17); v5.30.0
  * PROPÓSITO: Modal unificado para Criação e Edição de rotinas de irrigação automática,
  *            respeitando o limite de 5 minutos para sessões Demo e 15 minutos para o
  *            Operador Titular.
@@ -20,6 +20,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { TimePicker24 } from './TimePicker24';
 import {
   Clock,
   Tag,
@@ -219,21 +220,14 @@ export function ScheduleFormModal({
           </div>
 
           {/* 2. Horário de Início e Status Ativo/Pausado */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <div className="p-3.5 rounded-xl bg-sunken/60 border border-line">
-              <label htmlFor="schedule-time-input" className="block text-xs font-bold text-ink mb-1">
-                Horário de Disparo (24h)
+              <label htmlFor="schedule-time-input" className="flex items-center gap-1.5 text-xs font-bold text-ink mb-2">
+                <Clock className="w-4 h-4 text-brand" aria-hidden="true" />
+                Horário da rega (24 h)
               </label>
-              <div className="flex items-center gap-2 mt-1.5">
-                <Clock className="w-4 h-4 text-brand" />
-                <input
-                  id="schedule-time-input"
-                  type="time"
-                  value={time}
-                  onChange={(e) => setTime(e.target.value)}
-                  className="flex-1 px-3 py-1.5 rounded-lg border border-line bg-surface text-base font-extrabold text-brand-strong focus:outline-none focus:border-brand"
-                />
-              </div>
+              {/* v5.77.0 (UX-17): seletor próprio (+/−, digitação e atalhos) no lugar do relógio nativo */}
+              <TimePicker24 id="schedule-time-input" value={time} onChange={setTime} disabled={isSaving} />
             </div>
 
             <div className="p-3.5 rounded-xl bg-sunken/60 border border-line flex flex-col justify-between">
