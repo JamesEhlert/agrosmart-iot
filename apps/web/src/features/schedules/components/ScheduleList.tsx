@@ -18,7 +18,7 @@
  * =====================================================================================
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
   Plus,
@@ -38,6 +38,7 @@ import {
   PauseCircle,
   PlayCircle,
   Timer,
+  MoreHorizontal,
 } from 'lucide-react';
 import { useAuth } from '../../auth/hooks/useAuth';
 import { DeviceModel } from '../../devices/model/device.types';
@@ -557,128 +558,113 @@ export function ScheduleList({ device }: ScheduleListProps) {
             <p className="text-xs font-bold text-ink-muted inline-flex items-center gap-1">
               Agendas <InfoTip k="limiteAgendas" align="right" />
             </p>
+            {/* v5.80.0 (UX-28): um número só ("4 de 5 ativas"); o limite aparece só perto dele (ou para o convidado) */}
             <p className="text-lg font-extrabold text-ink">
-              {activeCount}
-              <span className="text-xs font-bold text-ink-muted"> {activeCount === 1 ? 'ativa' : 'ativas'} de {schedules.length}</span>
+              {activeCount} de {schedules.length}
+              <span className="text-xs font-bold text-ink-muted"> {activeCount === 1 ? 'ativa' : 'ativas'}</span>
             </p>
-            <p className={`text-xs font-semibold ${createBlocked ? 'text-warning' : 'text-ink-muted'}`}>
-              {isDemoUser
-                ? `Suas vagas: ${demoSessionScheduleCount} de ${DEMO_MAX_SCHEDULES_PER_SESSION}`
-                : `Limite: ${ownerCount} de ${OWNER_MAX_SCHEDULES}`}
-            </p>
+            {(isDemoUser || ownerCount >= OWNER_MAX_SCHEDULES - 2) && (
+              <p className={`text-xs font-semibold ${createBlocked ? 'text-warning' : 'text-ink-muted'}`}>
+                {isDemoUser
+                  ? `Suas vagas: ${demoSessionScheduleCount} de ${DEMO_MAX_SCHEDULES_PER_SESSION}`
+                  : `Limite: ${ownerCount} de ${OWNER_MAX_SCHEDULES}`}
+              </p>
+            )}
           </div>
         </div>
       </div>
 
-      {/* 2. Filtros e visão */}
+      {/* 2. Filtros e visão. v5.80.0 (UX-28): 2 linhas no celular; "Pausar/Ativar todas" no menu "⋯" */}
       {schedules.length > 0 && (
-        <div className="bg-surface rounded-2xl border border-line p-3 shadow-sm flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
-          {/* v5.77.0 (UX-16): numa linha só no computador (ordem sem rótulo, busca mais estreita) */}
-          <div className="flex flex-col sm:flex-row sm:flex-wrap xl:flex-nowrap sm:items-center gap-2 w-full sm:w-auto">
-            <div className="flex rounded-xl bg-sunken p-1 overflow-x-auto max-w-full" role="group" aria-label="Situação">
-              {statusChips.map((c) => (
-                <button
-                  key={c.key}
-                  type="button"
-                  aria-pressed={status === c.key}
-                  onClick={() => setStatus(c.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
-                    status === c.key ? 'bg-surface text-brand shadow-sm' : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {c.label} <span className="opacity-70">{c.n}</span>
-                </button>
-              ))}
-            </div>
-            <label className="relative w-full sm:w-auto">
-              <span className="sr-only">Buscar rotina por nome ou horário</span>
-              <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                inputMode="search"
-                autoComplete="off"
-                maxLength={80}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Buscar por nome ou horário"
-                className="w-full sm:w-48 pl-9 pr-8 py-2 rounded-xl border border-line text-xs focus:outline-none focus:border-brand"
-              />
-              {query && (
-                <button
-                  type="button"
-                  aria-label="Limpar busca"
-                  onClick={() => setQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-ink-muted hover:bg-sunken"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </label>
+        <div className="bg-surface rounded-2xl border border-line p-3 shadow-sm flex flex-wrap items-center gap-2" data-testid="schedules-filters">
+          <div className="flex rounded-xl bg-sunken p-1 overflow-x-auto max-w-full" role="group" aria-label="Situação">
+            {statusChips.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                aria-pressed={status === c.key}
+                onClick={() => setStatus(c.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+                  status === c.key ? 'bg-surface text-brand shadow-sm' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                {c.label} <span className="opacity-70">{c.n}</span>
+              </button>
+            ))}
           </div>
 
-          <div className="flex flex-wrap xl:flex-nowrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
-            {view === 'list' && (
-              <label className="text-xs font-bold text-ink-muted inline-flex items-center gap-1.5">
-                <span className="sr-only">Ordem</span>
-                <select
-                  value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as ScheduleSortMode)}
-                  className="px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs font-bold text-ink focus:outline-none focus:border-brand"
-                >
-                  <option value="next">Ordem: próxima rega</option>
-                  <option value="time">Ordem: horário do dia</option>
-                </select>
-              </label>
-            )}
-            <div className="flex rounded-xl bg-sunken p-1" role="group" aria-label="Visualização">
-              {(
-                [
-                  { key: 'list', label: 'Lista', icon: <ListIcon className="w-3.5 h-3.5" /> },
-                  { key: 'week', label: 'Semana', icon: <CalendarDays className="w-3.5 h-3.5" /> },
-                ] as const
-              ).map((v) => (
-                <button
-                  key={v.key}
-                  type="button"
-                  aria-pressed={view === v.key}
-                  onClick={() => setView(v.key)}
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    view === v.key ? 'bg-surface text-brand shadow-sm' : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {v.icon}
-                  {v.label}
-                </button>
-              ))}
-            </div>
-            {!isDemoUser && (
-              <>
-                {activeCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={bulkBusy}
-                    onClick={() => bulkSet(false)}
-                    title="Pausa todas as rotinas (ex.: férias ou época de chuva). Dá para ativar de novo depois."
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-line text-xs font-bold text-ink-muted hover:text-ink hover:bg-sunken disabled:opacity-50"
-                  >
-                    <PauseCircle className="w-3.5 h-3.5" />
-                    Pausar todas
-                  </button>
-                )}
-                {pausedCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={bulkBusy}
-                    onClick={() => bulkSet(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-brand/40 text-xs font-bold text-brand hover:bg-brand-soft/30 disabled:opacity-50"
-                  >
-                    <PlayCircle className="w-3.5 h-3.5" />
-                    Ativar todas
-                  </button>
-                )}
-              </>
-            )}
+          <div className="flex rounded-xl bg-sunken p-1 ml-auto sm:ml-0" role="group" aria-label="Visualização">
+            {(
+              [
+                { key: 'list', label: 'Lista', icon: <ListIcon className="w-3.5 h-3.5" /> },
+                { key: 'week', label: 'Semana', icon: <CalendarDays className="w-3.5 h-3.5" /> },
+              ] as const
+            ).map((v) => (
+              <button
+                key={v.key}
+                type="button"
+                aria-pressed={view === v.key}
+                aria-label={v.label}
+                title={v.label}
+                onClick={() => setView(v.key)}
+                className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  view === v.key ? 'bg-surface text-brand shadow-sm' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                {v.icon}
+                <span className="hidden sm:inline">{v.label}</span>
+              </button>
+            ))}
           </div>
+
+          <label className="relative flex-1 min-w-[9rem] sm:flex-none">
+            <span className="sr-only">Buscar rotina por nome ou horário</span>
+            <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              inputMode="search"
+              autoComplete="off"
+              maxLength={80}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar"
+              className="w-full sm:w-48 pl-9 pr-8 py-2 rounded-xl border border-line text-xs focus:outline-none focus:border-brand"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Limpar busca"
+                onClick={() => setQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-ink-muted hover:bg-sunken"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </label>
+
+          {view === 'list' && (
+            <label className="text-xs font-bold text-ink-muted inline-flex items-center gap-1.5">
+              <span className="sr-only">Ordem</span>
+              <select
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as ScheduleSortMode)}
+                className="px-2.5 py-2 rounded-lg border border-line bg-surface text-xs font-bold text-ink focus:outline-none focus:border-brand"
+              >
+                <option value="next">Próxima rega</option>
+                <option value="time">Horário do dia</option>
+              </select>
+            </label>
+          )}
+
+          {!isDemoUser && (activeCount > 0 || pausedCount > 0) && (
+            <BulkActionsMenu
+              busy={bulkBusy}
+              canPause={activeCount > 0}
+              canResume={pausedCount > 0}
+              onPause={() => bulkSet(false)}
+              onResume={() => bulkSet(true)}
+            />
+          )}
         </div>
       )}
 
@@ -790,6 +776,76 @@ export function ScheduleList({ device }: ScheduleListProps) {
         timezoneOffset={tz}
         onClose={() => setIsModalOpen(false)}
       />
+    </div>
+  );
+}
+
+/**
+ * v5.80.0 (UX-28): menu "⋯" com as ações em lote (Pausar todas / Ativar todas). Fecha com Esc,
+ * com clique fora e depois de escolher; o foco volta para o botão.
+ */
+function BulkActionsMenu({ busy, canPause, canResume, onPause, onResume }: {
+  busy: boolean; canPause: boolean; canResume: boolean; onPause: () => void; onResume: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setOpen(false); btnRef.current?.focus(); }
+    };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+
+  const pick = (fn: () => void) => { setOpen(false); btnRef.current?.focus(); fn(); };
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        ref={btnRef}
+        type="button"
+        aria-label="Mais ações"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={busy}
+        onClick={() => setOpen((v) => !v)}
+        className="p-2 rounded-xl border border-line text-ink-muted hover:text-ink hover:bg-sunken disabled:opacity-50"
+        data-testid="schedules-more"
+      >
+        <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-20 mt-1 w-48 rounded-xl border border-line bg-surface shadow-lg p-1">
+          {canPause && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => pick(onPause)}
+              title="Pausa todas as rotinas (ex.: férias ou época de chuva). Dá para ativar de novo depois."
+              className="w-full inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold text-ink hover:bg-sunken"
+            >
+              <PauseCircle className="w-4 h-4" aria-hidden="true" /> Pausar todas
+            </button>
+          )}
+          {canResume && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => pick(onResume)}
+              className="w-full inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold text-brand hover:bg-sunken"
+            >
+              <PlayCircle className="w-4 h-4" aria-hidden="true" /> Ativar todas
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

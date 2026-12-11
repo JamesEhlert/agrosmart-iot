@@ -182,45 +182,48 @@ export function LoginPage() {
           </div>
 
           <h1 className="text-4xl xl:text-5xl font-extrabold tracking-tight leading-tight mt-8">
-            Irrigação Autônoma de Precisão & Telemetria Multi-Cloud.
+            Irrigação automática, controlada de qualquer lugar.
           </h1>
           <p className="text-base text-emerald-100/90 mt-4 max-w-xl leading-relaxed">
-            Centro de comando web em tempo real integrado à estação física ESP32 (FreeRTOS),
-            Amazon Web Services (IoT Core, DynamoDB, S3, Lambda) e Google Cloud Firestore.
+            Uma estação de verdade, com ESP32, ligada à AWS e ao Firebase. Pelo site você vê os sensores,
+            rega na hora e agenda as regas; a previsão de chuva evita regar à toa.
           </p>
 
           <div className="grid grid-cols-2 gap-4 mt-10 max-w-2xl">
             <div className="p-4 rounded-2xl bg-black/20 border border-white/15 backdrop-blur-sm">
               <div className="flex items-center gap-2.5 text-[#00E676] font-bold text-sm mb-1">
                 <Cpu className="w-4 h-4" />
-                <span>Edge Computing FreeRTOS</span>
+                <span>Funciona mesmo sem internet</span>
               </div>
-              <p className="text-xs text-emerald-100/80 leading-relaxed">
-                4 Tasks concorrentes, fila offline WAL em MicroSD, Edge Rain Interlock (&lt;600ms) e
-                particionamento Dual-Bank OTA.
+              <p className="text-xs text-emerald-100/90 leading-relaxed">
+                Sem conexão, a estação guarda as leituras no cartão de memória e envia tudo quando volta. Se chover, fecha a válvula na hora.
               </p>
+              {/* v5.80.0 (UX-25): o termo técnico fica pequeno, para quem quiser */}
+              <p className="mt-1.5 text-[11px] font-mono text-emerald-100/60">ESP32 · FreeRTOS · fila no microSD · OTA com volta automática</p>
             </div>
 
             <div className="p-4 rounded-2xl bg-black/20 border border-white/15 backdrop-blur-sm">
               <div className="flex items-center gap-2.5 text-[#00E676] font-bold text-sm mb-1">
                 <Cloud className="w-4 h-4" />
-                <span>AWS Serverless Data Plane</span>
+                <span>Nuvem segura</span>
               </div>
-              <p className="text-xs text-emerald-100/80 leading-relaxed">
-                Ingestão mTLS X.509 direta no DynamoDB, paginação assinada HMAC-SHA256 e cofre OTA
-                privado no Amazon S3.
+              <p className="text-xs text-emerald-100/90 leading-relaxed">
+                Cada estação tem um certificado próprio, e só firmware assinado entra na placa.
               </p>
+              {/* v5.80.0 (UX-25): o termo técnico fica pequeno, para quem quiser */}
+              <p className="mt-1.5 text-[11px] font-mono text-emerald-100/60">AWS IoT Core (mTLS) · Lambda · DynamoDB · S3</p>
             </div>
 
             <div className="p-4 rounded-2xl bg-black/20 border border-white/15 backdrop-blur-sm">
               <div className="flex items-center gap-2.5 text-[#00E676] font-bold text-sm mb-1">
                 <ShieldCheck className="w-4 h-4" />
-                <span>Transações ACID & Zero-Trust</span>
+                <span>Um pedido, uma rega</span>
               </div>
-              <p className="text-xs text-emerald-100/80 leading-relaxed">
-                Locks transacionais no Firestore contra acionamentos concorrentes e validação JWT
-                RS256 via JWKS.
+              <p className="text-xs text-emerald-100/90 leading-relaxed">
+                Repetir um comando nunca abre a válvula duas vezes, e cada acesso é conferido no servidor.
               </p>
+              {/* v5.80.0 (UX-25): o termo técnico fica pequeno, para quem quiser */}
+              <p className="mt-1.5 text-[11px] font-mono text-emerald-100/60">comandos idempotentes · transações no Firestore · JWT RS256</p>
             </div>
 
             <div className="p-4 rounded-2xl bg-black/20 border border-white/15 backdrop-blur-sm">
@@ -228,16 +231,17 @@ export function LoginPage() {
                 <Activity className="w-4 h-4" />
                 <span>Gráficos e previsão de chuva</span>
               </div>
-              <p className="text-xs text-emerald-100/80 leading-relaxed">
-                Visualização de séries temporais com downsampling server-side e bloqueio preventivo
-                de chuva via Open-Meteo 3h.
+              <p className="text-xs text-emerald-100/90 leading-relaxed">
+                Histórico de cada sensor e agenda pulada quando a previsão indica chuva.
               </p>
+              {/* v5.80.0 (UX-25): o termo técnico fica pequeno, para quem quiser */}
+              <p className="mt-1.5 text-[11px] font-mono text-emerald-100/60">ECharts · Open-Meteo · séries reduzidas no servidor</p>
             </div>
           </div>
         </div>
 
         <div className="relative z-10 pt-8 border-t border-white/15 flex items-center justify-between text-xs text-emerald-100/80">
-          <span>Arquitetura e Engenharia: James Rafael Ehlert Reinard</span>
+          <span>Projeto de James Rafael Ehlert Reinard</span>
           <span className="font-mono font-bold text-white">Web {APP_VERSION_LABEL}</span>
         </div>
       </div>
@@ -251,15 +255,17 @@ export function LoginPage() {
             </div>
             <h2 className="text-2xl font-extrabold text-ink">
               {mode === 'operator'
-                ? 'Acessar Painel de Controle'
+                ? 'Entrar'
                 : mode === 'demo_token'
                   ? 'Entrar como convidado'
-                  : 'Simulador de Onboarding Comercial'}
+                  : 'Como seria o cadastro de um cliente'}
             </h2>
             <p className="text-xs font-medium text-ink-muted mt-1">
               {mode === 'demo_token'
                 ? 'Sem conta e sem senha: use o código do passe que você recebeu.'
-                : 'Autenticação federada sincronizada com o ecossistema AgroSmart V5'}
+                : mode === 'operator'
+                  ? 'O titular entra com a conta Google. Convidado entra com o código do passe.'
+                  : 'Uma simulação: nada é gravado.'}
             </p>
           </div>
 
@@ -288,8 +294,8 @@ export function LoginPage() {
           </Link>
 
           <div className="bg-surface rounded-3xl border border-line p-6 sm:p-8 shadow-xl">
-            {/* Seletor de 3 Abas: Operador | Usuário Teste | Onboarding (Simulação) */}
-            <div className="grid grid-cols-3 rounded-xl bg-sunken p-1 mb-6 gap-1">
+            {/* v5.80.0 (UX-25): 2 abas (Titular | Convidado); o cadastro simulado virou link no fim do cartão */}
+            <div className="grid grid-cols-2 rounded-xl bg-sunken p-1 mb-6 gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -303,7 +309,7 @@ export function LoginPage() {
                     : 'text-ink-muted hover:text-ink'
                 }`}
               >
-                Operador
+                Titular
               </button>
               <button
                 type="button"
@@ -319,22 +325,6 @@ export function LoginPage() {
                 }`}
               >
                 Convidado
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signup_sim');
-                  setSimCompleted(false);
-                  setErrorMsg(null);
-                  setInfoMsg(null);
-                }}
-                className={`py-2 text-xs font-extrabold rounded-lg transition ${
-                  mode === 'signup_sim'
-                    ? 'bg-surface text-brand shadow-sm'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                Novo Cliente
               </button>
             </div>
 
@@ -358,9 +348,8 @@ export function LoginPage() {
             {mode === 'operator' && (
               <div className="space-y-5">
                 <div className="p-3.5 rounded-2xl bg-sunken/70 border border-line text-xs text-ink-muted leading-relaxed">
-                  Acesso administrativo protegido por autenticação federada{' '}
-                  <strong className="text-ink">Google OAuth 2.0</strong> com validação de
-                  autorização no servidor.
+                  Só o titular da estação entra aqui, com a conta <strong className="text-ink">Google</strong>.
+                  A permissão é conferida no servidor, não só na tela.
                 </div>
 
                 <button
@@ -507,7 +496,7 @@ export function LoginPage() {
                 <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-ink space-y-1">
                   <div className="font-extrabold text-warning flex items-center gap-1.5">
                     <Info className="w-4 h-4 shrink-0" />
-                    <span>Modo Demonstração de Onboarding (Sem Escrita no Banco)</span>
+                    <span>Simulação: nada é gravado</span>
                   </div>
                   <p className="leading-relaxed text-ink-muted">
                     Como este ambiente controla um protótipo físico real em bancada/jardim, o
@@ -520,7 +509,7 @@ export function LoginPage() {
                   <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3 text-xs">
                     <div className="flex items-center gap-2 text-sm font-extrabold text-brand-strong">
                       <CheckCircle2 className="w-5 h-5 text-brand" />
-                      <span>Simulação de Onboarding Concluída!</span>
+                      <span>Simulação concluída</span>
                     </div>
                     <p className="text-ink leading-relaxed">
                       Em produção comercial, o produtor <strong>{simName}</strong> ({simEmail})
@@ -528,15 +517,14 @@ export function LoginPage() {
                     </p>
                     <ol className="list-decimal list-inside space-y-1 text-ink-muted font-medium">
                       <li>
-                        Criação do perfil Multi-Tenant <code>users/&#123;uid&#125;</code> com{' '}
-                        <code>role: &quot;customer&quot;</code>;
+                        Cria o perfil do cliente, com o papel de cliente;
                       </li>
                       <li>
-                        Reivindicação atômica do hardware <code>{simSerial}</code> via código de
-                        pareamento gravado na fábrica;
+                        Liga a estação <code>{simSerial}</code> à conta pelo código de pareamento
+                        gravado na fábrica;
                       </li>
                       <li>
-                        Isolamento imediato de telemetria e comandos via regras Zero-Trust.
+                        Cada cliente só vê e comanda as próprias estações.
                       </li>
                     </ol>
                     <button
@@ -544,14 +532,14 @@ export function LoginPage() {
                       onClick={() => setMode('demo_token')}
                       className="w-full py-2.5 rounded-xl bg-brand text-white font-extrabold text-xs"
                     >
-                      Ir para Acesso de Usuário Teste
+                      Entrar como convidado
                     </button>
                   </div>
                 ) : (
                   <form onSubmit={handleSimulatedSignup} className="space-y-3.5">
                     <div>
                       <label htmlFor="sim-name" className="block text-xs font-bold text-ink mb-1">
-                        Nome do Produtor / Fazenda (Simulado)
+                        Nome do produtor ou da fazenda (simulado)
                       </label>
                       <div className="relative">
                         <UserIcon className="w-4 h-4 text-ink-muted absolute left-3.5 top-3" />
@@ -569,7 +557,7 @@ export function LoginPage() {
 
                     <div>
                       <label htmlFor="sim-email" className="block text-xs font-bold text-ink mb-1">
-                        E-mail Corporativo (Simulado)
+                        E-mail (simulado)
                       </label>
                       <div className="relative">
                         <Mail className="w-4 h-4 text-ink-muted absolute left-3.5 top-3" />
@@ -588,7 +576,7 @@ export function LoginPage() {
 
                     <div>
                       <label htmlFor="sim-serial" className="block text-xs font-bold text-ink mb-1">
-                        ID Serial da Caixa AgroSmart (Thing Name)
+                        Número de série da estação
                       </label>
                       <div className="relative">
                         <Cpu className="w-4 h-4 text-ink-muted absolute left-3.5 top-3" />
@@ -616,6 +604,32 @@ export function LoginPage() {
               </div>
             )}
           </div>
+
+          {/* v5.80.0 (UX-25): o cadastro simulado saiu das abas ("Novo Cliente" confundia) */}
+          <p className="mt-4 text-center text-xs text-ink-muted">
+            {mode === 'signup_sim' ? (
+              <button
+                type="button"
+                data-testid="login-back"
+                onClick={() => { setMode('operator'); setErrorMsg(null); setInfoMsg(null); }}
+                className="font-bold text-brand hover:text-brand-strong"
+              >
+                Voltar para entrar
+              </button>
+            ) : (
+              <>
+                Ainda não tem estação?{' '}
+                <button
+                  type="button"
+                  data-testid="login-signup-sim"
+                  onClick={() => { setMode('signup_sim'); setSimCompleted(false); setErrorMsg(null); setInfoMsg(null); }}
+                  className="font-bold text-brand hover:text-brand-strong"
+                >
+                  Veja como seria o cadastro
+                </button>
+              </>
+            )}
+          </p>
         </div>
       </div>
     </div>

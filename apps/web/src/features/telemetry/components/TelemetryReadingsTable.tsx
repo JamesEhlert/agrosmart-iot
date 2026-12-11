@@ -550,7 +550,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                         <CompactValue icon={<Droplets className="w-3.5 h-3.5 text-sky-600" />} label="Umidade do ar" value={item.ahtOk ? `${item.airHumidity.toFixed(0)}%` : 'Erro'} bad={!item.ahtOk} />
                         <CompactValue icon={<Sprout className="w-3.5 h-3.5 text-amber-800" />} label="Umidade do solo" value={item.soilFault ? 'Falha' : `${item.soilMoisture.toFixed(0)}%`} bad={item.soilFault} />
                         {stationHasBarometer(item) ? (
-                          <CompactValue icon={<Gauge className="w-3.5 h-3.5" style={{ color: AgroColors.sensorPressure }} />} label="Pressão do ar" value={formatPressureCell(item.pressureHpa)} bad={item.pressureHpa === null || item.pressureHpa === undefined} />
+                          <CompactValue icon={<Gauge className="w-3.5 h-3.5" style={{ color: AgroColors.sensorPressure }} />} label="Pressão do ar" value={formatPressureCompact(item.pressureHpa)} bad={item.pressureHpa === null || item.pressureHpa === undefined} />
                         ) : (
                           <CompactValue icon={<Sun className="w-3.5 h-3.5 text-amber-600" />} label="Luz" value={`${item.lightLevel.toFixed(0)}%`} />
                         )}
@@ -877,6 +877,11 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
 /** v5.67.1: pressão do histórico com 1 casa ("1010.9 hPa"); sem leitura válida = "—". */
 export function formatPressureCell(p: number | null | undefined): string {
   return p === null || p === undefined || !Number.isFinite(p) ? '—' : `${p.toFixed(1)} hPa`;
+}
+
+/** v5.80.0 (UX-26): na lista do celular, pressão sem casa decimal ("1015 hPa" cabe; "1015.3 h…" não). */
+export function formatPressureCompact(p: number | null | undefined): string {
+  return p === null || p === undefined || !Number.isFinite(p) ? '—' : `${Math.round(p)} hPa`;
 }
 
 function CompactValue({ icon, label, value, bad, tone }: { icon: ReactNode; label: string; value: string; bad?: boolean; tone?: string }) {

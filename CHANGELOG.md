@@ -19,6 +19,15 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.80.0] — 2026-12-11
+
+### Changed
+- Login page in plain language: each highlight has one simple sentence with the technical terms in small print; tabs
+  are "Owner | Guest" and the simulated customer sign-up moved to a link.
+- Phone layout: sensor card captions wrap to two lines instead of being cut, pressure in the reading list has no
+  decimals, page headers show only the title and station, schedule filters fit in two rows with bulk actions in a
+  "⋯" menu, and Settings tabs wrap so none is hidden.
+
 ## [web 5.79.0] — 2026-12-11
 
 ### Changed

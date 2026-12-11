@@ -293,7 +293,8 @@ export function NvsCalibrationCard({
           <span className="block text-xs font-bold text-ink mb-2">
             De quanto em quanto tempo a estação envia leituras
           </span>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          {/* v5.80.0 (UX-29): 2×2 no celular */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2" data-testid="nvs-intervals">
             {intervalOptions.map((preset) => {
               const active = intervalMs === preset.ms;
               return (

@@ -282,11 +282,12 @@ export function ValveControlCard({
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-3 px-1">
-        <h2 className="text-sm font-bold uppercase tracking-wider text-ink-muted inline-flex items-center gap-1.5">
-          Controle de irrigação <InfoTip k="ack" align="left" />
+      <div className="flex items-center justify-between gap-2 mb-3 px-1">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-ink-muted inline-flex items-center gap-1.5 min-w-0">
+          <span className="sm:hidden">Irrigação</span><span className="hidden sm:inline">Controle de irrigação</span> <InfoTip k="ack" align="left" />
         </h2>
-        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full ${pill.cls}`}>
+        {/* v5.80.0 (UX-26): selo numa linha só, também no celular */}
+        <span className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full ${pill.cls}`} data-testid="valve-pill">
           <span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} aria-hidden />
           {pill.text}
         </span>

@@ -1,5 +1,5 @@
 /**
- * ARQUIVO: src/shared/ui/PageHeader.tsx — v5.46.0 (design system)
+ * ARQUIVO: src/shared/ui/PageHeader.tsx — v5.80.0 (descrição só a partir de 640 px); v5.46.0 (design system)
  * Cabeçalho único de página: ícone, título, descrição curta, a estação ativa e as ações
  * à direita (quebram para baixo no celular). Mesmo visual em todas as telas.
  */
@@ -20,8 +20,9 @@ export function PageHeader({ icon, title, description, station, actions }: {
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-ink leading-tight">{title}</h1>
           {(description || station) && (
             <p className="mt-0.5 text-sm text-ink-muted leading-snug">
-              {description}
-              {description && station && <span aria-hidden="true"> · </span>}
+              {/* v5.80.0 (UX-27): no celular a descrição some (ocupava 3 linhas em toda página); fica a estação */}
+              {description && <span className="hidden sm:inline" data-testid="page-header-description">{description}</span>}
+              {description && station && <span className="hidden sm:inline" aria-hidden="true"> · </span>}
               {station && <span>Estação <strong className="font-semibold text-ink">{station.name}</strong></span>}
             </p>
           )}

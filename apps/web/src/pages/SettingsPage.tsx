@@ -115,7 +115,7 @@ export function SettingsPage() {
       <div
         role="tablist"
         aria-label="Partes das configurações"
-        className="flex gap-1 p-1 rounded-xl bg-sunken overflow-x-auto max-w-full"
+        className="flex flex-wrap gap-1 p-1 rounded-xl bg-sunken max-w-full" /* v5.80.0 (UX-29): quebra linha no celular, nenhuma aba escondida */
         onKeyDown={onTabKey}
         data-testid="settings-tabs"
       >

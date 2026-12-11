@@ -177,7 +177,7 @@ export function StationHealthCard({
             {[
               { icon: <Wifi className="w-4 h-4" />, k: 'Wi-Fi', v: rssiInfo.label, sub: telemetry.rssi !== null ? `${telemetry.rssi} dBm` : 'sem sinal', cls: rssiBadgeClass, tip: 'rssi' as const },
               { icon: <HardDrive className="w-4 h-4" />, k: 'Cartão', v: sdText, sub: telemetry.sdOk ? 'gravando leituras' : 'sem gravação local', cls: walBadgeClass, tip: 'cartaoMemoria' as const },
-              { icon: <UploadCloud className="w-4 h-4" />, k: 'Fila de envio', v: queueText, sub: 'leituras esperando a nuvem', cls: walBadgeClass, tip: 'wal' as const },
+              { icon: <UploadCloud className="w-4 h-4" />, k: 'Fila de envio', v: queueText, sub: 'à espera da nuvem', cls: walBadgeClass, tip: 'wal' as const },
               { icon: <Cpu className="w-4 h-4" />, k: 'Firmware', v: telemetry.fw ? `v${telemetry.fw}` : '--', sub: telemetry.part ? `partição ${telemetry.part}` : 'instalado', cls: 'bg-brand/10 text-brand', tip: 'firmware' as const },
             ].map((t) => (
               <div key={t.k} className="p-2.5 rounded-xl bg-sunken/60 border border-line flex items-center gap-2.5 min-w-0">
@@ -187,7 +187,7 @@ export function StationHealthCard({
                     {t.k} <InfoTip k={t.tip} align="left" />
                   </span>
                   <span className="text-sm font-bold text-ink block truncate">{t.v}</span>
-                  <span className="text-[11px] text-ink-muted block truncate">{t.sub}</span>
+                  <span className="text-[11px] text-ink-muted block line-clamp-2">{t.sub}</span>
                 </div>
               </div>
             ))}

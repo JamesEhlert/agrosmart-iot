@@ -133,7 +133,8 @@ function SensorCardItem({
         )}
 
         {subLabel && (
-          <p className="text-xs font-medium text-ink-muted mt-1.5 truncate">
+          // v5.80.0 (UX-26): até 2 linhas no celular, sem "…" no meio da frase
+          <p className="text-xs font-medium text-ink-muted mt-1.5 line-clamp-2" data-testid="sensor-sublabel">
             {subLabel}
           </p>
         )}
@@ -210,7 +211,7 @@ export function SensorSummaryGrid({
       chartKey: 'temp',
       value: telemetry.ahtOk ? `${telemetry.airTemp.toFixed(1)}°C` : 'ERRO I2C',
       subLabel: telemetry.ahtOk
-        ? 'Sensor digital AHT10/20'
+        ? 'Sensor AHT20'
         : 'Falha de leitura no barramento I2C',
       accentColor: telemetry.ahtOk ? AgroColors.sensorTemp : AgroColors.error,
       progressPct: telemetry.ahtOk ? (telemetry.airTemp / 50) * 100 : null,
@@ -223,7 +224,7 @@ export function SensorSummaryGrid({
       chartKey: 'air_hum',
       value: telemetry.ahtOk ? `${telemetry.airHumidity.toFixed(0)}%` : 'ERRO I2C',
       subLabel: telemetry.ahtOk
-        ? 'Umidade relativa ambiente'
+        ? 'Umidade do ar'
         : 'Verifique conexão do sensor AHT',
       accentColor: telemetry.ahtOk ? AgroColors.sensorHumidity : AgroColors.error,
       progressPct: telemetry.ahtOk ? telemetry.airHumidity : null,
@@ -247,7 +248,7 @@ export function SensorSummaryGrid({
       value: soilText ? soilText.value : `${telemetry.soilMoisture.toFixed(0)}%`,
       subLabel: soilText
         ? soilText.subLabel
-        : `Meta: ${targetSoilMoisture.toFixed(0)}% (${belowTarget ? 'Abaixo da meta' : 'Solo úmido'})`,
+        : `${belowTarget ? 'Abaixo da' : 'Na'} meta de ${targetSoilMoisture.toFixed(0)}%`,
       accentColor: telemetry.soilFault ? AgroColors.error : AgroColors.sensorSoil,
       progressPct: telemetry.soilFault ? null : telemetry.soilMoisture,
       isError: telemetry.soilFault,
@@ -297,10 +298,10 @@ export function SensorSummaryGrid({
       value: telemetry.uvIndex.toFixed(1),
       subLabel:
         telemetry.uvIndex >= 8
-          ? 'Radiação Muito Alta'
+          ? 'Radiação muito alta'
           : telemetry.uvIndex >= 3
-            ? 'Radiação Moderada'
-            : 'Radiação Baixa',
+            ? 'Radiação moderada'
+            : 'Radiação baixa',
       accentColor: AgroColors.sensorUv,
       progressPct: (telemetry.uvIndex / 11) * 100,
     });
