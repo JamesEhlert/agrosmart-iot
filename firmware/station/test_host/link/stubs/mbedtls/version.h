@@ -1,0 +1,3 @@
+#pragma once
+#define MBEDTLS_VERSION_MAJOR 2
+#define MBEDTLS_VERSION_STRING "2.28.7"

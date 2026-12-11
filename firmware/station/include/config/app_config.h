@@ -7,6 +7,16 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-10 (v5.32.2, SOIL-SAT-01):
+ * - Fallback FW_VERSION "5.32.2". SOIL_CONFIRM_REREADS e SOIL_CONFIRM_GAP_MS: releitura de confirmação
+ *   do sensor de solo no mesmo pacote antes de marcar falha (a falha real continua imediata).
+ *   FW-SD-RAM-01: SD_MAX_OPEN_FILES (3 vagas de arquivo no cartão em vez de 5: ~8 KB de RAM).
+ *   FW-RTC-01: RTC_REPROBE_EVERY_MS (relógio ausente na partida é procurado a cada 60 s).
+ * CHANGELOG 2026-12-10 (v5.32.1, FW-CORE-01):
+ * - Fallback FW_VERSION "5.32.1": volta ao núcleo 2.0.17 (o 3.3.12 ficou sem RAM na bancada).
+ * CHANGELOG 2026-12-10 (v5.32.0, FW-CORE-01):
+ * - Fallback FW_VERSION "5.32.0" (núcleo Arduino ESP32 3.3.x). MQTT_TLS_MIN_LARGEST_BLOCK_BYTES
+ *   (FW-TLS-MEM-01): o handshake MQTT só começa com o mesmo bloco livre que o OTA exige.
  * CHANGELOG 2026-12-08 (v5.31.0):
  * - Fallback FW_VERSION "5.31.0". SENS-01 (barômetro BMP280 da plaquinha AHT20+BMP280):
  *   BMP_WAIT_TIMEOUT_MS. SENS-02 (falha por canal): AHT_HUM_FROZEN_HOLD_MS, AHT_HUM_SAT_HOLD_MS,
@@ -110,7 +120,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.31.0"
+  #define FW_VERSION "5.32.2"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -249,6 +259,9 @@ static constexpr uint32_t MAX_TELEMETRY_INTERVAL_MS = 3600000UL;
 static constexpr int      SOIL_RAW_MIN_VALID        = 100;
 static constexpr int      SOIL_RAW_MAX_VALID        = 4080;
 static constexpr int      SOIL_CALIB_MIN_DELTA      = 100;     // Margem mínima entre seco e molhado
+// SOIL-DIAG-01: leitura fora da faixa só vira falha se as releituras confirmarem (no mesmo pacote).
+static constexpr int      SOIL_CONFIRM_REREADS      = 3;
+static constexpr uint32_t SOIL_CONFIRM_GAP_MS       = 50UL;
 static constexpr int      ADC_MAX_12BIT             = 4095;
 static constexpr int      RAIN_RAW_WET_LIMIT        = 1500;
 static constexpr int      RAIN_THRESHOLD_PCT        = 50;
@@ -262,6 +275,8 @@ static constexpr float    UV_MIN_NOISE_FLOOR        = 0.2f;
 static constexpr uint32_t OLED_SWITCH_MS      = 2000UL;
 static constexpr uint32_t I2C_MUTEX_WAIT_MS   = 200UL;
 // v5.29.1 (FW-02): saúde do barramento. Sondagem = só o endereço de cada aparelho do boot.
+// v5.32.2 (FW-RTC-01): relógio DS3231 que não respondeu na partida é procurado de novo.
+static constexpr uint32_t RTC_REPROBE_EVERY_MS      = 60000UL;
 static constexpr uint32_t I2C_HEALTH_CHECK_EVERY_MS = 2000UL;    // no máximo 1 sondagem a cada 2 s
 static constexpr uint16_t I2C_RECOVER_AFTER_FAILS   = 5;         // 5 sondagens seguidas sem resposta...
 static constexpr uint32_t I2C_RECOVER_STUCK_MS      = 30000UL;   // ...ou falhando há 30 s
@@ -362,6 +377,11 @@ static constexpr uint32_t SD_WAL_VERIFY_RING           = 3;       // últimas li
 static constexpr uint32_t SD_APPEND_RETRY_DELAY_MS     = 60UL;
 static constexpr uint32_t SD_SPI_FREQ_PRIMARY          = 4000000UL;
 static constexpr uint32_t SD_SPI_FREQ_FALLBACK         = 1000000UL;
+// v5.32.2 (FW-SD-RAM-01): arquivos abertos ao mesmo tempo no cartão. O padrão do núcleo é 5, e cada
+// vaga reserva ~4,1 KB de RAM na montagem (buffer de setor de 4.096 B), usada ou não. A estação abre
+// 1 arquivo por vez, sempre com o sdMutex (pasta não ocupa vaga); 3 deixa 2 de folga e devolve
+// ~8 KB. O teste do cartão no PC (sd_wal) roda com este limite e confere o pico.
+static constexpr uint8_t  SD_MAX_OPEN_FILES            = 3;
 static constexpr uint32_t RECONCILE_EVERY_APPENDS      = 50UL;
 static constexpr uint32_t PENDING_FLUSH_EVERY_MS_DEFAULT  = 15000UL;
 static constexpr uint32_t PENDING_FLUSH_MAX_ITEMS_DEFAULT = 30UL;
@@ -404,6 +424,8 @@ static constexpr size_t   MAX_OTA_CMD_PAYLOAD_LEN = 2500; // Limite para comando
 // (5.28.0: 55 KB), recusava OTAs que teriam ~93 KB livres para o download.
 static constexpr uint32_t OTA_MIN_FREE_HEAP_AFTER_RELEASE_BYTES = 70000UL; // download consome ~60 KB (medido: 121 KB -> 60 KB)
 static constexpr uint32_t OTA_MIN_LARGEST_BLOCK_BYTES = 20000UL;  // buffer de entrada TLS (~16,7 KB) precisa ser contíguo
+// v5.32.0 (FW-TLS-MEM-01): mesmo piso antes do handshake TLS do MQTT (CVE-2025-27810).
+static constexpr uint32_t MQTT_TLS_MIN_LARGEST_BLOCK_BYTES = OTA_MIN_LARGEST_BLOCK_BYTES;
 static constexpr uint32_t OTA_BOOTJOB_HOLD_MQTT_MS    = 90000UL;  // job do boot: MQTT espera o download por até 90 s
 static constexpr size_t   OTA_CHUNK_SIZE              = 1024;     // Tamanho do bloco de leitura/escrita em streaming (1 KB)
 static constexpr uint32_t OTA_HTTP_TIMEOUT_MS         = 20000UL;  // Timeout de leitura de socket HTTP (20s)

@@ -153,6 +153,7 @@ void taskNetworkStorage(void* pvParameters) {
   uint32_t lastSupervisorLogMs = 0;
   loggate::Gate radioGate;  // v5.30.5 (FW-LOG-3): reinícios do rádio numa queda
   loggate::Gate dnsGate;    // v5.30.5 (FW-LOG-3): DNS do endpoint sem resposta antes do MQTT
+  loggate::Gate tlsMemGate; // v5.32.0 (FW-TLS-MEM-01): memória curta antes do handshake TLS
   uint32_t lastPresenceHeartbeatMs = 0;
   bool     birthConfirmed = false;
 
@@ -410,6 +411,29 @@ void taskNetworkStorage(void* pvParameters) {
           } else if (dnsGate.total > 0) {
             LOGI("[AWS] DNS do endpoint respondeu depois de %lu consulta(s) sem resposta.",
                  static_cast<unsigned long>(loggate::reset(dnsGate)));
+          }
+        }
+        // v5.32.0 (FW-TLS-MEM-01, CVE-2025-27810): falha de alocação NO MEIO do handshake TLS é o
+        // caminho dessa falha do Mbed TLS. Depois de liberar a sessão velha, só tenta se o maior bloco
+        // livre comportar o TLS (o mesmo piso do OTA). Se faltar, espera pelo backoff de sempre;
+        // memória curta por muito tempo cai nas regras que já existem (mem_frag e MQTT parado 30 min).
+        if (dnsReady && backoffCanTry(mqttB)) {
+          client.disconnect();
+          net.stop();
+          uint32_t blkTls = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+          if (blkTls < MQTT_TLS_MIN_LARGEST_BLOCK_BYTES) {
+            uint32_t waitMs = backoffOnFailQuiet(mqttB, 2000, 25000);
+            uint32_t omitted = 0;
+            if (loggate::hit(tlsMemGate, msNow(), NET_LOG_BURST, NET_LOG_SUMMARY_EVERY_MS, omitted)) {
+              LOGW("[AWS] Maior bloco livre %lu B < %lu B: handshake TLS adiado %lu ms (vez %lu%s).",
+                   static_cast<unsigned long>(blkTls),
+                   static_cast<unsigned long>(MQTT_TLS_MIN_LARGEST_BLOCK_BYTES),
+                   static_cast<unsigned long>(waitMs), static_cast<unsigned long>(tlsMemGate.total),
+                   omitted ? ", avisos resumidos" : "");
+            }
+          } else if (tlsMemGate.total > 0) {
+            LOGI("[AWS] Memória para o TLS voltou (%lu B) depois de %lu adiamento(s).",
+                 static_cast<unsigned long>(blkTls), static_cast<unsigned long>(loggate::reset(tlsMemGate)));
           }
         }
         if (dnsReady && backoffCanTry(mqttB)) {

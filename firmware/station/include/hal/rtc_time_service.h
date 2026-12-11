@@ -51,3 +51,10 @@ void requestAsyncNTP();
  * Verifica se a resposta NTP chegou e ajusta automaticamente o RTC físico DS3231.
  */
 bool checkAsyncNTP();
+
+/**
+ * v5.32.2 (FW-RTC-01): se o DS3231 não respondeu na partida, procura de novo a cada
+ * RTC_REPROBE_EVERY_MS. Achou: inicia o módulo e, se a hora da internet (NTP) já é válida,
+ * acerta o relógio por ela. Não faz nada enquanto o relógio está ok. Pega o i2cMutex sozinho.
+ */
+void rtcReprobeTick();

@@ -35,6 +35,10 @@ queda de internet.
    - `sd_ok = false`: o cartão não montou → passo 2.
    - `sd_err` ou `sd_repair` subindo, com `sd_lost = 0`: o cartão está falhando, mas a proteção está
      funcionando. Planeje a troca, sem urgência.
+   - `sd_err` parado e `sd_err_ago` (segundos desde o último erro, firmware 5.32.2+) acima de 3600, com
+     `sd_ok = true`: foi um erro isolado e a estação remontou o cartão sozinha (mau contato, cartão
+     tirado e recolocado). O site mostra "Cartão de memória OK (recuperou sozinho)" e mantém a contagem.
+     Nada a fazer; se voltar a acontecer, trate como cartão falhando.
    - `sd_lost > 0`: houve perda de leituras. Troque o cartão.
 2. **Trocar ou reformatar.** Faça com a **estação online e a fila vazia**: `pending` em 0 no serial
    (`[SD][FLUSH]`), ou nenhuma queda recente.

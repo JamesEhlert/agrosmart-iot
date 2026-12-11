@@ -38,6 +38,7 @@
 #include "hal/nvs_store.h"
 #include "core/battery_math.h"
 #include "core/health_rules.h"
+#include "core/soil_reading.h"
 #include "hal/i2c_bus.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
@@ -212,20 +213,44 @@ void taskSensors(void* pvParameters) {
       unlockSem(i2cMutex);
     }
     i2cHealthTick("sensors");  // v5.29.1 (FW-02)
+    rtcReprobeTick();          // v5.32.2 (FW-RTC-01): relógio ausente na partida
     heapMinWatchTick("sensors");  // v5.29.1 (FW-MEM-3)
 
+    // SOIL-SAT-01 / SOIL-DIAG-01: a regra é pura (core/soil_reading.h, testada no PC). Leitura fora da
+    // faixa é relida no mesmo pacote; só vira falha se nenhuma releitura voltar. Sem trava entre pacotes.
     int rawSolo = readAdcFiltered(PIN_SOLO);
-    data.soil_raw = rawSolo;
-    data.soil_fault = (rawSolo < SOIL_RAW_MIN_VALID || rawSolo > SOIL_RAW_MAX_VALID);
-    if (data.soil_fault) {
-      LOGW("[SENSORS] Alerta físico no sensor de solo (raw=%d fora da faixa %d..%d)",
-           rawSolo, SOIL_RAW_MIN_VALID, SOIL_RAW_MAX_VALID);
-      data.soil_moisture = 0;
-    } else {
-      int dry = c.soil_raw_dry;
-      int wet = c.soil_raw_wet;
-      if ((dry - wet) < SOIL_CALIB_MIN_DELTA) { dry = 3000; wet = 1200; }
-      data.soil_moisture = constrain(map(rawSolo, dry, wet, 0, 100), 0, 100);
+    soilread::Result soil = soilread::confirm(rawSolo, nullptr, 0, SOIL_RAW_MIN_VALID, SOIL_RAW_MAX_VALID);
+    if (soil.kind != soilread::Ok) {
+      int rereads[SOIL_CONFIRM_REREADS];
+      for (int i = 0; i < SOIL_CONFIRM_REREADS; i++) {
+        vTaskDelay(pdMS_TO_TICKS(SOIL_CONFIRM_GAP_MS));
+        rereads[i] = readAdcFiltered(PIN_SOLO);
+      }
+      soil = soilread::confirm(rawSolo, rereads, SOIL_CONFIRM_REREADS, SOIL_RAW_MIN_VALID, SOIL_RAW_MAX_VALID);
+    }
+    data.soil_raw = soil.raw;
+    data.soil_fault = (soil.kind != soilread::Ok);
+    data.soil_fault_kind = static_cast<uint8_t>(soil.kind);
+    data.soil_mv = static_cast<uint16_t>(analogReadMilliVolts(PIN_SOLO));
+    data.soil_moisture = data.soil_fault
+      ? 0
+      : soilread::percent(soil.raw, c.soil_raw_dry, c.soil_raw_wet, SOIL_CALIB_MIN_DELTA);
+    {
+      // Uma linha na entrada e outra na saída da falha (antes: um aviso por pacote).
+      static uint8_t s_prevSoilKind = soilread::Ok;
+      if (data.soil_fault_kind != s_prevSoilKind) {
+        if (soil.kind == soilread::High) {
+          LOGW("[SOIL] Leitura ALTA (raw=%d > %d, %u mV): sensor fora do solo, seco além da escala ou saída acima do ADC.",
+               soil.raw, SOIL_RAW_MAX_VALID, static_cast<unsigned>(data.soil_mv));
+        } else if (soil.kind == soilread::Low) {
+          LOGW("[SOIL] Leitura BAIXA (raw=%d < %d, %u mV): cabo solto ou sensor sem alimentação.",
+               soil.raw, SOIL_RAW_MIN_VALID, static_cast<unsigned>(data.soil_mv));
+        } else {
+          LOGI("[SOIL] Leitura voltou à faixa (raw=%d, %u mV, %d%%).",
+               soil.raw, static_cast<unsigned>(data.soil_mv), data.soil_moisture);
+        }
+        s_prevSoilKind = data.soil_fault_kind;
+      }
     }
 
     int rawLuz = readAdcFiltered(PIN_LUZ);
@@ -280,11 +305,12 @@ void taskSensors(void* pvParameters) {
     data.sampled_wifi_conn = g_wifiConnected;
     data.sampled_rssi = g_wifiConnected ? WiFi.RSSI() : 0;
 
-    LOGD("[SENSORS] seq=%lu ts=%lu temp=%.2fC hum=%.2f%% p=%.2fhPa soil=%d%%(raw=%d fault=%d) luz=%d%% chuva=%d%%(raw=%d det=%d) uv=%.2f",
+    LOGD("[SENSORS] seq=%lu ts=%lu temp=%.2fC hum=%.2f%% p=%.2fhPa soil=%d%%(raw=%d fault=%d) luz=%d%% chuva=%d%%(raw=%d det=%d) uv=%.2f soil_mv=%u",
          static_cast<unsigned long>(data.seq), static_cast<unsigned long>(data.timestamp),
          data.air_temp, data.air_hum, data.pressure_valid ? data.pressure_hpa : 0.0f,
          data.soil_moisture, data.soil_raw, static_cast<int>(data.soil_fault),
-         data.light_level, data.rain_pct, data.rain_raw, static_cast<int>(data.rain_detected), data.uv_index);
+         data.light_level, data.rain_pct, data.rain_raw, static_cast<int>(data.rain_detected), data.uv_index,
+         static_cast<unsigned>(data.soil_mv));
 
     if (lockSem(dataMutex, 100)) {
       g_latestData = data;

@@ -146,7 +146,9 @@ components:
             air_humidity: { type: number, description: '%, 2 casas.' }
             soil_moisture: { type: number, minimum: 0, maximum: 100 }
             soil_raw: { type: integer, description: Leitura bruta do ADC. }
-            soil_fault: { type: boolean, description: Falha elétrica no sensor de solo (o agendador não irriga). }
+            soil_fault: { type: boolean, description: 'Leitura bruta fora de 100–4080, confirmada por 3 releituras no mesmo pacote (o agendador não irriga).' }
+            soil_fault_kind: { type: string, enum: [high, low], description: 'Só aparece em falha (firmware com SOIL-DIAG-01). high = leitura acima de 4080 (sensor fora do solo, seco além da escala ou saída acima do ADC); low = abaixo de 100 (cabo solto ou sensor sem alimentação).' }
+            soil_mv: { type: integer, description: 'Tensão no pino do sensor de solo em mV (calibrada pelo eFuse). Só diagnóstico (firmware com SOIL-DIAG-01).' }
             light_level: { type: number }
             rain_raw: { type: integer }
             rain_pct: { type: number }

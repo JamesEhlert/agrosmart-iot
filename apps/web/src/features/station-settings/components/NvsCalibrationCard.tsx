@@ -9,6 +9,9 @@
  *            que grava na memória Flash NVS do ESP32 o intervalo de coleta (30s na
  *            bancada ou 10m/30m no campo) e os limites ADC 12-bit do sensor de solo.
  * CHANGELOG:
+ * - v5.69.0: [WEB-CAL-01] Calibração assistida: mostra a leitura bruta do último pacote e a
+ *            calibração que a placa informa (`sys.soil_dry/soil_wet`), com botões "Usar leitura
+ *            atual" em cada campo. A validação passou para `soilReading.ts` (mesmas regras).
  * - v5.25.0: [Auditorias 04 e 05 - NVS-1]
  *            1. Verifica `ack.status === 'done' && ack.result !== 'failed'` e motivo
  *               antes de anunciar sucesso;
@@ -34,6 +37,15 @@ import {
   waitForCommandAck,
 } from '../../irrigation/api/commandApi';
 import { useConfirm } from '../../../shared/ui/Feedback.providers';
+import { useLatestTelemetry } from '../../telemetry/hooks/useLatestTelemetry';
+import {
+  calibrationError,
+  compareCalibration,
+  isRawUsableForCalibration,
+  isReadingFresh,
+  isSoilNearMax,
+  SOIL_RAW_MAX_VALID,
+} from '../../telemetry/model/soilReading';
 
 interface NvsCalibrationCardProps {
   device: DeviceModel;
@@ -109,31 +121,36 @@ export function NvsCalibrationCard({
     ];
   }, [intervalMs]);
 
+  // v5.69.0 (WEB-CAL-01): leitura bruta e calibração que a PLACA informa no último pacote
+  const { data: liveTelemetry } = useLatestTelemetry(device.id);
+  const liveRaw = liveTelemetry?.soilRaw ?? null;
+  const liveFault = liveTelemetry?.soilFault ?? false;
+  const liveFresh = liveTelemetry
+    ? isReadingFresh(
+        liveTelemetry.timestamp.getTime(),
+        Date.now(),
+        liveTelemetry.teleIntMs ?? device.settings.telemetryIntervalMs ?? 30000,
+      )
+    : false;
+  const canUseLiveRaw = liveFresh && isRawUsableForCalibration(liveRaw, liveFault);
+  const boardCal = compareCalibration(
+    device.settings.soilRawDry || 3000,
+    device.settings.soilRawWet || 1200,
+    liveTelemetry?.soilDry ?? null,
+    liveTelemetry?.soilWet ?? null,
+  );
+  const liveTime = liveTelemetry
+    ? liveTelemetry.timestamp.toLocaleTimeString('pt-BR', { hour12: false })
+    : null;
+
   const handleSendNvsConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (disabled || phase !== 'idle') return;
     setFeedback(null);
 
-    if (
-      !Number.isFinite(soilDry) ||
-      !Number.isFinite(soilWet) ||
-      soilDry < 100 ||
-      soilDry > 4080 ||
-      soilWet < 100 ||
-      soilWet > 4080
-    ) {
-      setFeedback({
-        type: 'error',
-        message: 'Os valores ADC de calibração devem estar dentro da faixa física (100 a 4080).',
-      });
-      return;
-    }
-
-    if (soilDry - soilWet < 100) {
-      setFeedback({
-        type: 'error',
-        message: `Margem insuficiente: Solo Seco (${soilDry}) deve ser pelo menos 100 unidades maior que Solo Molhado (${soilWet}).`,
-      });
+    const calError = calibrationError(soilDry, soilWet);
+    if (calError) {
+      setFeedback({ type: 'error', message: calError });
       return;
     }
 
@@ -271,6 +288,49 @@ export function NvsCalibrationCard({
           </div>
         </div>
 
+        {/* v5.69.0 (WEB-CAL-01): o que a placa está lendo e usando agora */}
+        <div
+          data-testid="soil-live-reading"
+          className="p-4 rounded-xl bg-sunken/60 border border-line text-xs text-ink-muted space-y-1.5"
+        >
+          <p className="font-bold text-ink">Leitura da estação agora</p>
+          {liveTelemetry ? (
+            <>
+              <p>
+                Leitura bruta do sensor de solo:{' '}
+                <strong className="font-mono text-ink">{liveRaw ?? 'sem leitura'}</strong>
+                {liveTime ? ` (pacote das ${liveTime})` : ''}
+                {liveFault ? ' — fora da faixa, não serve para calibrar' : ''}
+                {!liveFault && !liveFresh ? ' — leitura antiga, aguarde um pacote novo' : ''}
+              </p>
+              <p>
+                Calibração em uso na placa:{' '}
+                {boardCal.boardDry !== null && boardCal.boardWet !== null ? (
+                  <strong className="font-mono text-ink">
+                    seco {boardCal.boardDry} · molhado {boardCal.boardWet}
+                  </strong>
+                ) : (
+                  'não informada por esta versão do firmware'
+                )}
+                {boardCal.differs ? ' — diferente do que o site guardou; grave de novo para alinhar' : ''}
+              </p>
+              {isSoilNearMax(liveRaw, liveFault) && (
+                <p className="text-warning font-semibold">
+                  A leitura está perto do teto ({SOIL_RAW_MAX_VALID}). Com mais calor ou solo mais seco ela
+                  pode virar falha.
+                </p>
+              )}
+            </>
+          ) : (
+            <p>Sem pacote de telemetria ainda.</p>
+          )}
+          <p>
+            Como calibrar: com o sensor no solo seco, toque em “Usar leitura atual” no campo Seco. Com o
+            solo encharcado (ou o sensor num copo d’água até a linha), toque em “Usar leitura atual” no
+            campo Molhado. Depois grave na estação.
+          </p>
+        </div>
+
         {/* Limites ADC 12-bit do Sensor Capacitivo de Solo */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
           <div className="p-4 rounded-xl bg-sunken/60 border border-line">
@@ -278,7 +338,7 @@ export function NvsCalibrationCard({
               htmlFor="nvs-soil-dry"
               className="block text-xs font-bold text-ink mb-1"
             >
-              ADC Solo 100% Seco (Ar Livre: 100..4080)
+              ADC Solo 100% Seco (solo seco: 100..4080)
             </label>
             <input
               id="nvs-soil-dry"
@@ -293,6 +353,14 @@ export function NvsCalibrationCard({
             <span className="text-xs text-ink-muted mt-1 block">
               Padrão de fábrica: 3000 (0% de umidade)
             </span>
+            <button
+              type="button"
+              disabled={disabled || isBusy || !canUseLiveRaw}
+              onClick={() => liveRaw !== null && setSoilDry(liveRaw)}
+              className="mt-2 px-3 py-1.5 rounded-lg border border-line bg-surface text-xs font-bold text-ink hover:bg-sunken transition disabled:opacity-50"
+            >
+              Usar leitura atual{canUseLiveRaw ? ` (${liveRaw})` : ''} como seco
+            </button>
           </div>
 
           <div className="p-4 rounded-xl bg-sunken/60 border border-line">
@@ -315,6 +383,14 @@ export function NvsCalibrationCard({
             <span className="text-xs text-ink-muted mt-1 block">
               Padrão de fábrica: 1200 (100% de umidade)
             </span>
+            <button
+              type="button"
+              disabled={disabled || isBusy || !canUseLiveRaw}
+              onClick={() => liveRaw !== null && setSoilWet(liveRaw)}
+              className="mt-2 px-3 py-1.5 rounded-lg border border-line bg-surface text-xs font-bold text-ink hover:bg-sunken transition disabled:opacity-50"
+            >
+              Usar leitura atual{canUseLiveRaw ? ` (${liveRaw})` : ''} como molhado
+            </button>
           </div>
         </div>
 

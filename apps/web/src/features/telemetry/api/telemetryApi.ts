@@ -46,6 +46,11 @@ export async function fetchLatestTelemetry(
       soil_moisture_pct: latest.soilMoisture,
       soil_raw_adc: rawSensors.soil_raw ?? latest.soilRaw,
       soil_fault: latest.soilFault,
+      // v5.69.0 (WEB-SOIL-01): tipo da falha, tensão e calibração ativa na placa, para cruzar com a serial
+      soil_fault_kind: rawSensors.soil_fault_kind ?? null,
+      soil_mv: rawSensors.soil_mv ?? null,
+      soil_dry: rawSys.soil_dry ?? null,
+      soil_wet: rawSys.soil_wet ?? null,
       rain_detected: latest.rainDetected,
       rain_raw_adc: rawSensors.rain_raw ?? latest.rainRaw,
       air_temp_c: latest.airTemp,
@@ -54,6 +59,7 @@ export async function fetchLatestTelemetry(
       uv_index: latest.uvIndex,
       fw: latest.fw,
       boot_id: rawSys.boot_id ?? null,
+      session_seq: rawSys.session_seq ?? null,
       pending_bytes: latest.pendingBytes,
       // Não existe `valveState` no TelemetryModel: usa apenas campos brutos,
       // caso estejam presentes na amostra, sem inventar valor de estado.

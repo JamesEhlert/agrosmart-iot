@@ -42,3 +42,17 @@ bool otaVerifyManifestSignature(const char* version,
                                 const char* sigB64,
                                 const char* sigAlg,
                                 const char** outReason);
+
+/**
+ * v5.32.0 (FW-CORE-01): auto-teste do verificador no boot, com vetores de teste embutidos
+ * (chave só de teste): a assinatura certa tem de passar e a adulterada tem de falhar.
+ * Se reprovar, otaVerifyManifestSignature() recusa todo OTA até o próximo boot (fail-closed).
+ */
+bool otaSignatureSelfTest();
+
+#ifdef AGROSMART_HOST_TEST
+bool otaVerifyManifestSignatureWithKeyForTest(const char* pubPem, const char* version,
+                                              const char* sha256HexLower, uint32_t fileSize,
+                                              const char* sigB64, const char* sigAlg,
+                                              const char** outReason);
+#endif

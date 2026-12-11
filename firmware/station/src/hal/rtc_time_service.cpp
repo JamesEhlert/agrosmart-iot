@@ -6,6 +6,10 @@
  * REVISÃO: 2026-11-21 UTC
  * PROPÓSITO: Implementação do driver DS3231 protegido por i2cMutex, sincronismo NTP
  *            e normalização monotônica de timestamps.
+ * CHANGELOG 2026-12-10 (v5.32.2, FW-RTC-01):
+ * - rtcReprobeTick(): o DS3231 era procurado uma única vez, na partida. Em 10/12, na bancada, ele
+ *   não respondeu num boot e a estação ficou "RTC não detectado" (dependendo só da hora da
+ *   internet) até reiniciar. Agora é procurado de novo a cada 60 s.
  * CHANGELOG 2026-11-21 (v5.23.2):
  * - Adiciona guarda explícita de ano (`2020..2037`) em `getSystemTime()` e
  *   `checkAsyncNTP()`, rejeitando leituras I2C espúrias (ex.: ano 2106).
@@ -15,7 +19,9 @@
 #include "core/time_math.h"
 #include "tasks/rtos_sync.h"
 #include "services/logger.h"
+#include "hal/i2c_bus.h"
 #include <Preferences.h>
+#include <Wire.h>
 #include <time.h>
 
 RTC_DS3231 rtc;
@@ -142,4 +148,38 @@ bool checkAsyncNTP() {
     }
   }
   return false;
+}
+
+// v5.32.2 (FW-RTC-01)
+void rtcReprobeTick() {
+  if (g_rtcOk) return;
+  static uint32_t s_lastTryMs = 0;
+  uint32_t nowMs = msNow();
+  if (s_lastTryMs != 0 && static_cast<uint32_t>(nowMs - s_lastTryMs) < RTC_REPROBE_EVERY_MS) return;
+  s_lastTryMs = (nowMs == 0) ? 1U : nowMs;
+  if (!lockSem(i2cMutex, I2C_MUTEX_WAIT_MS)) return;  // barramento em uso: fica para a próxima
+
+  Wire.beginTransmission(I2C_ADDR_RTC);
+  bool found = (Wire.endTransmission() == 0) && rtc.begin();
+  bool rtcTimeValid = false;
+  bool adjusted = false;
+  if (found) {
+    // A hora da internet, quando já chegou, manda: o relógio pode ter ficado sem bateria ou parado.
+    time_t posixNow = time(nullptr);
+    if (posixNow > 0 && isValidEpoch(static_cast<uint32_t>(posixNow))) {
+      rtc.adjust(DateTime(static_cast<uint32_t>(posixNow)));
+      adjusted = true;
+    }
+    DateTime t = rtc.now();
+    rtcTimeValid = t.year() >= 2020 && t.year() < 2038 && isValidEpoch(t.unixtime());
+  }
+  unlockSem(i2cMutex);
+  if (!found) return;
+
+  g_rtcOk = true;  // getSystemTime() confere o ano a cada leitura e cai para a hora POSIX se vier lixo
+  if (rtcTimeValid) g_timeSynced = true;
+  LOGW("[RTC] DS3231 respondeu depois da partida (uptime=%lus): hora %s%s.",
+       static_cast<unsigned long>(msNow() / 1000UL),
+       rtcTimeValid ? "valida" : "INVALIDA (segue a hora da internet)",
+       adjusted ? ", acertada pela internet" : "");
 }

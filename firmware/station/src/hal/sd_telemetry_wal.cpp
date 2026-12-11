@@ -6,6 +6,11 @@
  * REVISÃO: 2026-12-06 UTC
  * PROPÓSITO: Implementação da fila persistente WAL no MicroSD (/queue) protegida por
  *            sdMutex, envio Store-and-Forward e esvaziamento seguro antes de reboot.
+ * CHANGELOG 2026-12-10 (v5.32.2) - cartão tirado e recolocado na bancada:
+ * - FW-SD-RAM-01: montagem com SD_MAX_OPEN_FILES (3) vagas de arquivo em vez das 5 do núcleo
+ *   (~4,1 KB de RAM por vaga). A estação abre 1 arquivo por vez, sempre com o sdMutex.
+ * - FW-SD-HEALTH-01: sdSecondsSinceLastError() alimenta sys.sd_err_ago (o site separa um erro
+ *   antigo já recuperado de um cartão falhando agora).
  * CHANGELOG 2026-12-07 (v5.30.0) - cartão sem surpresa:
  * - SD-5: o teto da fila deixa de ser fixo em 16 MB (~4 dias sem internet a 1,36 KB/30 s) e
  *   cresce enquanto sobrar QUEUE_FREE_RESERVE_BYTES livre no cartão, até QUEUE_MAX_BYTES_HARD
@@ -70,6 +75,7 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <esp_task_wdt.h>
+#include <esp_timer.h>
 
 extern PubSubClient  client;
 extern volatile bool g_mqttConnected;
@@ -652,7 +658,7 @@ void sdReconcilePendingState(const char* reason) {
 
 bool sdBeginWithFreq(uint32_t freqHz) {
   SPI.begin(18, 19, 23, SD_CS_PIN);
-  bool ok = SD.begin(SD_CS_PIN, SPI, freqHz);
+  bool ok = SD.begin(SD_CS_PIN, SPI, freqHz, "/sd", SD_MAX_OPEN_FILES);  // v5.32.2 (FW-SD-RAM-01)
   if (ok && SD.cardType() != CARD_NONE) {
     LOGI("[SD] OK (SPI=%lu Hz) type=%d", static_cast<unsigned long>(freqHz), static_cast<int>(SD.cardType()));
     return true;
@@ -683,8 +689,21 @@ bool sdInit() {
   return g_sdOk;
 }
 
+// v5.32.2 (FW-SD-HEALTH-01): quando foi o último erro. Em segundos do relógio de 64 bits do
+// sistema (não dá a volta em 49 dias como o millis). O site usa sys.sd_err_ago para saber se o
+// erro é antigo (cartão recuperado) ou recente.
+static std::atomic<uint32_t> s_sdLastErrUptimeS{0};
+static uint32_t sdUptimeSeconds() { return static_cast<uint32_t>(esp_timer_get_time() / 1000000LL); }
+
+uint32_t sdSecondsSinceLastError() {
+  uint32_t now = sdUptimeSeconds();
+  uint32_t last = s_sdLastErrUptimeS.load();
+  return now >= last ? now - last : 0;
+}
+
 void sdMarkErrorAndTriggerReinit(const char* context) {
   g_sdWriteErrors++;
+  s_sdLastErrUptimeS.store(sdUptimeSeconds());
   LOGE("[SD][ERR] Falha em '%s' (total_err=%lu). Marcando SD para auto-reinit.",
        context, static_cast<unsigned long>(g_sdWriteErrors.load()));
   g_sdOk = false;

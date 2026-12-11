@@ -27,6 +27,12 @@ struct MockFs {
   int dropWrites = 0;      // v5.28.1: próximas N escritas "dão certo" mas não gravam nada
   uint64_t totalBytes = 0; // v5.30.0: tamanho do cartão (0 = medida falha, como antes)
   uint64_t extraUsed = 0;  // v5.30.0: espaço ocupado fora dos arquivos simulados
+  // v5.32.2 (FW-SD-RAM-01): como o FATFS real, só `maxFiles` arquivos comuns abertos ao mesmo tempo
+  // (pasta não ocupa vaga). Abrir além do limite falha, e o pico fica registrado para o teste.
+  int maxFiles = 5;
+  int openFiles = 0;
+  int peakOpenFiles = 0;
+  int openRefused = 0;
   bool exists(const std::string& p) const { return p == "/" || nodes.count(p) > 0; }
   static std::string parent(const std::string& p) {
     size_t i = p.find_last_of('/');
@@ -44,6 +50,11 @@ class File {
       for (auto& kv : g_fs.nodes) {
         if (kv.first != path && MockFs::parent(kv.first) == path) children_.push_back(kv.first);
       }
+    } else {
+      if (g_fs.openFiles >= g_fs.maxFiles) { g_fs.openRefused++; ok_ = false; return; }
+      g_fs.openFiles++;
+      if (g_fs.openFiles > g_fs.peakOpenFiles) g_fs.peakOpenFiles = g_fs.openFiles;
+      slot_ = std::shared_ptr<int>(new int(0), [](int* v) { g_fs.openFiles--; delete v; });
     }
   }
   explicit operator bool() const { return ok_; }
@@ -68,7 +79,7 @@ class File {
     return n > 0 ? write(reinterpret_cast<const uint8_t*>(b), static_cast<size_t>(n)) : 0;
   }
   void flush() {}
-  void close() { ok_ = false; }
+  void close() { ok_ = false; slot_.reset(); }
   const char* name() const { size_t i = path_.find_last_of('/'); name_ = path_.substr(i + 1); return name_.c_str(); }
   bool isDirectory() const { return dir_; }
   File openNextFile() {
@@ -82,12 +93,14 @@ class File {
   size_t pos_ = 0;
   std::vector<std::string> children_;
   size_t next_ = 0;
+  std::shared_ptr<int> slot_;  // vaga de arquivo aberto (liberada no close ou quando a última cópia some)
 };
 
 class SDFS {
  public:
-  bool begin(int, SPIClass&, uint32_t) {
+  bool begin(int, SPIClass&, uint32_t, const char* = "/sd", uint8_t maxFiles = 5, bool = false) {
     if (g_fs.failBeginCount > 0) { g_fs.failBeginCount--; return false; }
+    g_fs.maxFiles = maxFiles;
     return true;
   }
   void end() {}

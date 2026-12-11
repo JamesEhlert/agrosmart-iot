@@ -81,6 +81,7 @@
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <mbedtls/sha256.h>
+#include "core/sha256_compat.h"  // v5.32.0 (FW-CORE-01): Mbed TLS 2.28 e 3.x
 
 #if __has_include("secrets.h")
   #include "secrets.h"
@@ -882,7 +883,7 @@ void executePendingOtaJobIfAny() {
         break;
       }
       updateOpen = true;
-      mbedtls_sha256_starts_ret(&shaCtx, 0);
+      shacompat::starts(&shaCtx);
       shaOpen = true;
       totalTarget = fullSize;
       LOGI("[OTA][STREAM] Gravando em blocos de %u bytes na partição Flash secundária ('%s')...",
@@ -928,7 +929,7 @@ void executePendingOtaJobIfAny() {
             safeCopy(finalFailError, sizeof(finalFailError), "download_oversize");
             break;
           }
-          mbedtls_sha256_update_ret(&shaCtx, chunkBuf, static_cast<size_t>(bytesRead));
+          shacompat::update(&shaCtx, chunkBuf, static_cast<size_t>(bytesRead));
           size_t written = Update.write(chunkBuf, static_cast<size_t>(bytesRead));
           if (written != static_cast<size_t>(bytesRead)) {
             LOGE("[OTA][FLASH] Falha de escrita na Flash! lido=%d escrito=%u err=%s",
@@ -990,7 +991,9 @@ void executePendingOtaJobIfAny() {
     }
 
     uint8_t shaResultBytes[32] = {0};
-    mbedtls_sha256_finish_ret(&shaCtx, shaResultBytes);
+    if (shacompat::finish(&shaCtx, shaResultBytes) != 0) {
+      memset(shaResultBytes, 0, sizeof(shaResultBytes));  // fail-closed: não confere com o manifesto
+    }
     mbedtls_sha256_free(&shaCtx);
     shaOpen = false;
 

@@ -30,6 +30,8 @@ struct TelemetryData {
   int soil_moisture;
   int soil_raw;
   bool soil_fault;
+  uint8_t soil_fault_kind;  // SOIL-DIAG-01: soilread::Kind (0 ok, 1 baixa = cabo/alimentação, 2 alta = fora do solo/saturado)
+  uint16_t soil_mv;         // tensão no pino do solo em mV (calibrada pelo eFuse); só diagnóstico
   int light_level;
   int rain_raw;
   int rain_pct;

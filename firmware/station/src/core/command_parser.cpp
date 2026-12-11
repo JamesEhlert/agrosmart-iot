@@ -478,11 +478,21 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
     if (isValidSoilCalibrationCommand(c.soil_raw_dry, c.soil_raw_wet)) {
       bool nvsOk = persistRuntimeConfigToNVS(c);
-      bool memOk = nvsOk ? cfgSet(c) : false;
+      bool memOk = false;
+      if (nvsOk) {
+        for (int attempt = 0; attempt < 3 && !memOk; attempt++) memOk = cfgSet(c);
+      }
       if (memOk && nvsOk) {
         enqueueAck(cmdLocal, "done", "config", 0, "config_updated", nullptr);
         requestConfigTelemetry("config_updated")  /* v5.30.6 FW-TEL-2 */;
       } else {
+        // FW-CFG-01: se a Flash já recebeu o valor novo e a RAM não, a Flash volta ao anterior.
+        // Antes o ACK dizia "falhou" e o valor novo passava a valer sozinho no reinício seguinte.
+        if (nvsOk) {
+          bool restored = persistRuntimeConfigToNVS(prevCfg);
+          LOGW("[CONFIG] RAM não aceitou a configuração; Flash devolvida ao valor anterior (ok=%d).",
+               static_cast<int>(restored));
+        }
         cfgSet(prevCfg);
         enqueueAck(cmdLocal, "failed", "config", 0, "nvs_write_error", "failed_to_persist_config");
       }

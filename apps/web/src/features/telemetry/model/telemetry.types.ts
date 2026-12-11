@@ -26,6 +26,10 @@ export interface TelemetryModel {
   airHumidity: number;
   soilMoisture: number;
   soilRaw: number | null;
+  /** v5.69.0 (WEB-SOIL-01): tipo da falha informado pela estação ('high' | 'low'); null se o firmware não envia. */
+  soilFaultKind?: 'high' | 'low' | null;
+  /** v5.69.0: tensão no pino do sensor de solo em mV (só diagnóstico); null se o firmware não envia. */
+  soilMv?: number | null;
   uvIndex: number;
   lightLevel: number;
   rainRaw: number;
@@ -45,6 +49,8 @@ export interface TelemetryModel {
   freeHeap: number | null;
   bootCount: number | null;
   bootId: string | null;
+  /** v5.69.0: contador de sessões MQTT desde o boot (`sys.session_seq`), para cruzar com a serial. */
+  sessionSeq?: number | null;
   resetReason: string | null;
   tsSource: string | null;
   pendingBytes: number | null;
@@ -108,6 +114,8 @@ export interface StationStorage {
   lost: number;
   /** Erros de gravação desde o boot. */
   writeErrors: number;
+  /** v5.69.0: segundos desde o último erro de gravação (`sys.sd_err_ago`, firmware 5.32.2+). */
+  writeErrorAgoS?: number | null;
   /** Leituras recusadas por fila cheia (ficam na RAM). */
   queueFull: number;
 }

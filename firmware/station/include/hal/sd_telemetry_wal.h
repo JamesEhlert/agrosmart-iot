@@ -85,6 +85,8 @@ bool     sdInitBoot();
 /** v5.28.1: migra a raiz para /historico na primeira montagem bem-sucedida do boot (uma vez). */
 uint32_t sdMigrateLegacyCsvOnce(uint32_t budgetMs);
 void     sdMarkErrorAndTriggerReinit(const char* context);
+/** v5.32.2: segundos desde o último sdMarkErrorAndTriggerReinit (só faz sentido com sd_err > 0). */
+uint32_t sdSecondsSinceLastError();
 void     sdTryReinit();
 
 bool     isValidJsonEnvelope(const char* line, uint32_t len);

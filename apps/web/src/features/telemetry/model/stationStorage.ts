@@ -4,7 +4,8 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-07T21:30:00Z (UTC)
- * VERSÃO: v5.62.0 (SD-3a, WEB-51)
+ * VERSÃO: v5.69.0 (WEB-SD-01: erro de gravação antigo com o cartão funcionando = "recuperou sozinho")
+ * VERSÃO ANTERIOR: v5.62.0 (SD-3a, WEB-51)
  * PROPÓSITO: Regras puras (testadas) do bloco "Cartão de memória" e da linha de
  *            "Autodiagnóstico" do card Saúde da estação. Só leitura da telemetria; os
  *            limites espelham o firmware 5.30.x (180 dias de histórico, limpeza abaixo de
@@ -22,6 +23,30 @@ export const HIST_RETENTION_DAYS = 180;
 export const HIST_MIN_FREE_PCT = 20;
 /** Uso a partir do qual a estação começa a apagar o histórico mais antigo. */
 export const STORAGE_WARN_USED_PCT = 100 - HIST_MIN_FREE_PCT;
+/**
+ * v5.69.0 (WEB-SD-01): com o cartão funcionando, um erro de gravação mais velho que isto deixa de
+ * ser aviso. O contador é "desde o boot" e no campo ninguém reinicia a placa: sem esta regra, um
+ * único erro (cartão tirado e recolocado, por exemplo) deixava o card âmbar para sempre.
+ */
+export const SD_ERROR_RECOVERED_AFTER_S = 3600;
+
+/** "há 40 s", "há 12 min", "há 3 h 5 min", "há 2 d 4 h". */
+export function formatAgo(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `há ${s} s`;
+  const min = Math.floor(s / 60);
+  if (min < 60) return `há ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return min % 60 > 0 ? `há ${h} h ${min % 60} min` : `há ${h} h`;
+  const d = Math.floor(h / 24);
+  return h % 24 > 0 ? `há ${d} d ${h % 24} h` : `há ${d} d`;
+}
+
+/** O último erro de gravação é antigo e o cartão está funcionando? (sem o campo: não se sabe) */
+export function writeErrorsRecovered(s: StationStorage, sdOk: boolean): boolean {
+  const ago = s.writeErrorAgoS;
+  return sdOk && s.writeErrors > 0 && typeof ago === 'number' && ago >= SD_ERROR_RECOVERED_AFTER_S;
+}
 
 export interface StorageSummary {
   tone: HealthTone;
@@ -67,8 +92,10 @@ export function describeStorage(s: StationStorage, sdOk: boolean): StorageSummar
     const n = Math.max(s.verifyFails, s.repairs);
     items.push(`Conferência das gravações: ${n} ${plural(n, 'falha corrigida', 'falhas corrigidas')} automaticamente desde o boot`);
   }
+  const recovered = writeErrorsRecovered(s, sdOk);
   if (s.writeErrors > 0) {
-    items.push(`${s.writeErrors} ${plural(s.writeErrors, 'erro', 'erros')} de gravação desde o boot`);
+    const ultimo = typeof s.writeErrorAgoS === 'number' ? `; o último ${formatAgo(s.writeErrorAgoS)}` : '';
+    items.push(`${s.writeErrors} ${plural(s.writeErrors, 'erro', 'erros')} de gravação desde o boot${ultimo}`);
   }
   if (s.queueFull > 0) {
     items.push(`Fila cheia: ${s.queueFull} ${plural(s.queueFull, 'leitura mantida', 'leituras mantidas')} na memória até abrir espaço`);
@@ -91,6 +118,8 @@ export function describeStorage(s: StationStorage, sdOk: boolean): StorageSummar
   } else if (s.usedPct !== null && s.usedPct >= STORAGE_WARN_USED_PCT) {
     tone = 'warn';
     headline = 'Cartão de memória quase cheio (limpeza automática ativa)';
+  } else if (recovered) {
+    headline = 'Cartão de memória OK (recuperou sozinho)';
   } else if (s.writeErrors > 0) {
     tone = 'warn';
     headline = 'Cartão de memória com erros de gravação';

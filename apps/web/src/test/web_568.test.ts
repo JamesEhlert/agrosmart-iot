@@ -145,7 +145,9 @@ describe('WEB-568 página Sobre interativa', () => {
       expect(about).toContain(`title: '${t}'`);
   });
 
-  it('WEB-568-13 versão 5.68.0', () => {
-    expect(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).toBe('5.68.0');
+  it('WEB-568-13 versão 5.68.0 ou mais nova', () => {
+    // 5.69.0: a versão segue subindo; o que este teste prende é que ela nunca volta para antes da 5.68.0
+    const [maj, min] = String(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version).split('.').map(Number);
+    expect(maj > 5 || (maj === 5 && min >= 68)).toBe(true);
   });
 });

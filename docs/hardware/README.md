@@ -53,7 +53,7 @@ flowchart LR
 | Plaquinha AHT20 + BMP280 | Temperatura, umidade do ar e pressão | I²C `0x38` (AHT20), `0x76`/`0x77` (BMP280, achado no boot) | Dois termômetros independentes que precisam concordar (até 3 °C) |
 | Display OLED SSD1306 128×64 | Painel local | I²C `0x3C` | Acende por 5 min com o botão do display |
 | Módulo microSD | Fila durável das leituras durante quedas de rede | SPI, CS no GPIO5 | Cartão em FAT32 |
-| Sensor de umidade do solo (analógico) | Umidade do solo | ADC1, GPIO34 | Calibrado no site com os valores seco e úmido ([faixas](../especificacao/regras-de-negocio.md#7-configurações-da-estação)) |
+| Sensor de umidade do solo (capacitivo v1.2, analógico) | Umidade do solo | ADC1, GPIO34, com um resistor de 1 MΩ ao GND ([entrada do sensor de solo](#entrada-do-sensor-de-solo-gpio34)) | Alimentado em **3,3 V**. Calibrado no site com os valores seco e úmido ([faixas](../especificacao/regras-de-negocio.md#7-configurações-da-estação)) |
 | Sensor de chuva (analógico) | Chuva agora; fecha a válvula durante a irrigação | ADC1, GPIO35 | Lido a cada 200 ms com a válvula aberta (RN-030) |
 | Sensor UV (analógico) | Índice UV | ADC1, GPIO32 | |
 | Sensor de luz (analógico) | Luminosidade | ADC1, GPIO33 | |
@@ -68,6 +68,7 @@ flowchart LR
 | Fonte 5 V 2 A certificada (protótipo: carregador USB-C de marca; campo: fonte para trilho DIN, ex.: Mean Well HDR-15-5) | Toda a lógica e a bobina do relé |
 | Capacitor 470–1000 µF/10 V + 100 nF perto do JD-VCC | Segura a tensão quando a bobina liga |
 | Capacitor 10–47 µF + 100 nF perto do conector dos sensores | Referência estável para o ADC |
+| Resistor de 1 MΩ do GPIO34 ao GND (680 kΩ em série e capacitor cerâmico de 100 nF opcionais) | Descarga do GPIO34: cabo solto lê zero ([detalhe](#entrada-do-sensor-de-solo-gpio34)). O de 1 MΩ está instalado na estação de referência desde 11/12/2026; os opcionais não |
 | Capacitor eletrolítico 1000 µF / 10 V nos pinos VCC e GND do módulo microSD, com a faixa (negativo) no GND (+ 100 nF cerâmico em paralelo, recomendado) | Segura a tensão do cartão nos picos de corrente da gravação (o módulo não tem regulador próprio no 3,3 V). O de 1000 µF está instalado na estação de referência; o de 100 nF ainda não |
 | Disjuntor DR/IDR 30 mA | Proteção de pessoas (água + 220 V) |
 | Fusível retardado 0,5–1 A na fase da válvula | Curto na válvula ou no cabo |
@@ -142,8 +143,59 @@ vai trazer ajustes, e o desenho muda junto (pelo `ligacoes.json`).
 
 - Sensores no **3,3 V da DevKit**, com GND comum com o ESP32 (mesma referência do ADC, sem laço de
   terra). Não precisam de fonte própria.
+- **Nunca alimente sensores ou módulos I²C pelo pino de 5 V.** Os pinos do ESP32 suportam até 3,3 V: um
+  módulo analógico em 5 V entrega até 5 V na saída, e os resistores de pull-up de um módulo I²C em 5 V levam
+  essa tensão a SDA/SCL. Em 10/12/2026 a estação de referência tinha o sensor de solo no pino de 5 V: no ar,
+  a saída passava do que o ADC mede e a estação marcava falha no sensor. Só a bobina do relé (JD-VCC) usa 5 V.
 - Botões entre o pino e o GND (o pull-up é interno).
 - I²C: todos os módulos em paralelo em SDA/SCL, alimentados em 3,3 V.
+
+### Entrada do sensor de solo (GPIO34)
+
+O sensor capacitivo entrega a tensão **mais alta no seco**, e o GPIO34 não tem resistor interno: com o fio
+solto, a entrada "lê o ar" e pode devolver um valor que parece válido. Por isso a entrada leva um resistor de
+**1 MΩ ao GND**.
+
+```
+Sensor AOUT ──[ 680 kΩ ]*──┬── GPIO34
+                           ├──[ 1 MΩ ]── GND
+                           └──[ 100 nF ]*── GND        * opcionais
+```
+
+| Peça | Para que serve |
+|---|---|
+| 1 MΩ ao GND (**obrigatório**) | Com o fio solto ou o sensor sem energia, a entrada vai a 0 V: a leitura fica abaixo de 100 e a estação marca "sem sinal". Com o sensor ligado, a leitura cai uns 6 % (a calibração absorve) |
+| 680 kΩ em série (opcional) | Forma um divisor com o 1 MΩ: o GPIO34 recebe ~60 % da saída do sensor. Só é necessário se a leitura no ar chegar perto do teto do ADC (4095), o que não aconteceu nas medidas com o sensor em 3,3 V |
+| 100 nF cerâmico ao GND, junto do pino (opcional) | Filtra ruído do Wi-Fi e de cabo longo (a Espressif recomenda 100 nF na entrada do ADC). Use se a leitura oscilar |
+
+Medido na estação de referência em 11/12/2026 (sensor em 3,3 V, só o 1 MΩ, ~23 °C; leitura bruta de 0 a 4095):
+
+| Situação | Leitura bruta |
+|---|---|
+| No ar | ≈ 3.100 |
+| Na mão | ≈ 1.070 |
+| Na água, até a linha da haste | ≈ 1.005 |
+| Terra regada | ≈ 1.345, cerca de 30 min depois de cravar |
+
+Antes disso, por um engano de montagem, o sensor estava alimentado pelo pino de 5 V: a saída no ar passava do
+que o ADC mede (acima de ~3,1 V a leitura trava em 4095) e a estação marcava falha nos dias quentes
+(4095 a ~31 °C; 3318 a ~20 °C).
+
+Regras de montagem:
+
+- Monte o resistor de 1 MΩ **do lado do ESP32**. Se houver chave ou conector no fio do sensor, ele precisa
+  continuar ligado ao GPIO34 quando o sensor for desconectado.
+- Se usar o divisor, outros valores servem: o que importa é a entrada receber entre 50 % e 80 % da saída do
+  sensor, com a soma dos dois resistores entre 200 kΩ e ~1,7 MΩ (exemplos: 330 kΩ + 1 MΩ, 220 kΩ + 680 kΩ,
+  100 kΩ + 330 kΩ). A porcentagem vem da calibração, então a proporção exata não importa.
+- **Não use capacitor eletrolítico** nessa entrada: a corrente de fuga dele, que muda com a temperatura, passa
+  pelos resistores de valor alto e desloca a leitura.
+- O fio de alimentação do sensor vai no **3,3 V**. Na placa de expansão, os pinos "V" das fileiras G-V-S seguem o
+  jumper 3,3 V / 5 V: com o jumper em 5 V, a saída de um módulo analógico pode passar de 3,3 V e danificar a
+  entrada do ESP32.
+- **Depois de mexer na entrada ou na alimentação, refaça a calibração** pelo card de calibração do site. Meça o
+  ponto seco com a haste enxuta em terra seca, e o molhado uns 30 minutos depois de regar: a leitura na terra
+  demora a estabilizar e nunca chega ao valor da água pura.
 
 ## 5. Alimentação
 

@@ -52,7 +52,7 @@ static const char* const TRIM_ORDER[] = {
   "disp_tap_ign", "disp_pause", "hist_del", "hist_days", "heap_min_up", "i2c_rec", "i2c_err", "crash_streak",
   "ack_evicted", "ack_repaired", "ack_write_fail", "ack_besteffort", "ack_abandoned",
   "flood_rejects", "csv_err", "sd_del_err", "sd_torn", "q_full", "sd_repair", "sd_lost",
-  "sd_vfail", "sd_boot_try", "corrupt_lines", "rain_interlocks", "ack_drops",
+  "sd_vfail", "sd_boot_try", "sd_err_ago", "corrupt_lines", "rain_interlocks", "ack_drops",
   "cmd_rejected", "nvs_free", "soil_dry", "soil_wet", "tele_int_ms", "btn_min", "btn_fault",
   "disp_left_s", "disp_def", "tel_resent", "pending_seg_r", "pending_seg_w", "pending_off",
   "sd_used_pct",

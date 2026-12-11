@@ -24,6 +24,7 @@ std::atomic<uint32_t> g_mqttSessionSeq{1};  // v5.28.2: sessão MQTT (troca = re
 
 uint32_t g_fakeMillis = 1000;
 uint32_t millis() { return g_fakeMillis += 3; }
+int64_t esp_timer_get_time() { return static_cast<int64_t>(g_fakeMillis) * 1000LL; }  // v5.32.2
 
 int g_semBusy = 0;  // próximas N tentativas de pegar o mutex falham (cartão "ocupado")
 bool mockSemTake(SemaphoreHandle_t, uint32_t) {

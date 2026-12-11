@@ -19,6 +19,30 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.69.0] — 2026-12-10
+
+### Changed
+- **Soil card tells "out of the soil" from "no signal".** A reading above the valid range (the capacitive
+  sensor in the air saturates the ESP32 ADC) now shows "FORA DO SOLO"; a reading below it (loose cable or
+  unpowered sensor) shows "SEM SINAL". Both show the raw reading and both keep schedules suspended. Before,
+  the two cases shared the label "CABO/ADC". Works with older firmware, which does not send the fault kind.
+
+### Added
+- **Assisted soil calibration.** The calibration card shows the station's current raw reading and the
+  calibration stored on the board, and offers "use current reading as dry / as wet" buttons, enabled only for
+  a recent reading without a fault.
+- Diagnostics export includes `session_seq`, `soil_fault_kind`, `soil_mv`, `soil_dry` and `soil_wet`.
+- Telemetry contract: optional `sensors.soil_fault_kind` (`high` / `low`) and `sensors.soil_mv`, sent by
+  station firmware 5.32.2 (sources in this snapshot; release notes follow when it is bench-approved). An
+  out-of-range soil reading is re-read three times within the same packet before the fault is raised.
+- Hardware guide: voltage divider and pull-down at the soil sensor input (GPIO34).
+- **Memory card health recovers by itself.** With firmware 5.32.2 the station reports how long ago the last
+  card write error happened (`sys.sd_err_ago`). When the card is working and the last error is more than one
+  hour old, the health card goes back to green ("recuperou sozinho") and keeps the count; before, one isolated
+  error kept the warning until the next reboot. Older firmware behaves as before.
+- Firmware 5.32.2 also mounts the card with 3 file slots instead of 5 (about 8 KB of RAM back); the host test
+  of the card queue now enforces that limit (peak: 1 open file).
+
 ## [cmd 5.45.0 + tel 5.29.0] — 2026-12-10
 
 Command function 5.44.0 and telemetry function 5.28.0 were never deployed on their own: both changes reached

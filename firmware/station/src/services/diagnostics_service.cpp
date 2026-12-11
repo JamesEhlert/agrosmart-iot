@@ -24,6 +24,7 @@
 #include "core/valve_controller.h"
 #include "core/health_rules.h"
 #include "core/telemetry_json.h"
+#include "core/soil_reading.h"
 #include "hal/nvs_store.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
@@ -336,6 +337,11 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   s["soil_moisture"] = d.soil_moisture;
   s["soil_raw"] = d.soil_raw;
   s["soil_fault"] = d.soil_fault;
+  // SOIL-DIAG-01: tipo da falha só quando há falha ("high" = fora do solo/saturado, "low" = cabo/alimentação)
+  if (const char* soilKind = soilread::kindLabel(static_cast<soilread::Kind>(d.soil_fault_kind))) {
+    s["soil_fault_kind"] = soilKind;
+  }
+  s["soil_mv"] = d.soil_mv;
   s["light_level"] = d.light_level;
   s["rain_raw"] = d.rain_raw;
   s["rain_pct"] = d.rain_pct;
@@ -420,6 +426,8 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["aht_ok"] = g_ahtOk;
   sys["soil_fault"] = d.soil_fault;
   teljson::setCounter(sys, "sd_err", g_sdWriteErrors.load());
+  // v5.32.2 (FW-SD-HEALTH-01): há quanto tempo foi o último erro (o site separa "recuperou" de "recente")
+  if (g_sdWriteErrors.load() > 0) sys["sd_err_ago"] = sdSecondsSinceLastError();
   teljson::setCounter(sys, "corrupt_lines", g_sdCorruptLines.load());
   // v5.28.0: saúde do cartão (histórico CSV, remoções, caudas cortadas, fila cheia)
   teljson::setCounter(sys, "csv_err", g_csvErrors.load());

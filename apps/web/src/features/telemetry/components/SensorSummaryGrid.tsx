@@ -30,6 +30,7 @@ import { TelemetryModel } from '../model/telemetry.types';
 import { SensorCapability } from '../../devices/model/device.types';
 import { AgroColors } from '../../../shared/theme/agroColors';
 import { describePressureTrend, PressureTrend } from '../model/pressureTrend';
+import { describeSoilFault, soilFaultKind } from '../model/soilReading';
 
 /** v5.67.0: faixa da barra de pressão (estação perto do nível do mar). */
 const PRESSURE_BAR_MIN_HPA = 960;
@@ -195,6 +196,9 @@ export function SensorSummaryGrid({
 
   if (capabilities.includes('soil')) {
     const belowTarget = telemetry.soilMoisture < targetSoilMoisture;
+    // v5.69.0 (WEB-SOIL-01): leitura alta = "fora do solo"; leitura baixa = "sem sinal"; com a leitura bruta.
+    const soilKind = soilFaultKind(telemetry);
+    const soilText = soilKind ? describeSoilFault(soilKind, telemetry.soilRaw) : null;
     cards.push({
       icon: telemetry.soilFault ? (
         <AlertTriangle className="w-6 h-6" />
@@ -202,9 +206,9 @@ export function SensorSummaryGrid({
         <Sprout className="w-6 h-6" />
       ),
       label: telemetry.soilFault ? 'Falha no Solo' : 'Umid. do Solo',
-      value: telemetry.soilFault ? 'CABO/ADC' : `${telemetry.soilMoisture.toFixed(0)}%`,
-      subLabel: telemetry.soilFault
-        ? 'Leitura ADC fora da faixa (100..4080)'
+      value: soilText ? soilText.value : `${telemetry.soilMoisture.toFixed(0)}%`,
+      subLabel: soilText
+        ? soilText.subLabel
         : `Meta: ${targetSoilMoisture.toFixed(0)}% (${belowTarget ? 'Abaixo da meta' : 'Solo úmido'})`,
       accentColor: telemetry.soilFault ? AgroColors.error : AgroColors.sensorSoil,
       progressPct: telemetry.soilFault ? null : telemetry.soilMoisture,

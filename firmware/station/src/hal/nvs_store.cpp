@@ -40,14 +40,18 @@ uint32_t g_pendingSegRead  = 0;
 uint32_t g_pendingSegWrite = 0;
 
 RuntimeConfig cfgGet() {
-  RuntimeConfig c;
-  if (lockSem(cfgMutex, 50)) {
-    c = g_cfg;
-    unlockSem(cfgMutex);
-  } else {
-    c = g_cfg;
+  // FW-CFG-02: antes, 50 ms sem a trava já copiava g_cfg desprotegido (a cópia podia misturar o
+  // seco novo com o molhado velho). Quem segura a trava só copia uma struct, então 4 tentativas
+  // (200 ms) cobrem qualquer disputa real; a leitura sem trava fica só como último recurso.
+  if (!cfgMutex) return g_cfg;  // setup(), antes das tarefas existirem
+  for (int attempt = 0; attempt < 4; attempt++) {
+    if (lockSem(cfgMutex, 50)) {
+      RuntimeConfig c = g_cfg;
+      unlockSem(cfgMutex);
+      return c;
+    }
   }
-  return c;
+  return g_cfg;
 }
 
 bool cfgSet(const RuntimeConfig& c) {

@@ -154,7 +154,8 @@ void taskDisplay(void* pvParameters) {
             display.println("SOLO/PRESSAO/CHUVA:");  // v5.31.0 (SENS-01)
             display.setTextSize(2);
             if (local.soil_fault) {
-              display.println("ERR SOLO");
+              // SOIL-DIAG-01: 2 = leitura alta (fora do solo/saturado); 1 = baixa (cabo/alimentação)
+              display.println(local.soil_fault_kind == 2 ? "FORA SOLO" : "SEM SINAL");
             } else {
               display.printf("%d%%\n", local.soil_moisture);
             }

@@ -5,6 +5,15 @@
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
  * ÚLTIMA ATUALIZAÇÃO: 2026-11-22 UTC
  * VERSÃO DO FIRMWARE: 5.24.0 (OTA Assinado ECDSA P-256 + Anti-Downgrade + Self-Test Robusto)
+ * CHANGELOG 2026-12-10 (v5.32.1, FW-CORE-01 — bancada):
+ * - Compilada no núcleo 2.0.17 (o 3.3.12 deixou ~25 KB a menos de RAM e reiniciou por mem_frag).
+ *   O código continua igual nos dois núcleos; o 3.3.12 segue compilando no CI (env -core3).
+ * CHANGELOG 2026-12-10 (v5.32.0, FW-CORE-01 — núcleo Arduino ESP32 2.0.17 -> 3.3.x):
+ * - Watchdog de tarefas configurado nos dois núcleos (configureTaskWatchdog): no ESP-IDF 5.x o
+ *   watchdog já nasce iniciado e esp_task_wdt_init() recusa uma 2ª chamada; agora reconfigura
+ *   com o mesmo prazo (120 s) e o mesmo pânico. O resultado vai para o log.
+ * - FW-SBOM-01: log [CORE] com as versões do Arduino, do ESP-IDF e do Mbed TLS no boot.
+ * - Build falha se o núcleo vier sem rollback de partição (o OTA depende dele).
  * CHANGELOG 2026-12-08 (v5.31.0):
  * - SENS-01: barômetro BMP280 iniciado no boot (com prazo), ao lado do AHT20.
  * - FW-MEM-6: guarda o handle de cada task para medir a pilha mínima livre (sys.stk).
@@ -59,6 +68,7 @@
 #include "services/diagnostics_service.h"
 #include "services/local_controls.h"
 #include "services/ota_manager.h"
+#include "services/ota_signature.h"
 #include "tasks/rtos_sync.h"
 #include "tasks/task_valve_control.h"
 #include "tasks/task_sensors.h"
@@ -69,6 +79,16 @@
 #include <Wire.h>
 #include <WiFi.h>
 #include <esp_task_wdt.h>
+#include <esp_idf_version.h>
+#include <esp_arduino_version.h>
+#include <mbedtls/version.h>
+#include <sdkconfig.h>
+
+// v5.32.0 (FW-CORE-01): o OTA assinado depende do rollback de partição (verifyRollbackLater,
+// observação de 90 s, ota_rbwhy). Um núcleo sem ele compilaria e perderia a volta automática.
+#if defined(ESP32) && !defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && !defined(CONFIG_APP_ROLLBACK_ENABLE)
+  #error "Nucleo sem CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE: o rollback do OTA nao funcionaria."
+#endif
 
 #if __has_include("secrets.h")
   #include "secrets.h"
@@ -85,6 +105,31 @@ extern "C" bool verifyRollbackLater() {
   return true;
 }
 
+// v5.32.0 (FW-CORE-01): watchdog de tarefas com 120 s e pânico (reinício) nos dois núcleos.
+// ESP-IDF 4.4 (núcleo 2.0.17): esp_task_wdt_init(prazo, pânico) também reconfigura se já iniciado.
+// ESP-IDF 5.x (núcleo 3.3.x): recebe uma estrutura e recusa uma 2ª inicialização (o núcleo já
+// inicia o watchdog no boot), então reconfigura; vigia a tarefa ociosa só nos núcleos (CPUs) que a
+// configuração do ESP-IDF já vigiava, como antes.
+static esp_err_t configureTaskWatchdog() {
+#if ESP_IDF_VERSION_MAJOR >= 5
+  esp_task_wdt_config_t cfg = {};
+  cfg.timeout_ms = WDT_TIMEOUT_SEC * 1000UL;
+  cfg.idle_core_mask = 0;
+#if defined(CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0)
+  cfg.idle_core_mask |= (1U << 0);
+#endif
+#if defined(CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1)
+  cfg.idle_core_mask |= (1U << 1);
+#endif
+  cfg.trigger_panic = true;
+  esp_err_t err = esp_task_wdt_reconfigure(&cfg);
+  if (err == ESP_ERR_INVALID_STATE) err = esp_task_wdt_init(&cfg);  // núcleo sem watchdog iniciado
+  return err;
+#else
+  return esp_task_wdt_init(WDT_TIMEOUT_SEC, true);
+#endif
+}
+
 void setup() {
   // Fail-Safe físico imediato: grava nível FECHADO antes de configurar a saída
   valvePinInitSafe();
@@ -93,7 +138,7 @@ void setup() {
   delay(800);
 
 #ifdef ESP32
-  esp_task_wdt_init(WDT_TIMEOUT_SEC, true);
+  const esp_err_t wdtErr = configureTaskWatchdog();
 #endif
 
   initRtosSyncPrimitives();
@@ -102,6 +147,20 @@ void setup() {
 
   Serial.println();
   Serial.printf("=== AGROSMART V%s (AUTO-HEALING SUPERVISOR + FAST VALVE ACK + WAL SD) INICIANDO ===\n", FW_VERSION);
+#ifdef ESP32
+  // v5.32.0 (FW-SBOM-01): o que vai dentro do firmware, para conferir CVEs do núcleo pelo log.
+  LOGI("[CORE] Arduino ESP32 %d.%d.%d | ESP-IDF %s | Mbed TLS %s",
+       ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH,
+       esp_get_idf_version(), MBEDTLS_VERSION_STRING);
+  if (wdtErr == ESP_OK) {
+    LOGI("[WDT] Watchdog de tarefas: %lu s, reinicia a placa se uma tarefa travar.",
+         static_cast<unsigned long>(WDT_TIMEOUT_SEC));
+  } else {
+    LOGE("[WDT] Falha ao configurar o watchdog de tarefas (err=0x%x): o guarda da válvula continua ativo.",
+         static_cast<unsigned>(wdtErr));
+  }
+#endif
+  otaSignatureSelfTest();  // v5.32.0 (FW-CORE-01): verificador do OTA conferido no núcleo em uso
 
   buildMqttTopics();
 
@@ -110,6 +169,12 @@ void setup() {
   pinMode(PIN_CHUVA, INPUT);
   pinMode(PIN_LUZ, INPUT);
   pinMode(PIN_UV, INPUT);
+  // SOIL-DIAG-01: atenuação de 11 dB explícita por pino (era o padrão implícito do núcleo; os
+  // limites 100..4080 e as calibrações gravadas dependem dela). Mesmo valor de antes.
+  analogSetPinAttenuation(PIN_SOLO, ADC_11db);
+  analogSetPinAttenuation(PIN_CHUVA, ADC_11db);
+  analogSetPinAttenuation(PIN_LUZ, ADC_11db);
+  analogSetPinAttenuation(PIN_UV, ADC_11db);
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   i2cBusInit();  // v5.29.1 (FW-02): quem respondeu no boot passa a ser vigiado

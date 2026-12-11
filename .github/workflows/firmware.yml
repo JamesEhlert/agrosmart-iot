@@ -32,6 +32,10 @@ jobs:
       - name: Fetch ArduinoJson (headers only)
         run: git clone --quiet --depth 1 --branch "$ARDUINOJSON_TAG" https://github.com/bblanchon/ArduinoJson.git "$RUNNER_TEMP/ArduinoJson"
 
+      # fw 5.32.0 (TA-18): the OTA signature verifier is also tested against the real Mbed TLS.
+      - name: Mbed TLS for the OTA signature test
+        run: sudo apt-get install -y -q libmbedtls-dev >/dev/null
+
       - name: Run every host suite, the prototype check and the link check
         env:
           ARDUINOJSON_SRC: ${{ runner.temp }}/ArduinoJson/src

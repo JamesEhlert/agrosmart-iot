@@ -43,8 +43,12 @@ struct T { const char* n; void (*f)(); };
 static std::vector<T>& tests() { static std::vector<T> v; return v; }
 
 // ---------- auxiliares ----------
+static int g_peakOpenFiles = 0, g_openRefused = 0;  // v5.32.2: somados entre os testes (o resetAll zera o g_fs)
 static void resetAll() {
+  if (g_fs.peakOpenFiles > g_peakOpenFiles) g_peakOpenFiles = g_fs.peakOpenFiles;
+  g_openRefused += g_fs.openRefused;
   g_fs = MockFs();
+  g_fs.maxFiles = SD_MAX_OPEN_FILES;  // v5.32.2 (FW-SD-RAM-01): todos os testes rodam com o limite real
   g_fs.nodes["/queue"].dir = true;
   g_published.clear();
   g_publishFailAfter = -1;
@@ -787,12 +791,59 @@ TEST(remontar_o_cartao_zera_a_medida) {
   CHECK(!g_sdSpaceKnown.load());
 }
 
+// v5.32.2 (FW-SD-RAM-01 / FW-SD-HEALTH-01)
+TEST(montagem_pede_o_limite_de_arquivos_abertos) {
+  resetAll();
+  g_fs.maxFiles = 99;
+  CHECK(sdInit());
+  CHECK(g_fs.maxFiles == SD_MAX_OPEN_FILES);
+}
+
+TEST(limite_de_arquivos_abertos_do_cartao_falso_funciona) {
+  resetAll();
+  g_fs.nodes["/a.txt"]; g_fs.nodes["/b.txt"]; g_fs.nodes["/c.txt"]; g_fs.nodes["/d.txt"];
+  {
+    File a = SD.open("/a.txt"), b = SD.open("/b.txt"), c = SD.open("/c.txt");
+    File dir = SD.open("/");          // pasta não ocupa vaga
+    CHECK(a && b && c && dir);
+    File d = SD.open("/d.txt");       // 4o arquivo: recusado
+    CHECK(!d);
+    CHECK(g_fs.openRefused == 1 && g_fs.peakOpenFiles == SD_MAX_OPEN_FILES);
+    a.close();
+    File d2 = SD.open("/d.txt");      // vaga liberada pelo close
+    CHECK(d2);
+  }
+  CHECK(g_fs.openFiles == 0);
+  g_fs.openRefused = 0;               // recusa proposital: não entra na soma final
+  g_fs.peakOpenFiles = 0;
+}
+
+TEST(tempo_desde_o_ultimo_erro_do_cartao) {
+  resetAll();
+  uint32_t antes = g_sdWriteErrors.load();
+  sdMarkErrorAndTriggerReinit("teste");
+  CHECK(g_sdWriteErrors.load() == antes + 1);
+  CHECK(sdSecondsSinceLastError() <= 1);
+  g_fakeMillis += 3600UL * 1000UL;
+  CHECK(sdSecondsSinceLastError() >= 3600 && sdSecondsSinceLastError() <= 3601);
+  sdMarkErrorAndTriggerReinit("teste2");   // erro novo: a contagem recomeça
+  CHECK(sdSecondsSinceLastError() <= 1);
+  g_sdOk = true;
+}
+
 int main() {
   for (auto& t : tests()) {
     int before = g_fail;
     t.f();
     printf("%s %s\n", g_fail == before ? "OK   " : "FALHA", t.n);
   }
+  // v5.32.2 (FW-SD-RAM-01): nenhum caminho da fila, do histórico ou da migração pode precisar de mais
+  // arquivos abertos do que a montagem reserva.
+  resetAll();
+  printf("pico de arquivos abertos ao mesmo tempo: %d (limite SD_MAX_OPEN_FILES=%d), aberturas recusadas: %d\n",
+         g_peakOpenFiles, static_cast<int>(SD_MAX_OPEN_FILES), g_openRefused);
+  CHECK(g_openRefused == 0);
+  CHECK(g_peakOpenFiles >= 1 && g_peakOpenFiles <= static_cast<int>(SD_MAX_OPEN_FILES));
   printf("\n%d verificacoes OK, %d falha(s), %zu testes\n", g_ok, g_fail, tests().size());
   return g_fail == 0 ? 0 : 1;
 }

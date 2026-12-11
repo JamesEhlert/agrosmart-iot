@@ -105,7 +105,7 @@ Gravada pela regra do AWS IoT Core a partir do tópico de telemetria da estaçã
 | Bloco | Campos |
 |---|---|
 | Identificação | `telemetry_seq` (contador sem buracos, base da prova "nada perdido, nada repetido"), `telemetry_id`, `boot_id` |
-| `sensors` | `air_temp`, `air_humidity`, `soil_moisture` (%), `soil_raw`, `soil_fault`, `light_level`, `rain_raw`, `rain_pct`, `rain_detected`, `uv_index`, `pressure_hpa` (só com barômetro e leitura válida) |
+| `sensors` | `air_temp`, `air_humidity`, `soil_moisture` (%), `soil_raw`, `soil_fault`, `soil_fault_kind` (só em falha: `high` ou `low`), `soil_mv` (tensão no pino, diagnóstico), `light_level`, `rain_raw`, `rain_pct`, `rain_detected`, `uv_index`, `pressure_hpa` (só com barômetro e leitura válida) |
 | `sys` | versão do firmware, partição, versão do formato (`schema`), saúde do hardware, uso do cartão e da fila, memória, contadores de erro (desde o formato 3, um contador só aparece quando é maior que zero) |
 
 Lida pela Lambda GetTelemetry (gráficos e tabela, até 90 dias por consulta) e pelo agendador (última

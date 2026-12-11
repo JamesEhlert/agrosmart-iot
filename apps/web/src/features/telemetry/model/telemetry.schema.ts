@@ -24,6 +24,7 @@
  * =====================================================================================
  */
 
+import { describeSoilFault, parseSoilFaultKind, soilFaultKind } from './soilReading';
 import {
   StationLocalControls,
   StationProtections,
@@ -124,10 +125,16 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   if (!ahtOk) {
     hardwareAlerts.push('Sensor de Temp./Umidade do Ar (AHT I2C) com falha de leitura.');
   }
-  if (soilFault) {
-    hardwareAlerts.push(
-      'Sensor de Solo com leitura elétrica inválida (verifique cabo ou conexão no GPIO 34).',
-    );
+  // v5.69.0 (WEB-SOIL-01): "fora do solo" (leitura alta) e "sem sinal" (leitura baixa) têm textos próprios.
+  const soilRawParsed = parseOptionalInt(sensors.soil_raw);
+  const soilFaultKindReported = parseSoilFaultKind(sensors.soil_fault_kind);
+  const soilKind = soilFaultKind({
+    soilFault,
+    soilRaw: soilRawParsed,
+    soilFaultKind: soilFaultKindReported,
+  });
+  if (soilKind) {
+    hardwareAlerts.push(describeSoilFault(soilKind, soilRawParsed).alert);
   }
   if (corruptLines > 0) {
     hardwareAlerts.push(
@@ -187,7 +194,9 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     airTemp: parseFiniteNumber(sensors.air_temp, 0),
     airHumidity: Math.max(0, Math.min(100, parseFiniteNumber(sensors.air_humidity, 0))),
     soilMoisture: Math.max(0, Math.min(100, parseFiniteNumber(sensors.soil_moisture, 0))),
-    soilRaw: parseOptionalInt(sensors.soil_raw),
+    soilRaw: soilRawParsed,
+    soilFaultKind: soilFaultKindReported,
+    soilMv: parseOptionalInt(sensors.soil_mv),
     uvIndex: Math.max(0, parseFiniteNumber(sensors.uv_index, 0)),
     lightLevel: Math.max(0, Math.min(100, parseFiniteNumber(sensors.light_level, 0))),
     rainRaw,
@@ -203,6 +212,7 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     freeHeap: parseOptionalInt(sys.heap),
     bootCount: parseOptionalInt(sys.boot_count),
     bootId: typeof sys.boot_id === 'string' ? sys.boot_id : null,
+    sessionSeq: parseOptionalInt(sys.session_seq),
     resetReason: typeof sys.reset_reason === 'string' ? sys.reset_reason : null,
     tsSource: typeof sys.ts_source === 'string' ? sys.ts_source : null,
     pendingBytes: parseOptionalInt(sys.pending_bytes),
@@ -283,6 +293,8 @@ export function parseStationStorage(sys: Record<string, unknown>): StationStorag
     lost: nonNeg(sys.sd_lost),
     writeErrors: nonNeg(sys.sd_err),
     queueFull: nonNeg(sys.q_full),
+    // v5.69.0: só entra quando a estação manda (firmware 5.32.2+ e sd_err > 0)
+    ...(optNonNeg(sys.sd_err_ago) !== null ? { writeErrorAgoS: optNonNeg(sys.sd_err_ago) } : {}),
   };
 }
 
