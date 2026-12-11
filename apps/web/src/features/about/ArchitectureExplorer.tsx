@@ -3,8 +3,8 @@
  * ARQUIVO: src/features/about/ArchitectureExplorer.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-12-09T23:00:00Z (UTC)
- * VERSÃO: v5.68.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-11T07:10:00Z (UTC)
+ * VERSÃO: v5.76.0 (números de 11/12: regras 56/56, site 540+); v5.68.0
  * PROPÓSITO: Explorador interativo da arquitetura (substitui as "4 camadas" estáticas).
  *            Cada peça do sistema é um botão; ao escolher uma, o painel mostra o que ela
  *            faz, a tecnologia, as proteções, uma prova medida, a documentação e com quem
@@ -158,7 +158,7 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     tech: 'Banco em tempo real',
     role: 'Estado da estação, comandos, agendas e a auditoria. O site recebe as mudanças na hora.',
     safeguards: ['Regras testadas no emulador (titular, convidado, intruso e anônimo)', 'Só o servidor escreve no histórico', 'Alertas de segurança protegidos por 30 dias'],
-    proof: '51 de 51 testes das regras a cada mudança.',
+    proof: '56 de 56 testes das regras a cada mudança.',
     doc: { label: 'Modelo de ameaças', path: 'docs/seguranca/modelo-de-ameacas.md' },
     talksTo: ['site', 'cmd', 'ack', 'agendador', 'presenca', 'auth'],
   },
@@ -169,7 +169,7 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     tech: 'React · TypeScript · Vite',
     role: 'Painel em tempo real, comandos com confirmação, agendas, histórico com CSV e esta apresentação.',
     safeguards: ['Política de conteúdo (CSP) e cabeçalhos de segurança', 'Nenhum segredo no código', 'Segundo caminho de confirmação se a rede bloquear o tempo real'],
-    proof: 'Mais de 450 testes automáticos e orçamento de peso conferido a cada versão.',
+    proof: 'Mais de 540 testes automáticos e orçamento de peso conferido a cada versão.',
     doc: { label: 'Arquitetura (arc42)', path: 'docs/arquitetura/README.md' },
     talksTo: ['api', 'firestore', 'auth'],
   },

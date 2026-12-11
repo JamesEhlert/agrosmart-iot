@@ -3,8 +3,9 @@
  * ARQUIVO: src/pages/AboutProjectPage.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-12-09T23:00:00Z (UTC)
- * VERSÃO: v5.68.0 (arquitetura interativa, "E se…?", documentação técnica, conteúdo de dez/2026);
+ * DATA DE ATUALIZAÇÃO: 2026-12-11T07:10:00Z (UTC)
+ * VERSÃO: v5.76.0 (conteúdo de 11/12/2026: firmware 5.32.2 por OTA, telas mais simples, erros claros);
+ *         v5.68.0 (arquitetura interativa, "E se…?", documentação técnica, conteúdo de dez/2026);
  *         v5.57.0 (TCC, resumo em 30 s, linha do tempo datada, números atualizados);
  *         v5.55.0 (sem App Check, desligado por decisão do titular); v5.41.0
  * PROPÓSITO: Página "Sobre o Projeto" (F1.4): o que é o AgroSmart, como funciona,
@@ -13,6 +14,10 @@
  *            Não publica identificadores internos (contas, ARNs, e-mails, UIDs, IPs,
  *            regras completas, limiares de alarme, nomes de chaves).
  * CHANGELOG:
+ * - v5.76.0: linha do tempo, decisões, provas, segurança, robustez e próximos passos com o que
+ *   mudou até 11/12/2026 (firmware 5.32.2 instalado só por OTA, com retomada do download;
+ *   sensor de solo que explica a falha; telas mais simples; erros sem detalhe interno; testes com
+ *   um comando). Números conferidos nos CHANGELOGs (regras 56, nuvem 280+). Nenhum dado pessoal.
  * - v5.68.0: explorador interativo da arquitetura no lugar das 4 camadas estáticas; simulador
  *   "E se…?" com as falhas da FMEA; seção "Documentação técnica" com os documentos do repositório;
  *   "Provas e testes" com os números de dez/2026; 7 grandezas (pressão); linha do tempo de dez/2026;
@@ -90,7 +95,7 @@ export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação 
  * O teste WEB-557 falha se ele passar do total real ou ficar mais de 10% abaixo — assim o
  * número não envelhece em silêncio (a página dizia 270 com 367 testes).
  */
-export const SITE_TESTS_FLOOR = 540;  // v5.75.0: 565 testes (piso honesto, até 10% abaixo)
+export const SITE_TESTS_FLOOR = 540;  // v5.76.0: 572 testes (piso honesto, até 10% abaixo)
 
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },
@@ -190,7 +195,7 @@ const FLOWS: ReadonlyArray<{ title: string; icon: ReactNode; steps: string[]; no
     title: 'Atualização de firmware (OTA)',
     icon: <Download className="w-4 h-4" />,
     steps: ['Versão assinada no computador do titular', 'Publicação na nuvem', 'Estação confere a assinatura antes de baixar', 'Confere de novo antes de gravar', 'Observa 90 s antes de aprovar'],
-    note: 'A assinatura é conferida em 5 pontos. Se a versão nova falhar, a placa volta sozinha para a anterior (rollback).',
+    note: 'A assinatura é conferida em 5 pontos. Se a rede cair no meio, o download continua de onde parou. Se a versão nova falhar, a placa volta sozinha para a anterior (rollback).',
   },
   {
     title: 'Acesso de convidado (Demo)',
@@ -242,6 +247,21 @@ const DECISIONS: ReadonlyArray<{ problem: string; decision: string; why: string 
     why: 'Caso real: num teste, um convidado ligava a válvula e a tela não confirmava. Os registros mostraram que a estação e a nuvem respondiam em menos de 1 s; o bloqueio estava no navegador. Agora, se o tempo real falhar, a tela confirma pela leitura da estação e avisa o motivo.',
   },
   {
+    problem: 'A estação no jardim só vai ser atualizada pela internet, e o Wi-Fi de lá pode ser fraco',
+    decision: 'Download que continua de onde parou e recusa de versão antiga',
+    why: 'Teste real: o roteador foi desligado e religado durante a atualização. Foram 9 tentativas, e em cada uma a placa continuou do ponto em que estava, conferiu a assinatura e aprovou a versão em 90 s. Uma versão antiga e um arquivo com assinatura trocada foram recusados.',
+  },
+  {
+    problem: 'Uma biblioteca mais nova pesou demais na memória da placa',
+    decision: 'Medir antes de trocar e ficar na versão estável por enquanto',
+    why: 'Com a versão nova, sobravam só cerca de 18 KB de RAM com a conexão segura aberta, e a placa reiniciava por proteção. Voltando à versão estável, sobram cerca de 52 KB. A versão nova continua compilando no CI para uma segunda etapa.',
+  },
+  {
+    problem: 'Mensagens de erro podem mostrar detalhes internos na tela',
+    decision: 'Um tradutor único de erros para tudo que aparece ao usuário',
+    why: 'Toda falha passa por uma função que devolve uma frase clara em português; um teste automático impede que alguém volte a mostrar a mensagem bruta.',
+  },
+  {
     problem: 'Código feito com apoio de IA pode esconder falhas',
     decision: 'Revisão de segurança em camadas, testes automáticos e mudanças pequenas',
     why: 'Cada versão passa por testes, conferência de segredos e backup antes de ir ao ar, com caminho de volta.',
@@ -269,10 +289,12 @@ const STACK: ReadonlyArray<{ group: string; items: string[] }> = [
 const TEST_STATS: ReadonlyArray<{ value: string; label: string; text: string }> = [
   { value: '1.528/1.528', label: 'leituras em 12,3 h sem internet', text: 'Roteador desligado por meio dia, com 2 reinícios no meio: nada perdido, nada repetido.' },
   { value: `${SITE_TESTS_FLOOR}+`, label: 'testes automáticos do site', text: 'Regras de tela, confirmação da válvula, agendas, CSV e proteções, a cada versão.' },
-  { value: '180+', label: 'testes das funções da nuvem', text: 'Unidade e caracterização: o comportamento conferido antes e depois de cada refatoração.' },
-  { value: '51', label: 'testes das regras do banco', text: 'Titular, convidado, intruso e anônimo, no emulador do Firestore.' },
+  { value: '280+', label: 'testes das funções da nuvem', text: 'Unidade, caracterização e regras de negócio: o comportamento conferido antes e depois de cada refatoração.' },
+  { value: '56', label: 'testes das regras do banco', text: 'Titular, convidado, intruso e anônimo, no emulador do Firestore.' },
   { value: '10', label: 'verificações a cada mudança', text: 'No GitHub: site, firmware (inclusive com detectores de erro de memória), nuvem, regras, segredos e documentação.' },
   { value: '3/3', label: 'ataques ao OTA recusados', text: 'Firmware adulterado, assinatura errada e versão antiga: a placa recusa.' },
+  { value: '9/9', label: 'retomadas do download no OTA', text: 'Roteador desligado e religado durante a atualização: nas 9 tentativas, a placa continuou de onde parou.' },
+  { value: '1 comando', label: 'para rodar todos os testes', text: 'Com Docker, qualquer pessoa roda as 7 suítes do projeto em cerca de 3 min, como no CI.' },
   { value: '0', label: 'alertas de vulnerabilidade', text: 'Dependências vigiadas pelo GitHub; cada alerta analisado e corrigido no mesmo dia.' },
   { value: '1,2–1,5 s', label: 'do clique à confirmação', text: 'Medido do navegador até a tela, passando pela estação e pela nuvem.' },
 ];
@@ -301,6 +323,10 @@ const MILESTONES: ReadonlyArray<{ when: string; title: string; text: string; lin
   { when: 'dez/2026', title: 'Documentação de engenharia', text: 'Arquitetura arc42, modelo de ameaças, análise de modos de falha, 10 decisões registradas e esquema elétrico conferido contra o firmware.' },
   { when: 'dez/2026', title: 'Refatoração em produção com prova', text: 'A função de comandos virou módulos sem mudar nenhum teste de comportamento, com versão imutável e volta automática no deploy.' },
   { when: 'dez/2026', title: 'Operação: alertas e versões assinadas', text: 'E-mail quando a estação passa 15 min calada e quando volta; cada versão publicada com notas e proveniência assinada.' },
+  { when: 'dez/2026', title: 'Testes com um comando', text: 'Uma imagem Docker com as mesmas versões do CI roda todas as suítes (firmware, nuvem, regras e site) numa máquina qualquer.' },
+  { when: 'dez/2026', title: 'Sensor de solo que explica a falha', text: 'A tela diferencia “fora do solo” de “sem sinal” e ganhou a calibração assistida: “usar a leitura atual como seco ou molhado”.' },
+  { when: 'dez/2026', title: 'Firmware atualizado só pela internet', text: 'A versão 5.32.2 foi instalada como será no jardim, sem cabo e com o roteador caindo no meio: 9 retomadas do download, assinatura conferida e versão antiga recusada.' },
+  { when: 'dez/2026', title: 'Telas mais simples', text: 'Pergunta antes de regar com o solo já úmido, gráfico rápido de 24 h ao tocar num sensor, tempo de rega em segundos com atalhos, previsão do local da estação e erros em português claro.' },
 ];
 
 const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; items: string[] }> = [
@@ -308,13 +334,13 @@ const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; ite
     title: 'Agora',
     icon: <Hourglass className="w-4 h-4 text-brand" />,
     tone: 'border-[#A5D6A7] bg-brand-tint/50',
-    items: ['Instalação da estação no jardim', 'Fotos e vídeo da estação montada', 'Estudo com dados reais: pressão do ar e chuva'],
+    items: ['Instalação da estação no jardim', 'Calibração do sensor de solo na terra do jardim', 'Fotos e vídeo da estação montada', 'Estudo com dados reais: pressão do ar e chuva'],
   },
   {
     title: 'Próximo',
     icon: <Rocket className="w-4 h-4 text-info" />,
     tone: 'border-info-soft bg-info-tint/50',
-    items: ['Gráficos de meses e anos com resumos por hora e por dia', 'Instalar o site como aplicativo no celular (PWA)', 'Teste automático de ponta a ponta do convidado'],
+    items: ['Botão da estação com o tempo de rega em segundos, igual ao site', 'Gráficos de meses e anos com resumos por hora e por dia', 'Instalar o site como aplicativo no celular (PWA)', 'Teste automático de ponta a ponta do convidado'],
   },
   {
     title: 'Futuro',
@@ -476,6 +502,8 @@ export function AboutProjectPage() {
           <Bullet>Exportação CSV protegida contra “CSV injection” (fórmulas maliciosas no Excel).</Bullet>
           <Bullet>O endereço IP de quem resgata um passe só é guardado como impressão com chave secreta (LGPD).</Bullet>
           <Bullet>Código público gerado por um exportador que barra segredos; cada versão publicada com proveniência assinada.</Bullet>
+          <Bullet>Erros na tela sempre em português e sem detalhe interno (nome de serviço, de tabela ou mensagem bruta), também para o convidado.</Bullet>
+          <Bullet>Proteções da API “falham fechadas”: uma configuração errada mantém a checagem de posse ligada e nunca libera qualquer site (CORS).</Bullet>
         </ul>
       </Section>
 
@@ -497,6 +525,8 @@ export function AboutProjectPage() {
           <Bullet>Watchdog, observação de 90 s após atualização e volta automática para a versão anterior.</Bullet>
           <Bullet>Sem internet, as leituras esperam no cartão SD: em 12,3 h fora do ar chegaram 1.528 de 1.528, sem repetir.</Bullet>
           <Bullet>Atualização em “boot limpo”: a placa reinicia antes de baixar, para ter memória contínua de sobra.</Bullet>
+          <Bullet>Se a rede cair no meio da atualização, o download continua de onde parou (testado com o roteador caindo: 9 retomadas).</Bullet>
+          <Bullet>Sensor de solo que explica a falha: “fora do solo” é diferente de “cabo solto”, e as agendas esperam até resolver.</Bullet>
           <Bullet>Sensores vigiados por canal: umidade travada ou termômetros discordando viram aviso.</Bullet>
           <Bullet>Estação 15 min sem mandar leituras: e-mail de alerta, e outro quando ela volta.</Bullet>
         </ul>
@@ -576,7 +606,7 @@ export function AboutProjectPage() {
       </Section>
 
       <Section id="testes" title="Provas e testes" icon={<FlaskConical className="w-4 h-4" />}>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {TEST_STATS.map((s) => (
             <div key={s.label} className="rounded-xl bg-subtle border border-line p-3.5">
               <p className="text-xl font-extrabold text-brand-strong">{s.value}</p>

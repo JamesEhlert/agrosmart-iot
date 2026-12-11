@@ -19,6 +19,15 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.76.0] — 2026-12-11
+
+### Changed
+- About page (public, no login) brought up to date: firmware 5.32.2 installed over the air only, with the download
+  resuming after each of 9 router power cycles; soil sensor that tells "out of the soil" from "no signal"; simpler
+  everyday screens; plain error messages; API safety switches that fail closed; every test suite with one command.
+  Three new engineering decisions, two new proof tiles, and test counts that are checked against the real suites
+  (Firestore rules: 56; cloud functions: 280+).
+
 ## [web 5.75.0] — 2026-12-11
 
 ### Security
