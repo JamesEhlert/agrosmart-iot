@@ -36,6 +36,7 @@ import {
 import { useLatestTelemetry } from '../../telemetry/hooks/useLatestTelemetry';
 import { describeDisplayState, isDisplayEffectivelyOn, readingAgeS } from '../../telemetry/model/localControls';
 import { InfoTip } from '../../../shared/ui/InfoTip';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface LocalControlsCardProps {
   device: DeviceModel;
@@ -137,14 +138,14 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
       }
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError' || myGen !== genRef.current) return;
-      const msg = (err as Error)?.message || '';
+      const msg = (err as Error)?.message || ''; // só para reconhecer o TIMEOUT_ACK (não vai para a tela)
       if (msg === 'TIMEOUT_ACK') {
         setFeedback({
           type: 'warning',
           message: 'Pedido enviado, mas a estação não confirmou em 15 s. Veja o resultado em Logs & Auditoria.',
         });
       } else {
-        setFeedback({ type: 'error', message: msg || 'Não foi possível enviar o ajuste.' });
+        setFeedback({ type: 'error', message: userFacingError(err, 'Não foi possível enviar o ajuste.') });
       }
     } finally {
       if (myGen === genRef.current) setBusy(null);

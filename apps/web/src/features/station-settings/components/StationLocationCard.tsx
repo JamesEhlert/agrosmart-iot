@@ -39,6 +39,7 @@ import {
   timezoneChangeNotice,
   validateLocationDraft,
 } from '../model/stationLocation';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface StationLocationCardProps {
   device: DeviceModel;
@@ -115,7 +116,9 @@ export function StationLocationCard({ device, disabled = false }: StationLocatio
       (err) => {
         if (currentGen !== gpsRequestGenRef.current) return;
         setIsLocating(false);
-        setFeedback({ type: 'error', message: `Não foi possível obter a posição (${err.message}). Busque a cidade ou digite as coordenadas.` });
+        // v5.75.0 (SEC-UI-02): motivo em português (a mensagem do navegador vem em inglês)
+        const motivo = err.code === 1 ? 'permissão negada' : err.code === 3 ? 'demorou demais' : 'posição indisponível';
+        setFeedback({ type: 'error', message: `Não foi possível obter a posição (${motivo}). Busque a cidade ou digite as coordenadas.` });
       },
       { enableHighAccuracy: true, timeout: 10000 },
     );
@@ -144,7 +147,7 @@ export function StationLocationCard({ device, disabled = false }: StationLocatio
         message: `Localização salva. Agendamentos no horário local ${formatOffset(result.value.timezoneOffset)}.`,
       });
     } catch (err: unknown) {
-      setFeedback({ type: 'error', message: (err as Error)?.message || 'Não foi possível salvar a localização.' });
+      setFeedback({ type: 'error', message: userFacingError(err, 'Não foi possível salvar a localização.') });
     } finally {
       setIsSaving(false);
     }

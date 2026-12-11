@@ -23,6 +23,7 @@ import { LocalControlsCard } from '../features/station-settings/components/Local
 import { DemoAccessManagerCard } from '../features/station-settings/components/DemoAccessManagerCard';
 import { OtaExecutivePanel } from '../features/firmware-update/components/OtaExecutivePanel';
 import { useConfirm } from '../shared/ui/Feedback.providers';
+import { userFacingError } from '../shared/lib/userFacingError';
 
 export function SettingsPage() {
   const { isDemoUser } = useAuth();
@@ -47,7 +48,7 @@ export function SettingsPage() {
       await unlinkDeviceFromCurrentUser(selectedDevice.id);
     } catch (err: unknown) {
       setUnlinkError(
-        (err as Error)?.message || 'Não foi possível desvincular a estação no momento.',
+        userFacingError(err, 'Não foi possível desvincular a estação no momento.'),
       );
     }
   };

@@ -42,6 +42,7 @@ import {
 import { Dialog, useConfirm } from '../../../shared/ui';
 import { scheduleFormSnapshot, type ScheduleFormValues } from '../model/scheduleForm';
 import { formatOffset } from '../../station-settings/api/geocoding';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface ScheduleFormModalProps {
   isOpen: boolean;
@@ -146,7 +147,7 @@ export function ScheduleFormModal({
     try {
       validatedDuration = validateScheduleDurationForCaller(durationMinutes, isDemoUser);
     } catch (durErr: unknown) {
-      setErrorMsg((durErr as Error)?.message || 'Duração inválida para o agendamento.');
+      setErrorMsg(userFacingError(durErr, 'Duração inválida para o agendamento.'));
       return;
     }
 
@@ -172,7 +173,7 @@ export function ScheduleFormModal({
       if (Array.isArray(zodIssues) && zodIssues.length > 0) {
         setErrorMsg(zodIssues[0].message);
       } else {
-        setErrorMsg((err as Error)?.message || 'Falha ao salvar agendamento.');
+        setErrorMsg(userFacingError(err, 'Falha ao salvar agendamento.'));
       }
     } finally {
       setIsSaving(false);
@@ -329,7 +330,7 @@ export function ScheduleFormModal({
                 <span className="text-xs text-ink-muted">
                   {isDemoUser
                     ? `Limite do Usuário Teste: ${DEMO_MAX_SCHEDULE_DURATION_MIN} min por agenda`
-                    : `Limite físico de segurança no FreeRTOS: máximo de ${OWNER_MAX_SCHEDULE_DURATION_MIN} minutos`}
+                    : `Limite de segurança da estação: até ${OWNER_MAX_SCHEDULE_DURATION_MIN} min por rega`}
                 </span>
               </div>
               <span className="px-3 py-1 rounded-full bg-brand-soft/70 text-brand-strong text-xs font-extrabold">

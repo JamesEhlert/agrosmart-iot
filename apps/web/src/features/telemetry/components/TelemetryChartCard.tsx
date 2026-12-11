@@ -53,6 +53,7 @@ import {
   toDateTimeLocalInputValue,
 } from '../../../shared/lib/formatters';
 import { buildTimeSeriesData, findGaps, formatAxisTime, formatGapDuration, gapThresholdMs } from '../model/chartTime';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface TelemetryChartCardProps {
   device: DeviceModel;
@@ -318,7 +319,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') return;
       if (currentGen !== reqGenerationRef.current) return;
-      setErrorMsg((err as Error)?.message || 'Falha ao consultar dados para o gráfico.');
+      setErrorMsg(userFacingError(err, 'Falha ao consultar dados para o gráfico.'));
       setChartItems([]);
       setCoverageMeta(null);
     } finally {
@@ -603,7 +604,8 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
     <div className="bg-surface rounded-2xl border border-line p-4 sm:p-5 shadow-sm space-y-4">
       {/* 1. Barra de Períodos, Escala e Exportação */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-        <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 overflow-x-auto -mx-1 px-1 max-w-full">
+        {/* v5.75.0 (WEB-58): no celular quebra a linha em vez de rolar escondido (os botões pareciam cortados) */}
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
           {(
             [
               { key: '6h', label: 'Últimas 6h', short: '6 h' },
@@ -719,7 +721,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
 
       {/* 2. Seletor de Séries dos Sensores */}
       {/* v5.58.0 (MOB-07): os chips são a legenda; no celular rolam numa linha só */}
-      <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 overflow-x-auto -mx-1 px-1 pb-1" role="group" aria-label="Sensores no gráfico (legenda)">
+      <div className="flex flex-wrap items-center gap-2 pb-1" role="group" aria-label="Sensores no gráfico (legenda)">
         {availableSeries.map((sensor) => {
           const isActive = activeKeys.includes(sensor.key);
           return (

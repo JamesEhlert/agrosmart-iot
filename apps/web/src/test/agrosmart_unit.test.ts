@@ -937,7 +937,7 @@ describe('Módulo 7 — Limites de Agendas Demo, 429/403 e Lockout Temporal (Fas
   it('WEB-UT-40: Demo deve criar agendamento na primeira vaga livre (demo-<sid>-0..4) lendo antes de gravar', async () => {
     setMockCurrentUser({
       uid: 'demo-uid-1',
-      email: 'demo@agrosmart.com',
+      email: 'demo@example.com',
       isDemo: true,
       demoSid: DEMO_SID,
     });
@@ -1004,7 +1004,7 @@ describe('Módulo 7 — Limites de Agendas Demo, 429/403 e Lockout Temporal (Fas
   it('WEB-UT-41: Demo com todas as 5 vagas ocupadas deve bloquear criação sem chamar tx.set', async () => {
     setMockCurrentUser({
       uid: 'demo-uid-1',
-      email: 'demo@agrosmart.com',
+      email: 'demo@example.com',
       isDemo: true,
       demoSid: DEMO_SID,
     });
@@ -1047,7 +1047,7 @@ describe('Módulo 7 — Limites de Agendas Demo, 429/403 e Lockout Temporal (Fas
 
     setMockCurrentUser({
       uid: 'demo-uid-1',
-      email: 'demo@agrosmart.com',
+      email: 'demo@example.com',
       isDemo: true,
       demoSid: DEMO_SID,
     });
@@ -1068,7 +1068,7 @@ describe('Módulo 7 — Limites de Agendas Demo, 429/403 e Lockout Temporal (Fas
   it('WEB-UT-43: awsAuthenticatedFetch deve lançar TooManyRequestsException com retryAfterSec do corpo, header ou 60s', async () => {
     setMockCurrentUser({
       uid: 'demo-uid-1',
-      email: 'demo@agrosmart.com',
+      email: 'demo@example.com',
       isDemo: true,
       demoSid: DEMO_SID,
     });
@@ -1196,7 +1196,7 @@ describe('Módulo 7 — Limites de Agendas Demo, 429/403 e Lockout Temporal (Fas
   it('WEB-UT-46: Demo pode excluir apenas agendamentos da própria sessão atual', async () => {
     setMockCurrentUser({
       uid: 'demo-uid-1',
-      email: 'demo@agrosmart.com',
+      email: 'demo@example.com',
       isDemo: true,
       demoSid: DEMO_SID,
     });

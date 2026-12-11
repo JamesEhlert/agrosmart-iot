@@ -19,6 +19,7 @@ import {
   CLEANUP_CONFIRM_WORD,
   DeletionSummary,
 } from '../model/logFilters';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 function ModalFrame(props: {
   titleId: string;
@@ -93,7 +94,7 @@ export function DeleteSelectedModal(props: {
     try {
       setSummary(await props.onConfirm((done, total) => setProgress({ done, total })));
     } catch (err: unknown) {
-      setError((err as Error)?.message || 'Não foi possível excluir agora. Tente novamente.');
+      setError(userFacingError(err, 'Não foi possível excluir agora. Tente novamente.'));
     } finally {
       setRunning(false);
     }
@@ -195,7 +196,7 @@ export function CleanupOlderModal(props: {
     try {
       setSummary(await props.onConfirm(days, setDone));
     } catch (err: unknown) {
-      setError((err as Error)?.message || 'A limpeza foi interrompida. Tente novamente.');
+      setError(userFacingError(err, 'A limpeza foi interrompida. Tente novamente.'));
     } finally {
       setRunning(false);
     }

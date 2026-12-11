@@ -133,7 +133,8 @@ export function WeatherSummaryBanner({ device }: WeatherSummaryBannerProps) {
         <div className="flex items-center gap-3 sm:gap-5 min-w-0">
           <div className="flex flex-col items-center justify-center w-14 sm:w-16 text-center shrink-0">
             {renderWmoIcon(info.kind, 'w-9 h-9')}
-            <span className="text-xs font-semibold mt-1 text-white/95 truncate max-w-full">
+            {/* v5.75.0 (WEB-58): o nome do tempo quebra a linha em vez de cortar ("Céu Limpo") */}
+            <span className="text-[11px] leading-tight font-semibold mt-1 text-white/95 max-w-full break-words">
               {info.label}
             </span>
           </div>

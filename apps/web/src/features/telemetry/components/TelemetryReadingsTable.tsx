@@ -77,6 +77,7 @@ import {
   READINGS_REQ_WINDOW_MS,
 } from '../model/readingsQuery';
 import { scrollBehavior } from '../../../shared/lib/motion';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface TelemetryReadingsTableProps {
   device: DeviceModel;
@@ -296,7 +297,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
       );
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') setExportNote('Exportação cancelada.');
-      else setExportNote((err as Error)?.message || 'Não foi possível gerar o CSV.');
+      else setExportNote(userFacingError(err, 'Não foi possível gerar o CSV.'));
     } finally {
       setExporting(null);
       exportAbortRef.current = null;
@@ -320,7 +321,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
             <div className="min-w-0">
               <h2 className="text-sm font-extrabold text-ink">Leituras da estação · {rangeLabel}</h2>
               <p className="text-xs text-ink-muted">
-                {interval ? `Envio ${formatInterval(interval)}` : 'Série temporal no DynamoDB'}
+                {interval ? `Envio ${formatInterval(interval)}` : 'Leituras guardadas na nuvem'}
                 {estimate !== null ? ` · ≈ ${formatCount(estimate)} leituras no período` : ''}
                 <button
                   type="button"
@@ -459,7 +460,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
               </div>
             ))}
             <p className="sm:col-span-2 lg:col-span-3 text-xs text-ink-muted">
-              Os dados vêm do Amazon DynamoDB pela API protegida por login; a paginação usa um cursor assinado (HMAC-SHA256), que não pode ser
+              Os dados vêm da nuvem pela API protegida por login; a paginação usa um cursor assinado, que não pode ser
               alterado para ler dados de outra estação.
             </p>
           </div>

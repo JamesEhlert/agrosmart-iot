@@ -13,6 +13,7 @@ import { Dialog } from '../../../shared/ui';
 import React, { useState } from 'react';
 import { Cpu, Tag, Loader2, AlertCircle } from 'lucide-react';
 import { linkDeviceToCurrentUser } from '../api/deviceRepository';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface LinkDeviceModalProps {
   isOpen: boolean;
@@ -46,7 +47,7 @@ export function LinkDeviceModal({ isOpen, onClose, onLinked }: LinkDeviceModalPr
       setFriendlyName('');
       onClose();
     } catch (err: unknown) {
-      setErrorMsg((err as Error)?.message || 'Falha ao vincular estação.');
+      setErrorMsg(userFacingError(err, 'Falha ao vincular estação.'));
     } finally {
       setIsSubmitting(false);
     }

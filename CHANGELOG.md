@@ -19,6 +19,17 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.75.0] — 2026-12-11
+
+### Security
+- No screen shows raw error text any more (English Firestore messages, browser errors, internal ids): a single
+  helper turns errors into plain Portuguese, and a guard test blocks `err.message` in components.
+
+### Fixed
+- Guest pass: tapping a protected owner schedule now shows a visible notice instead of seemingly doing nothing.
+- Mobile: chart filters wrap instead of scrolling out of view; weather label no longer truncated.
+- Technical jargon removed from everyday screens; test e-mails use example.com.
+
 ## [web 5.74.1] — 2026-12-11
 
 ### Changed

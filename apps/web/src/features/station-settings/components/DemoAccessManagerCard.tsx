@@ -40,6 +40,7 @@ import {
   revokeDemoPassOnServer,
 } from '../../irrigation/api/commandApi';
 import { useConfirm, useToast } from '../../../shared/ui/Feedback.providers';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface DemoAccessManagerCardProps {
   device: DeviceModel;
@@ -249,7 +250,7 @@ export function DemoAccessManagerCard({ device }: DemoAccessManagerCardProps) {
     } catch (err: unknown) {
       setFeedback({
         type: 'error',
-        message: (err as Error)?.message || 'Falha ao gerar passe temporário no servidor.',
+        message: userFacingError(err, 'Falha ao gerar passe temporário no servidor.'),
       });
     } finally {
       setIsUpdating(false);
@@ -283,7 +284,7 @@ export function DemoAccessManagerCard({ device }: DemoAccessManagerCardProps) {
     } catch (err: unknown) {
       setFeedback({
         type: 'error',
-        message: (err as Error)?.message || 'Falha ao revogar passe no servidor.',
+        message: userFacingError(err, 'Falha ao revogar passe no servidor.'),
       });
     } finally {
       setIsUpdating(false);

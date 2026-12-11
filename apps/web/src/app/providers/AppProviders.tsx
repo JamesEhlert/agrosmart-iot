@@ -46,6 +46,7 @@ import { DeviceModel } from '../../features/devices/model/device.types';
 import { subscribeToDeviceDocument } from '../../features/devices/api/deviceRepository';
 import { createOtaDiagnosticsTracker } from '../../features/firmware-update/model/otaDiagnostics';
 import { logWebDiagnostic } from '../../shared/lib/diagnostics';
+import { userFacingError } from '../../shared/lib/userFacingError';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -454,7 +455,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         }
 
         setDeviceLoadError(
-          err.message || `Não foi possível carregar os dados da estação ${selectedDeviceId}.`,
+          // v5.75.0 (SEC-UI-02): sem a mensagem crua do Firestore nem o id da estação na tela
+          userFacingError(err, 'Não foi possível carregar os dados da estação agora.'),
         );
       },
       { isDemoView: isDemoUser },

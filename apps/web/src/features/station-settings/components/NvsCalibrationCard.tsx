@@ -55,6 +55,7 @@ import {
   isSoilNearMax,
   SOIL_RAW_MAX_VALID,
 } from '../../telemetry/model/soilReading';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface NvsCalibrationCardProps {
   device: DeviceModel;
@@ -249,16 +250,16 @@ export function NvsCalibrationCard({
       if ((err as Error)?.name === 'AbortError') return;
       if (currentGen !== opGenRef.current) return;
 
-      const msg = (err as Error)?.message || '';
+      const msg = (err as Error)?.message || ''; // só para reconhecer o TIMEOUT_ACK (não vai para a tela)
       if (msg === 'TIMEOUT_ACK') {
         setFeedback({
           type: 'warning',
-          message: `Comando (${stableCmdId}) enviado ao broker MQTT, mas a estação não confirmou em 15s.`,
+          message: 'Pedido enviado, mas a estação não confirmou em 15 s. Veja o resultado em Logs & Auditoria.',
         });
       } else {
         setFeedback({
           type: 'error',
-          message: msg || 'Falha ao enviar calibração remota NVS.',
+          message: userFacingError(err, 'Não foi possível enviar a calibração para a estação.'),
         });
       }
     } finally {

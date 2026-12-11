@@ -48,6 +48,7 @@ import {
   formatManualDuration,
   wholeMinutesFor,
 } from '../../irrigation/model/manualDuration';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface OperationalSettingsCardProps {
   device: DeviceModel;
@@ -144,7 +145,7 @@ export function OperationalSettingsCard({
     } catch (err: unknown) {
       setFeedback({
         type: 'error',
-        message: (err as Error)?.message || 'Falha ao salvar configurações.',
+        message: userFacingError(err, 'Falha ao salvar configurações.'),
       });
     } finally {
       setIsSaving(false);

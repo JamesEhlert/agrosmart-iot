@@ -71,7 +71,8 @@ import {
 import { ScheduleFormModal } from './ScheduleFormModal';
 import { InfoTip } from '../../../shared/ui/InfoTip';
 import { Button, Dialog } from '../../../shared/ui';
-import { useConfirm } from '../../../shared/ui/Feedback.providers';
+import { useConfirm, useToast } from '../../../shared/ui/Feedback.providers';
+import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface ScheduleListProps {
   device: DeviceModel;
@@ -99,6 +100,7 @@ function formatMinutes(total: number): string {
 export function ScheduleList({ device }: ScheduleListProps) {
   const confirm = useConfirm();
   const { isDemoUser, demoSessionId } = useAuth();
+  const toast = useToast();
   const tz = device.settings.timezoneOffset;
   const nowMs = useMinuteClock();
 
@@ -133,7 +135,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
         setIsLoading(false);
       },
       (err) => {
-        setErrorMsg(err.message || 'Falha ao escutar agendamentos no Firestore.');
+        setErrorMsg(userFacingError(err, 'Não foi possível carregar as agendas agora.'));
         setIsLoading(false);
       },
     );
@@ -212,20 +214,30 @@ export function ScheduleList({ device }: ScheduleListProps) {
   const handleToggle = async (sched: ScheduleModel) => {
     setErrorMsg(null);
     if (!isScheduleEditableByCaller(sched)) {
-      setErrorMsg(blockedMessage(sched, 'toggle'));
+      warnProtected(sched, 'toggle');
       return;
     }
     try {
       await toggleDeviceScheduleEnabled(device.id, sched.id, !sched.isEnabled);
     } catch (err: unknown) {
-      setErrorMsg((err as Error)?.message || 'Não foi possível alterar o status da rotina.');
+      setErrorMsg(userFacingError(err, 'Não foi possível alterar o status da rotina.'));
     }
+  };
+
+  // v5.75.0 (WEB-57): o aviso aparece ao lado do clique (aviso flutuante), não só no topo da lista,
+  // que podia estar fora da tela: antes parecia que o botão do convidado "não fazia nada".
+  const warnProtected = (sched: ScheduleModel, action: 'toggle' | 'edit' | 'delete') => {
+    toast({
+      tone: 'info',
+      title: sched.createdByDemo ? 'Agenda de uma sessão anterior' : 'Agenda do administrador',
+      message: blockedMessage(sched, action),
+    });
   };
 
   const handleEditClick = (sched: ScheduleModel) => {
     setErrorMsg(null);
     if (!isScheduleEditableByCaller(sched)) {
-      setErrorMsg(blockedMessage(sched, 'edit'));
+      warnProtected(sched, 'edit');
       return;
     }
     setPrefillSchedule(null);
@@ -236,7 +248,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
   const askDelete = (sched: ScheduleModel) => {
     setErrorMsg(null);
     if (!isScheduleEditableByCaller(sched)) {
-      setErrorMsg(blockedMessage(sched, 'delete'));
+      warnProtected(sched, 'delete');
       return;
     }
     setPendingDelete(sched);
@@ -250,7 +262,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
       await deleteDeviceSchedule(device.id, sched.id);
       setNotice(`Agendamento "${sched.label}" excluído.`);
     } catch (err: unknown) {
-      setErrorMsg((err as Error)?.message || 'Falha ao excluir agendamento.');
+      setErrorMsg(userFacingError(err, 'Falha ao excluir agendamento.'));
     }
   };
 
@@ -279,7 +291,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
       setErrorMsg(
         code === 'permission-denied'
           ? 'Nenhuma rotina foi alterada: a sessão não tem permissão sobre uma delas. Atualize a página e tente de novo.'
-          : `Nenhuma rotina foi alterada (${(err as Error)?.message || 'falha de rede'}). Tente de novo.`,
+          : `Nenhuma rotina foi alterada (${userFacingError(err, 'falha de rede')}). Tente de novo.`,
       );
     } finally {
       setBulkBusy(false);
@@ -417,8 +429,9 @@ export function ScheduleList({ device }: ScheduleListProps) {
             <button
               type="button"
               onClick={() => handleEditClick(sched)}
-              title={isProtected ? 'Rotina protegida (crie um novo agendamento nesta sessão para testar a edição)' : 'Editar agendamento'}
+              title={isProtected ? (sched.createdByDemo ? 'Agenda de uma sessão anterior: protegida' : 'Agenda do administrador: protegida') : 'Editar agendamento'}
               aria-label={`Editar agendamento ${sched.label}`}
+              aria-disabled={isProtected || undefined}
               className={`p-2 rounded-lg border transition ${
                 isProtected
                   ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
@@ -432,6 +445,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
               onClick={() => askDelete(sched)}
               title={isProtected ? 'Rotina protegida (no Modo Teste você exclui só as criadas nesta sessão)' : 'Excluir agendamento'}
               aria-label={`Excluir agendamento ${sched.label}`}
+              aria-disabled={isProtected || undefined}
               className={`p-2 rounded-lg border transition ${
                 isProtected ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed' : 'border-line text-danger hover:bg-red-50'
               }`}
