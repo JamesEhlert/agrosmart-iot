@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { readRulesTests } from './repoFiles';
 import { SITE_TESTS_FLOOR } from '../pages/AboutProjectPage';
 
 const src = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8').replace(/\r\n/g, '\n');
@@ -20,7 +21,7 @@ describe('WEB-576 página Sobre (conteúdo de 11/12/2026)', () => {
   });
 
   it('WEB-576-02 número de testes das regras = testes reais da suíte do emulador (Sobre e explorador)', () => {
-    const rules = readFileSync(resolve(__dirname, '../../rules-tests/tests/firestore.rules.test.mjs'), 'utf8');
+    const rules = readRulesTests();
     const total = (rules.match(/^\s*(it|test)\(/gm) ?? []).length;
     expect(total).toBeGreaterThan(0);
     expect(about).toContain(`{ value: '${total}', label: 'testes das regras do banco'`);

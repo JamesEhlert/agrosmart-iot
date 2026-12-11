@@ -11,6 +11,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { readFirestoreRules, readLambdaFile } from './repoFiles';
 import { parseDeviceFromFirestore } from '../features/devices/model/device.schema';
 import { manualShortcuts } from '../features/irrigation/model/manualDuration';
 import { SensorSummaryGrid } from '../features/telemetry/components/SensorSummaryGrid';
@@ -118,7 +119,7 @@ describe('WEB-574 UX-10: previsão do local da estação', () => {
     expect(parseDeviceFromFirestore({ settings: { location_label: 42 } }, 'est-1').settings.locationLabel).toBe('');
     expect(src('features/devices/api/deviceRepository.ts')).toContain("'settings.location_label'");
     // a projeção do convidado (SendCommand) não copia o nome
-    const demo = readFileSync(resolve(__dirname, '..', '..', '..', 'backend/LambdasFuncs/AgroSmart_V5_SendCommand/sendcommand/demo_view.py'), 'utf8');
+    const demo = readLambdaFile('AgroSmart_V5_SendCommand/sendcommand/demo_view.py');
     expect(demo).not.toContain('location_label');
   });
 
@@ -129,7 +130,7 @@ describe('WEB-574 UX-10: previsão do local da estação', () => {
     const modal = src('features/weather/components/WeatherForecastModal.tsx');
     expect(modal).toContain('não de onde você está agora');
     expect(modal).toContain('{placeLabel}');
-    const rules = readFileSync(resolve(__dirname, '..', '..', 'firestore.rules'), 'utf8');
+    const rules = readFirestoreRules();
     expect(rules).toMatch(/location_label is string && s\.location_label\.size\(\) <= 60/);
   });
 });

@@ -19,6 +19,13 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.78.1] — 2026-12-11
+
+### Fixed
+- Web app CI: four tests read the Firestore rules, the rules test suite and a Lambda through private-repository
+  paths and failed here with `ENOENT`. A small helper now resolves both layouts and fails loudly if a file is
+  missing. No user-facing change.
+
 ## [web 5.78.0 + rules 5.36.0] — 2026-12-11
 
 ### Changed

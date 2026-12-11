@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { readFirestoreRules } from './repoFiles';
 import {
   DEFAULT_MANUAL_SECONDS,
   MANUAL_DURATION_STEPS,
@@ -150,7 +151,7 @@ describe('WEB-573: duração manual em segundos (UX-06)', () => {
   });
 
   it('WEB-573-13: regra do Firestore aceita manual_valve_duration_s só como inteiro 10..900', () => {
-    const rules = readFileSync(resolve(__dirname, '..', '..', 'firestore.rules'), 'utf8');
+    const rules = readFirestoreRules();
     expect(rules).toMatch(/manual_valve_duration_s is int/);
     expect(rules).toMatch(/manual_valve_duration_s >= 10/);
     expect(rules).toMatch(/manual_valve_duration_s <= 900/);
