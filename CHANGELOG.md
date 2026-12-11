@@ -19,6 +19,26 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.71.0] — 2026-12-11
+
+### Fixed
+- **Soil calibration form showed factory values after a successful calibration.** The form read the values
+  stored in the device settings document, which is not updated when the station acknowledges a `config`
+  command, so it fell back to 3000/1200 even though the station was using the new pair; saving only the
+  telemetry interval would have sent the old pair back. The form now starts from what the station reports
+  in every telemetry packet (`sys.soil_dry`, `sys.soil_wet`, `sys.tele_int_ms`), falls back to the stored
+  settings only when the firmware does not report them, and stores the confirmed values after the ACK.
+
+## [web 5.70.0] — 2026-12-11
+
+### Added
+- **"Water anyway?" confirmation on manual irrigation.** When the latest reading shows soil moisture at or
+  above the target, or the station is detecting rain, the start button asks before sending the command
+  (same dialog as sign-out, focus on "do not water"). These are the two cases in which a schedule would be
+  skipped. It does not block: manual irrigation remains the person's decision. Stopping never asks. With a
+  soil sensor fault or a stale reading there is no question. The choice is recorded in the diagnostics
+  export (`ui.valve.start_advice`). Interface only: authorization stays on the server.
+
 ## [repo 1.14.0] — 2026-12-11
 
 ### Fixed

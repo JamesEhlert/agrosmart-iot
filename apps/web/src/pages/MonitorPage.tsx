@@ -190,6 +190,7 @@ export function MonitorPage() {
         <div id="controle-irrigacao" className="lg:col-span-5 scroll-mt-40">
           <ValveControlCard
             device={selectedDevice}
+            telemetry={telemetry ?? null}
             onTelemetryRefreshRequested={() => {
               if (refreshTimerRef.current !== null) {
                 window.clearTimeout(refreshTimerRef.current);

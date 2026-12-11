@@ -4,10 +4,14 @@
  * ARQUIVO: src/features/irrigation/components/ValveControlCard.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca / UX
- * DATA DE ATUALIZAÇÃO: 2026-11-23T22:00:00Z (UTC)
- * VERSÃO: v5.34.0 (Fase 4.0-C — botão minimalista)
+ * DATA DE ATUALIZAÇÃO: 2026-12-11T03:10:00Z (UTC)
+ * VERSÃO: v5.70.0 (WEB-VALVE-01 — confirmação ao regar com solo úmido ou chuva)
  * PROPÓSITO: Card de controle manual e parada da válvula solenoide.
  * CHANGELOG:
+ * - v5.70.0 (WEB-VALVE-01): antes de INICIAR a rega manual com o solo na meta ou acima, ou
+ *   com chuva detectada, o site pergunta "Regar mesmo assim?" (mesma janela do "Sair", foco
+ *   em não regar). Não bloqueia: é a decisão da pessoa. PARAR nunca pergunta. Regra em
+ *   model/manualStartAdvice.ts; a escolha vai para o registro de diagnóstico.
  * - v5.34.0 (Fase 4.0-C):
  *   * O BOTÃO passa a ser o indicador de estado (azul iniciar, vermelho parar, grafite
  *     aguardando confirmação, âmbar não confirmado, cinza indisponível), com altura fixa.
@@ -53,11 +57,17 @@ import {
   resolveValveStatusLine,
 } from './valveControlView';
 import { InfoTip } from '../../../shared/ui/InfoTip';
+import { useConfirm } from '../../../shared/ui/Feedback.providers';
+import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
 import { isOtaEffectivelyActive } from '../../firmware-update/model/otaLiveness';
+import type { TelemetryModel } from '../../telemetry/model/telemetry.types';
+import { manualStartAdvice } from '../model/manualStartAdvice';
 
 interface ValveControlCardProps {
   device: DeviceModel;
   onTelemetryRefreshRequested: () => void;
+  /** v5.70.0 (WEB-VALVE-01): último pacote da estação, para avisar antes de regar com solo úmido ou chuva. */
+  telemetry?: TelemetryModel | null;
 }
 
 const BUTTON_TONE_CLASS: Record<ValveButtonTone, string> = {
@@ -104,8 +114,10 @@ function StatusIcon({ tone }: { tone: ValveStatusTone }) {
 export function ValveControlCard({
   device,
   onTelemetryRefreshRequested,
+  telemetry = null,
 }: ValveControlCardProps) {
   const { isDemoUser } = useAuth();
+  const confirm = useConfirm();
   const {
     phase,
     isValveOpen,
@@ -125,6 +137,8 @@ export function ValveControlCard({
   const [lastConfirmation, setLastConfirmation] = useState<LastConfirmation | null>(null);
   const clickRef = useRef<{ action: LastConfirmation['action']; t0: number } | null>(null);
   const cooldownStartRef = useRef<number>(0);
+  // v5.70.0: enquanto a pergunta "Regar mesmo assim?" está aberta, outro clique não abre uma segunda
+  const askingRef = useRef(false);
 
   useEffect(() => {
     setSelectedMinutes(
@@ -195,11 +209,63 @@ export function ValveControlCard({
     lastConfirmation,
   });
 
-  const handleMainClick = () => {
-    if (view.disabled || view.action === 'none') return;
-    clickRef.current = { action: view.action === 'stop' ? 'parar' : 'ligar', t0: performance.now() };
-    if (view.action === 'stop') requestValveStop();
-    else triggerValveToggle(selectedMinutes);
+  // O estado mais recente do botão, para conferir de novo depois que a pessoa responde à pergunta
+  // (uma agenda pode ter aberto a válvula enquanto a janela estava na tela).
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const deviceIdRef = useRef(device.id);
+  deviceIdRef.current = device.id;
+
+  const handleMainClick = async () => {
+    if (view.disabled || view.action === 'none' || askingRef.current) return;
+    // PARAR nunca pergunta: fechar a válvula é sempre imediato.
+    if (view.action === 'stop') {
+      clickRef.current = { action: 'parar', t0: performance.now() };
+      requestValveStop();
+      return;
+    }
+
+    // v5.70.0 (WEB-VALVE-01): solo na meta ou acima, ou chuva detectada -> confirmar antes de regar
+    const advice = manualStartAdvice({
+      soilMoisture: telemetry ? telemetry.soilMoisture : null,
+      soilFault: telemetry ? telemetry.soilFault : false,
+      rainDetected: telemetry ? telemetry.rainDetected : false,
+      readingMs: telemetry ? telemetry.timestamp.getTime() : null,
+      nowMs: Date.now(),
+      intervalMs: telemetry?.teleIntMs ?? device.settings.telemetryIntervalMs ?? null,
+      targetMoisture: device.settings.targetMoisture,
+    });
+    if (advice) {
+      const askedDeviceId = device.id;
+      askingRef.current = true;
+      let ok = false;
+      try {
+        ok = await confirm({
+          title: advice.title,
+          message: advice.message,
+          confirmLabel: advice.confirmLabel,
+          cancelLabel: advice.cancelLabel,
+          tone: 'primary',
+        });
+      } finally {
+        askingRef.current = false;
+      }
+      const stillStartable =
+        deviceIdRef.current === askedDeviceId &&
+        !viewRef.current.disabled &&
+        viewRef.current.action === 'start';
+      logWebDiagnostic('INFO', 'ui.valve.start_advice', {
+        device_id: askedDeviceId,
+        reasons: advice.reasons.join('+'),
+        soil_moisture_pct: advice.soilPct,
+        target_moisture_pct: advice.targetPct,
+        decision: !ok ? 'cancelled' : stillStartable ? 'confirmed' : 'confirmed_but_state_changed',
+      });
+      if (!ok || !stillStartable) return;
+    }
+
+    clickRef.current = { action: 'ligar', t0: performance.now() };
+    triggerValveToggle(selectedMinutes);
   };
 
   const handleQuickMinutesChange = async (mins: number) => {

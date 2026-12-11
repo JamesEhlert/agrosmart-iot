@@ -204,6 +204,16 @@ export async function updateDeviceOperationalSettings(
   if (newSettings.longitude !== undefined) {
     updatePayload['settings.longitude'] = newSettings.longitude;
   }
+  // v5.71.0 (WEB-CAL-02): só depois do ACK da estação (a placa é a fonte da verdade)
+  if (newSettings.telemetryIntervalMs !== undefined) {
+    updatePayload['settings.telemetry_interval_ms'] = newSettings.telemetryIntervalMs;
+  }
+  if (newSettings.soilRawDry !== undefined) {
+    updatePayload['settings.soil_raw_dry'] = newSettings.soilRawDry;
+  }
+  if (newSettings.soilRawWet !== undefined) {
+    updatePayload['settings.soil_raw_wet'] = newSettings.soilRawWet;
+  }
 
   if (Object.keys(updatePayload).length === 0) {
     return;

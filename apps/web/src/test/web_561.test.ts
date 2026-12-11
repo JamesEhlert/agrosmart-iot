@@ -95,8 +95,11 @@ describe('WEB-561 versão já instalada (WEB-50)', () => {
 });
 
 describe('WEB-561 versão', () => {
-  it('WEB-561-09 versão 5.61.x ou posterior da linha 5.6x', () => {
+  it('WEB-561-09 versão 5.61.0 ou mais nova', () => {
+    // 5.70.0: a linha 5.6x acabou; o que este teste prende é que a versão nunca volta para antes da 5.61.0
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf-8'));
-    expect(pkg.version).toMatch(/^5\.6[1-9]\.\d+$/);
+    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
+    const [maj, min] = String(pkg.version).split('.').map(Number);
+    expect(maj > 5 || (maj === 5 && min >= 61)).toBe(true);
   });
 });

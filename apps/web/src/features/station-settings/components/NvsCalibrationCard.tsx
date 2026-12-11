@@ -9,6 +9,13 @@
  *            que grava na memória Flash NVS do ESP32 o intervalo de coleta (30s na
  *            bancada ou 10m/30m no campo) e os limites ADC 12-bit do sensor de solo.
  * CHANGELOG:
+ * - v5.71.0: [WEB-CAL-02] O formulário parte do que a PLACA informa no último pacote (intervalo,
+ *            seco e molhado; `resolveCalibrationBaseline`), não mais do `settings` do Firestore,
+ *            que nada atualizava depois do ACK: em 11/12/2026 a placa usava 1487/1167 e a tela
+ *            mostrava 3000/1200, e gravar só o intervalo mandaria 3000/1200 de volta. Os campos só
+ *            são reescritos quando o que a placa informa MUDA (não apagam o que a pessoa digita).
+ *            Depois do ACK o site guarda os valores confirmados no Firestore (melhor esforço) e
+ *            busca o pacote novo; o aviso de diferença compara os campos com a placa.
  * - v5.69.0: [WEB-CAL-01] Calibração assistida: mostra a leitura bruta do último pacote e a
  *            calibração que a placa informa (`sys.soil_dry/soil_wet`), com botões "Usar leitura
  *            atual" em cada campo. A validação passou para `soilReading.ts` (mesmas regras).
@@ -38,9 +45,11 @@ import {
 } from '../../irrigation/api/commandApi';
 import { useConfirm } from '../../../shared/ui/Feedback.providers';
 import { useLatestTelemetry } from '../../telemetry/hooks/useLatestTelemetry';
+import { updateDeviceOperationalSettings } from '../../devices/api/deviceRepository';
 import {
   calibrationError,
   compareCalibration,
+  resolveCalibrationBaseline,
   isRawUsableForCalibration,
   isReadingFresh,
   isSoilNearMax,
@@ -64,11 +73,24 @@ export function NvsCalibrationCard({
   disabled = false,
 }: NvsCalibrationCardProps) {
   const confirm = useConfirm();
-  const [intervalMs, setIntervalMs] = useState<number>(
-    device.settings.telemetryIntervalMs || 30000,
-  );
-  const [soilDry, setSoilDry] = useState<number>(device.settings.soilRawDry || 3000);
-  const [soilWet, setSoilWet] = useState<number>(device.settings.soilRawWet || 1200);
+  // v5.69.0 (WEB-CAL-01): leitura bruta e calibração que a PLACA informa no último pacote
+  const { data: liveTelemetry, refetch: refetchLive } = useLatestTelemetry(device.id);
+  // v5.71.0 (WEB-CAL-02): o formulário parte do que está gravado na placa; o Firestore é só reserva
+  const baseline = resolveCalibrationBaseline({
+    boardDry: liveTelemetry?.soilDry ?? null,
+    boardWet: liveTelemetry?.soilWet ?? null,
+    boardIntervalMs: liveTelemetry?.teleIntMs ?? null,
+    savedDry: device.settings.soilRawDry,
+    savedWet: device.settings.soilRawWet,
+    savedIntervalMs: device.settings.telemetryIntervalMs,
+  });
+  const baselineKey = `${device.id}|${baseline.intervalMs}|${baseline.dry}|${baseline.wet}`;
+  const appliedBaselineRef = useRef<string>(baselineKey);
+  const refetchTimerRef = useRef<number | null>(null);
+
+  const [intervalMs, setIntervalMs] = useState<number>(baseline.intervalMs);
+  const [soilDry, setSoilDry] = useState<number>(baseline.dry);
+  const [soilWet, setSoilWet] = useState<number>(baseline.wet);
 
   const [phase, setPhase] = useState<'idle' | 'sending' | 'waiting_ack'>('idle');
   const [feedback, setFeedback] = useState<{
@@ -85,28 +107,24 @@ export function NvsCalibrationCard({
     abortControllerRef.current?.abort();
     setPhase('idle');
     setFeedback(null);
-    setIntervalMs(device.settings.telemetryIntervalMs || 30000);
-    setSoilDry(device.settings.soilRawDry || 3000);
-    setSoilWet(device.settings.soilRawWet || 1200);
 
     return () => {
       abortControllerRef.current?.abort();
+      if (refetchTimerRef.current !== null) window.clearTimeout(refetchTimerRef.current);
+      refetchTimerRef.current = null;
     };
   }, [device.id]);
 
-  // Sincroniza quando novos valores confirmados chegam do Firestore em repouso
+  // v5.71.0: em repouso, acompanha a placa. Só reescreve os campos quando o que ela informa MUDA
+  // (outra estação, calibração confirmada, primeiro pacote): um pacote novo com os mesmos valores
+  // não apaga o que a pessoa está digitando.
   useEffect(() => {
-    if (phase === 'idle') {
-      setIntervalMs(device.settings.telemetryIntervalMs || 30000);
-      setSoilDry(device.settings.soilRawDry || 3000);
-      setSoilWet(device.settings.soilRawWet || 1200);
-    }
-  }, [
-    phase,
-    device.settings.telemetryIntervalMs,
-    device.settings.soilRawDry,
-    device.settings.soilRawWet,
-  ]);
+    if (phase !== 'idle' || appliedBaselineRef.current === baselineKey) return;
+    appliedBaselineRef.current = baselineKey;
+    setIntervalMs(baseline.intervalMs);
+    setSoilDry(baseline.dry);
+    setSoilWet(baseline.wet);
+  }, [phase, baselineKey, baseline.intervalMs, baseline.dry, baseline.wet]);
 
   const intervalOptions = useMemo(() => {
     if (INTERVAL_PRESETS.some((p) => p.ms === intervalMs)) {
@@ -121,8 +139,6 @@ export function NvsCalibrationCard({
     ];
   }, [intervalMs]);
 
-  // v5.69.0 (WEB-CAL-01): leitura bruta e calibração que a PLACA informa no último pacote
-  const { data: liveTelemetry } = useLatestTelemetry(device.id);
   const liveRaw = liveTelemetry?.soilRaw ?? null;
   const liveFault = liveTelemetry?.soilFault ?? false;
   const liveFresh = liveTelemetry
@@ -133,9 +149,10 @@ export function NvsCalibrationCard({
       )
     : false;
   const canUseLiveRaw = liveFresh && isRawUsableForCalibration(liveRaw, liveFault);
+  // v5.71.0: compara os CAMPOS com a placa (antes: o Firestore, que nunca acompanhava a placa)
   const boardCal = compareCalibration(
-    device.settings.soilRawDry || 3000,
-    device.settings.soilRawWet || 1200,
+    soilDry,
+    soilWet,
     liveTelemetry?.soilDry ?? null,
     liveTelemetry?.soilWet ?? null,
   );
@@ -200,6 +217,20 @@ export function NvsCalibrationCard({
         ack.reason !== 'invalid_calibration';
 
       if (isAccepted) {
+        // v5.71.0 (WEB-CAL-02): guarda o confirmado no Firestore (convidado e Agendador leem de lá
+        // quando a placa não informa). Melhor esforço: a placa já está certa mesmo se falhar.
+        updateDeviceOperationalSettings(targetDeviceId, {
+          telemetryIntervalMs: intervalMs,
+          soilRawDry: soilDry,
+          soilRawWet: soilWet,
+        }).catch(() => undefined);
+        // A estação mede e envia um pacote logo depois de gravar; buscar esse pacote atualiza
+        // "Calibração em uso na placa" sem esperar a próxima consulta periódica.
+        if (refetchTimerRef.current !== null) window.clearTimeout(refetchTimerRef.current);
+        refetchTimerRef.current = window.setTimeout(() => {
+          refetchTimerRef.current = null;
+          void refetchLive();
+        }, 2500);
         setFeedback({
           type: 'success',
           message: `ACK recebido (${res.commandId}): a estação ESP32 confirmou a aplicação dos parâmetros (${Math.round(
@@ -312,7 +343,7 @@ export function NvsCalibrationCard({
                 ) : (
                   'não informada por esta versão do firmware'
                 )}
-                {boardCal.differs ? ' — diferente do que o site guardou; grave de novo para alinhar' : ''}
+                {boardCal.differs ? ' — os campos abaixo estão diferentes; só valem depois de gravar na estação' : ''}
               </p>
               {isSoilNearMax(liveRaw, liveFault) && (
                 <p className="text-warning font-semibold">

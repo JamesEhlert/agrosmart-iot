@@ -2,7 +2,7 @@
  * =====================================================================================
  * ARQUIVO: src/features/telemetry/model/soilReading.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.69.0 (WEB-SOIL-01, WEB-CAL-01)
+ * VERSÃO: v5.71.0 (WEB-CAL-02: valores iniciais do formulário vêm da placa); v5.69.0 (WEB-SOIL-01, WEB-CAL-01)
  * PROPÓSITO: Regras puras (sem React) para explicar a falha do sensor de solo e ajudar na
  *            calibração. Espelha `firmware/include/core/soil_reading.h`.
  *
@@ -158,4 +158,67 @@ export function isReadingFresh(readingMs: number, nowMs: number, intervalMs: num
   if (!Number.isFinite(readingMs) || readingMs <= 0) return false;
   const limitMs = Math.max(120_000, 3 * (Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : 30_000));
   return nowMs - readingMs <= limitMs;
+}
+
+/** Padrões de fábrica do firmware (`SOIL_RAW_DRY_DEFAULT` / `SOIL_RAW_WET_DEFAULT`). */
+export const SOIL_RAW_DRY_FACTORY = 3000;
+export const SOIL_RAW_WET_FACTORY = 1200;
+export const TELEMETRY_INTERVAL_DEFAULT_MS = 30_000;
+
+export type CalibrationSource = 'board' | 'site' | 'factory';
+
+export interface CalibrationBaselineInput {
+  /** `sys.soil_dry` / `sys.soil_wet` / `sys.tele_int_ms` do último pacote (null = não informado). */
+  boardDry: number | null;
+  boardWet: number | null;
+  boardIntervalMs: number | null;
+  /** `settings.soil_raw_*` / `settings.telemetry_interval_ms` do Firestore (0 ou ausente = não guardado). */
+  savedDry: number | null | undefined;
+  savedWet: number | null | undefined;
+  savedIntervalMs: number | null | undefined;
+}
+
+export interface CalibrationBaseline {
+  dry: number;
+  wet: number;
+  intervalMs: number;
+  /** De onde veio a calibração do solo. */
+  source: CalibrationSource;
+}
+
+function validInterval(ms: number | null | undefined): ms is number {
+  return typeof ms === 'number' && Number.isInteger(ms) && ms >= 10_000 && ms <= 3_600_000;
+}
+
+/**
+ * v5.71.0 (WEB-CAL-02): valores com que o formulário de calibração começa.
+ *
+ * Antes o formulário lia só `settings.soil_raw_*` do Firestore, que nada atualizava depois do ACK
+ * (o AckToFirestore grava em `reported_config`). Resultado visto em 11/12/2026: a placa usava
+ * seco 1487 / molhado 1167 e a tela mostrava 3000/1200; e gravar só o intervalo mandaria 3000/1200
+ * de volta, apagando a calibração. Agora vale o que a PLACA informa; o Firestore só entra quando o
+ * firmware não informa (versões antigas ou sem pacote), e o padrão de fábrica por último.
+ */
+export function resolveCalibrationBaseline(input: CalibrationBaselineInput): CalibrationBaseline {
+  const boardPairOk =
+    input.boardDry !== null &&
+    input.boardWet !== null &&
+    calibrationError(input.boardDry, input.boardWet) === null;
+  const savedDry = input.savedDry ?? 0;
+  const savedWet = input.savedWet ?? 0;
+  const savedPairOk = savedDry > 0 && savedWet > 0 && calibrationError(savedDry, savedWet) === null;
+
+  const intervalMs = validInterval(input.boardIntervalMs)
+    ? input.boardIntervalMs
+    : validInterval(input.savedIntervalMs)
+      ? input.savedIntervalMs
+      : TELEMETRY_INTERVAL_DEFAULT_MS;
+
+  if (boardPairOk) {
+    return { dry: input.boardDry as number, wet: input.boardWet as number, intervalMs, source: 'board' };
+  }
+  if (savedPairOk) {
+    return { dry: savedDry, wet: savedWet, intervalMs, source: 'site' };
+  }
+  return { dry: SOIL_RAW_DRY_FACTORY, wet: SOIL_RAW_WET_FACTORY, intervalMs, source: 'factory' };
 }
