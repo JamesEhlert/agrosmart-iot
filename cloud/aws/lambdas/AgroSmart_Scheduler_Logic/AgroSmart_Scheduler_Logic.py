@@ -4,9 +4,15 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logi
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Limites das Agendas Demo)
 DATA DE CRIACAO: 2026-02-18 07:00
-ULTIMA ATUALIZACAO: 2026-12-07T18:00:00Z (UTC)
-VERSAO: v5.30.0 — Pedido de OTA sem resposta da estação deixa de ficar pendente para sempre
+ULTIMA ATUALIZACAO: 2026-12-11T08:10:00Z (UTC)
+VERSAO: v5.32.0 — Duração da agenda em segundos (`duration_s`), compatível com as agendas em minutos
 =====================================================================================
+CHANGELOG v5.32.0 (2026-12-11, SCH-DUR-S-01; a 5.31.0 foi revertida em 08/12 e não é base desta):
+- A agenda pode trazer `duration_s` (int, 1..MAX_VALVE_DURATION_S; o site grava 10..900), igual à rega
+  manual. Quando existe e é válido, vale ele; senão, vale `duration_minutes` * 60 como antes. Agendas
+  antigas (só minutos) não mudam. `True`/`False`, texto, fração e valor fora da faixa são ignorados
+  (cai nos minutos), nunca viram 1 s.
+- O teto do convidado (`DEMO_MAX_ON_DURATION_SEC`, 300 s) e o da válvula continuam aplicados depois.
 CHANGELOG v5.30.0 (2026-12-07, BE-OTA-1):
 - Caso real de 06/12: um pedido de OTA publicado com a estação reiniciando se perdeu (MQTT
   limpo) e `devices/{id}.ota_status` ficou `in_progress`/`pending` para sempre (o site já
@@ -550,7 +556,13 @@ def _evaluate_demo_schedule_limits(
 
 
 def _parse_schedule_duration_s(schedule_dict: Dict[str, Any]) -> int:
-    """Converte `duration_minutes` da agenda em segundos inteiros limitados a `[1, MAX_VALVE_DURATION_S]`."""
+    """Duração da agenda em segundos, limitada a `[1, MAX_VALVE_DURATION_S]`.
+
+    v5.32.0: `duration_s` (int de verdade, 1..MAX) tem prioridade; senão `duration_minutes` * 60.
+    """
+    raw_s = schedule_dict.get("duration_s")
+    if isinstance(raw_s, int) and not isinstance(raw_s, bool) and 1 <= raw_s <= MAX_VALVE_DURATION_S:
+        return raw_s
     raw_dur_min = schedule_dict.get("duration_minutes", 5)
     try:
         val_min = float(raw_dur_min if raw_dur_min is not None else 5)
@@ -2267,3 +2279,24 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             error=str(e),
         )
         raise
+
+
+# =====================================================================================
+# v5.32.0 — Aquecimento / teste de fumaça do deploy (tools/aws/gerar_deploy_lambda.py)
+# Só reage a {"agrosmart_warmup": true} no NÍVEL MAIS ALTO do evento. O EventBridge nunca
+# manda essa chave e esta Lambda não tem rota de API. Este caminho NÃO roda ciclo de agendas,
+# não lê agendas e não publica comando: só abre o cliente do Firestore e devolve {"warmup": "ok"}.
+# =====================================================================================
+_agrosmart_handler_original = lambda_handler
+
+
+def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:  # noqa: F811
+    if isinstance(event, dict) and event.get("agrosmart_warmup") is True:
+        t0 = time.perf_counter()
+        try:
+            estado = "ok" if get_firestore_client() is not None else "sem_cliente"
+        except Exception as e:  # nunca falha o aquecimento
+            estado = "erro:" + type(e).__name__
+        return {"warmup": "ok", "firestore": estado, "version": "5.32.0",
+                "ms": int((time.perf_counter() - t0) * 1000)}
+    return _agrosmart_handler_original(event, context)

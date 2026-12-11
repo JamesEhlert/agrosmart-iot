@@ -19,6 +19,14 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [sched 5.32.0] — 2026-12-11
+
+### Added
+- Scheduler: a schedule may carry `duration_s` (integer seconds, same scale as manual watering). A valid
+  `duration_s` takes precedence over `duration_minutes`; older schedules are unchanged. Guest and valve caps
+  still apply.
+- Scheduler: a side-effect-free warm-up event for the deploy smoke test (no scheduling cycle, no command).
+
 ## [web 5.77.0] — 2026-12-11
 
 ### Changed
