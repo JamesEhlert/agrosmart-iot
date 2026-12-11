@@ -1,7 +1,7 @@
 // =====================================================================================
 // ARQUIVO: tests/firestore.rules.test.mjs
 // PROJETO: AgroSmart Precision IoT V5 — testes das Security Rules do Firestore
-// DATA: 2026-11-23 (UTC) — Fase 3D | 2026-11-24: R40–R50 (exclusao de logs, regras v5.32.0)
+// DATA: 2026-11-23 (UTC) — Fase 3D | 2026-11-24: R40–R50 (exclusao de logs, regras v5.32.0) | 2026-12-11: R57–R60 (agenda em segundos, regras v5.36.0)
 // COMO RODAR: firebase emulators:exec --only firestore "node --test tests/"
 //             (a variavel RULES_FILE escolhe o arquivo de regras; padrao: firestore.rules)
 // Nenhum dado real e usado: projeto "demo-agrosmart-rules", so no emulador local.
@@ -173,4 +173,32 @@ test('R55 [NOVO web 5.73] titular grava o nome do local (texto ate 60) e pode li
 test('R56 [NOVO web 5.73] Demo e intruso NAO gravam o nome do local', async () => {
   await assertFails(updateDoc(doc(demo(), p()), { 'settings.location_label': 'Outro lugar' }));
   await assertFails(updateDoc(doc(intruder(), p()), { 'settings.location_label': 'Outro lugar' }));
+});
+
+// ---------- web 5.78.0 / regras v5.36.0 (SCH-DUR-S-01): duracao da agenda em segundos ----------
+test('R57 [NOVO regras 5.36] titular cria agenda de 30 s (minutos = 1, arredondado para cima) e de 15 min', async () => {
+  await assertSucceeds(setDoc(doc(owner(), p('/schedules/owner-s30')), sched({ duration_s: 30, duration_minutes: 1 })));
+  await assertSucceeds(setDoc(doc(owner(), p('/schedules/owner-s90')), sched({ duration_s: 90, duration_minutes: 2 })));
+  await assertSucceeds(setDoc(doc(owner(), p('/schedules/owner-s900')), sched({ duration_s: 900, duration_minutes: 15 })));
+});
+test('R58 [NOVO regras 5.36] segundos fora de 10..900, nao inteiros ou com minutos incoerentes sao recusados', async () => {
+  await assertFails(setDoc(doc(owner(), p('/schedules/owner-sx1')), sched({ duration_s: 9, duration_minutes: 1 })));
+  await assertFails(setDoc(doc(owner(), p('/schedules/owner-sx2')), sched({ duration_s: 901, duration_minutes: 15 })));
+  await assertFails(setDoc(doc(owner(), p('/schedules/owner-sx3')), sched({ duration_s: 12.5, duration_minutes: 1 })));
+  await assertFails(setDoc(doc(owner(), p('/schedules/owner-sx4')), sched({ duration_s: '30', duration_minutes: 1 })));
+  // 90 s com 1 min: o agendador antigo regaria MENOS que o pedido; recusado
+  await assertFails(setDoc(doc(owner(), p('/schedules/owner-sx5')), sched({ duration_s: 90, duration_minutes: 1 })));
+  await assertFails(setDoc(doc(owner(), p('/schedules/owner-sx6')), sched({ duration_s: 30, duration_minutes: 5 })));
+});
+test('R59 [NOVO regras 5.36] convidado cria agenda de 45 s e de 300 s, mas nao de 330 s', async () => {
+  await assertSucceeds(setDoc(doc(demo(), p(`/schedules/demo-${SID}-3`)), demoSched({ duration_s: 45, duration_minutes: 1 })));
+  await assertSucceeds(setDoc(doc(demo(), p(`/schedules/demo-${SID}-4`)), demoSched({ duration_s: 300, duration_minutes: 5 })));
+  await assertFails(setDoc(doc(demo(), p(`/schedules/demo-${SID}-1`)), demoSched({ duration_s: 330, duration_minutes: 6 })));
+});
+test('R60 [NOVO regras 5.36] agenda antiga so em minutos continua valida (criar e editar)', async () => {
+  await assertSucceeds(setDoc(doc(owner(), p('/schedules/owner-old')), sched({ duration_minutes: 7 })));
+  await assertSucceeds(updateDoc(doc(owner(), p('/schedules/owner-old')), { enabled: false }));
+  // editar uma agenda em segundos mudando so os minutos deixa o par incoerente: recusado
+  await assertFails(updateDoc(doc(owner(), p('/schedules/owner-s30')), { duration_minutes: 3 }));
+  await assertSucceeds(updateDoc(doc(owner(), p('/schedules/owner-s30')), { duration_s: 150, duration_minutes: 3 }));
 });

@@ -2,8 +2,15 @@
 // ARQUIVO: firestore.rules (Cloud Firestore Security Rules)
 // PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 // RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3D — Verificacao final de robustez)
-// ULTIMA ATUALIZACAO: 2026-12-11T04:30:00Z (UTC)
-// VERSAO: v5.35.0 (nome do local da estacao: settings.location_label)
+// ULTIMA ATUALIZACAO: 2026-12-11T08:15:00Z (UTC)
+// VERSAO: v5.36.0 (duracao da agenda em segundos: duration_s)
+// =====================================================================================
+// CHANGELOG v5.36.0 (web 5.78.0 — SCH-DUR-S-01):
+// - SCHEDULES: campo OPCIONAL `duration_s` (int 10..900), igual a rega manual. Quando vem,
+//   `duration_minutes` tem de ser o arredondamento para cima (ceil(duration_s / 60)), para o
+//   agendador antigo (so minutos) nunca regar MENOS que o pedido. O teto do convidado continua
+//   em `duration_minutes <= 5` (logo duration_s <= 300). Agendas so em minutos seguem validas
+//   (R57-R60).
 // =====================================================================================
 // CHANGELOG v5.35.0 (web 5.74.0 — UX-10):
 // - DEVICES/settings: campo OPCIONAL `location_label` (texto ate 60), nome do local da estacao
@@ -218,7 +225,7 @@ service cloud.firestore {
     // Valida payload de agendamento com checagem estrita de `days` (1..7) e vínculo de sessão Demo
     function isValidSchedulePayload(data) {
       return data.keys().hasAll(['label', 'time', 'days', 'duration_minutes', 'enabled'])
-        && data.keys().hasOnly(['label', 'time', 'days', 'duration_minutes', 'enabled', 'created_by_demo', 'demo_session_id'])
+        && data.keys().hasOnly(['label', 'time', 'days', 'duration_minutes', 'duration_s', 'enabled', 'created_by_demo', 'demo_session_id'])
         && data.label is string
         && data.label.size() >= 1
         && data.label.size() <= 80
@@ -231,6 +238,15 @@ service cloud.firestore {
         && data.duration_minutes is int
         && data.duration_minutes >= 1
         && data.duration_minutes <= 15
+        && (
+          !('duration_s' in data)
+          || (
+            data.duration_s is int
+            && data.duration_s >= 10
+            && data.duration_s <= 900
+            && data.duration_minutes == math.ceil(data.duration_s / 60.0)
+          )
+        )
         && data.enabled is bool
         && (!('created_by_demo' in data) || data.created_by_demo is bool)
         && (!('demo_session_id' in data) || (data.demo_session_id is string && data.demo_session_id.size() <= 64))

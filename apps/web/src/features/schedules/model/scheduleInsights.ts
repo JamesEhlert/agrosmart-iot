@@ -3,8 +3,8 @@
  * ARQUIVO: src/features/schedules/model/scheduleInsights.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-24T20:30:00Z (UTC)
- * VERSÃO: v5.38.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-11T08:30:00Z (UTC)
+ * VERSÃO: v5.78.0 (conflitos e totais em segundos: agendas de 10 s a 15 min); v5.38.0
  * PROPÓSITO: Regras puras da tela de Agendamentos (F1.2): próxima execução no fuso da
  *            estação, conflitos (regas que se sobrepõem), minutos de rega por dia,
  *            filtros e ordenação. Sem Firebase aqui, para ser testável.
@@ -12,7 +12,7 @@
  * =====================================================================================
  */
 
-import { ScheduleModel, WEEKDAYS_LIST } from './schedule.types';
+import { ScheduleModel, WEEKDAYS_LIST, scheduleDurationSeconds } from './schedule.types';
 
 export const MINUTES_PER_DAY = 1440;
 export const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
@@ -95,16 +95,18 @@ export function findConflicts(list: ScheduleModel[]): Map<string, string[]> {
   for (const s of list) {
     if (!s.isEnabled) continue;
     const minute = parseHHMM(s.time);
-    const dur = Math.max(1, Math.floor(s.durationMinutes || 0));
+    // v5.78.0: em segundos (uma rega de 30 s às 06:00 não cobre 06:01)
+    const dur = Math.max(1, scheduleDurationSeconds(s));
     if (minute === null) continue;
     for (const day of new Set(s.days)) {
       if (day < 1 || day > 7) continue;
-      const start = (day - 1) * MINUTES_PER_DAY + minute;
+      const start = ((day - 1) * MINUTES_PER_DAY + minute) * 60;
       wins.push({ id: s.id, start, end: start + dur });
     }
   }
+  const weekS = MINUTES_PER_WEEK * 60;
   const overlaps = (a: Win, b: Win) => {
-    for (const shift of [0, MINUTES_PER_WEEK, -MINUTES_PER_WEEK]) {
+    for (const shift of [0, weekS, -weekS]) {
       if (a.start < b.end + shift && b.start + shift < a.end) return true;
     }
     return false;
@@ -124,16 +126,35 @@ export function findConflicts(list: ScheduleModel[]): Map<string, string[]> {
   return new Map([...out].map(([k, v]) => [k, [...v]]));
 }
 
-/** Minutos de rega programados por dia da semana (índice 0 = segunda), só agendas ativas. */
-export function minutesPerWeekday(list: ScheduleModel[]): number[] {
+/** v5.78.0: segundos de rega programados por dia da semana (índice 0 = segunda), só agendas ativas. */
+export function secondsPerWeekday(list: ScheduleModel[]): number[] {
   const out = [0, 0, 0, 0, 0, 0, 0];
   for (const s of list) {
     if (!s.isEnabled || parseHHMM(s.time) === null) continue;
     for (const day of new Set(s.days)) {
-      if (day >= 1 && day <= 7) out[day - 1] += Math.max(0, Math.floor(s.durationMinutes || 0));
+      if (day >= 1 && day <= 7) out[day - 1] += Math.max(0, scheduleDurationSeconds(s));
     }
   }
   return out;
+}
+
+/** Minutos de rega por dia da semana (pode ter fração quando há agendas em segundos). */
+export function minutesPerWeekday(list: ScheduleModel[]): number[] {
+  return secondsPerWeekday(list).map((s) => s / 60);
+}
+
+/** Total de rega legível: "45 s", "2 min 30 s", "1 h 05 min". */
+export function formatWateringTotal(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) {
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return r ? `${m} min ${r} s` : `${m} min`;
+  }
+  const h = Math.floor(s / 3600);
+  const m = Math.round((s % 3600) / 60);
+  return m ? `${h} h ${String(m).padStart(2, '0')} min` : `${h} h`;
 }
 
 function norm(t: string): string {

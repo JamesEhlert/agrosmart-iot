@@ -29,6 +29,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDocs,
   getDoc,
@@ -42,7 +43,7 @@ import { firebaseAuth, firestoreDb } from '../../../shared/config/firebase';
 import {
   parseScheduleFromFirestore,
   toFirestoreSchedulePayload,
-  validateScheduleDurationForCaller,
+  validateScheduleInputDuration,
 } from '../model/schedule.schema';
 import {
   buildDemoScheduleSlotIds,
@@ -129,7 +130,7 @@ export async function createDeviceSchedule(
 ): Promise<string> {
   const { isDemo, demoSid } = await resolveCallerDemoContext();
 
-  validateScheduleDurationForCaller(input.durationMinutes, isDemo);
+  validateScheduleInputDuration(input, isDemo);
 
   if (isDemo) {
     if (!demoSid) {
@@ -201,7 +202,7 @@ export async function updateDeviceSchedule(
   const docRef = doc(firestoreDb, 'devices', deviceId, 'schedules', scheduleId);
   const { isDemo, demoSid } = await resolveCallerDemoContext();
 
-  validateScheduleDurationForCaller(input.durationMinutes, isDemo);
+  validateScheduleInputDuration(input, isDemo);
 
   if (isDemo) {
     if (!demoSid) {
@@ -220,7 +221,7 @@ export async function updateDeviceSchedule(
       createdByDemo: true,
       demoSessionId: demoSid,
     });
-    await updateDoc(docRef, payload);
+    await updateDoc(docRef, { ...payload, ...dropStaleSeconds(payload) });
     return;
   }
 
@@ -231,9 +232,18 @@ export async function updateDeviceSchedule(
   });
   await updateDoc(docRef, {
     ...payload,
+    ...dropStaleSeconds(payload),
     created_by_demo: false,
     demo_session_id: '',
   });
+}
+
+/**
+ * v5.78.0: uma edição só em minutos (chamada antiga) apaga o `duration_s` que já estava no
+ * documento; senão o `updateDoc` manteria segundos velhos e a regra v5.36.0 recusaria o par.
+ */
+function dropStaleSeconds(payload: { duration_s?: number }): Record<string, ReturnType<typeof deleteField>> {
+  return payload.duration_s === undefined ? { duration_s: deleteField() } : {};
 }
 
 /**

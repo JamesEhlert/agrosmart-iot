@@ -158,10 +158,10 @@ describe('5.47.0 — formulários e acessibilidade', () => {
   });
 
   it('WEB-547-10 alterações não salvas no agendamento: pergunta antes de descartar', () => {
-    const a = { label: 'Rega ', time: '06:00', days: [5, 1, 3], durationMinutes: 4, isEnabled: true };
-    const b = { label: 'Rega', time: '06:00', days: [1, 3, 5], durationMinutes: 4, isEnabled: true };
+    const a = { label: 'Rega ', time: '06:00', days: [5, 1, 3], durationSeconds: 240, isEnabled: true };
+    const b = { label: 'Rega', time: '06:00', days: [1, 3, 5], durationSeconds: 240, isEnabled: true };
     expect(scheduleFormSnapshot(a)).toBe(scheduleFormSnapshot(b));
-    expect(scheduleFormSnapshot({ ...b, durationMinutes: 5 })).not.toBe(scheduleFormSnapshot(b));
+    expect(scheduleFormSnapshot({ ...b, durationSeconds: 245 })).not.toBe(scheduleFormSnapshot(b));
     const s = read('src/features/schedules/components/ScheduleFormModal.tsx');
     expect(s).toContain('onClose={requestClose}');
     expect(s).toContain('onClick={requestClose}');

@@ -16,7 +16,7 @@
 
 import type { DeviceModel } from '../../devices/model/device.types';
 import type { TelemetryModel } from '../../telemetry/model/telemetry.types';
-import type { ScheduleModel } from '../../schedules/model/schedule.types';
+import { type ScheduleModel, scheduleDurationSeconds } from '../../schedules/model/schedule.types';
 import type { WeatherForecastData } from '../../weather/model/weather.types';
 import type { ActivityLogModel } from '../../events/model/event.types';
 import { findConflicts } from '../../schedules/model/scheduleInsights';
@@ -178,7 +178,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
     }
     const seen = new Map<string, string>();
     for (const s of active) {
-      const key = `${s.time}|${[...s.days].sort().join(',')}|${s.durationMinutes}`;
+      const key = `${s.time}|${[...s.days].sort().join(',')}|${scheduleDurationSeconds(s)}`;
       if (seen.has(key)) {
         out.push({
           id: `state:dup:${shortHash(key)}`,

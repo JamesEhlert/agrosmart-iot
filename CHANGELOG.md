@@ -19,6 +19,20 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.78.0 + rules 5.36.0] — 2026-12-11
+
+### Changed
+- Schedules: watering duration now uses the same scale as manual watering: 10–60 s in 1 s steps, then 30 s
+  steps up to 15 min (guest: up to 5 min), with −/+ buttons and shortcuts. `duration_s` is written together with
+  `duration_minutes` rounded up. Lists, weekly totals and overlap detection count seconds.
+- Schedule time: an analog 24 h clock dial (outer ring 12, 1–11; inner ring 00, 13–23). Tap or drag to pick the
+  hour, then it switches to minutes (labels every 5, drag in 1-minute steps). Keyboard support and direct typing
+  of HH and MM remain available.
+
+### Added
+- Firestore rules 5.36.0: optional `duration_s` (integer 10–900) that must match `duration_minutes` = ceil(s/60).
+  Emulator tests R57–R60.
+
 ## [sched 5.32.0] — 2026-12-11
 
 ### Added

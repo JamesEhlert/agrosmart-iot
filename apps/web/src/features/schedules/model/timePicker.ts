@@ -4,17 +4,15 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-11T07:50:00Z (UTC)
- * VERSÃO: v5.77.0
- * PROPÓSITO: (UX-17) Regras puras do seletor de horário da agenda (24 h, "HH:MM"):
- *            passo de 1 h e de 5 min com volta (23 → 00), digitação direta com limites
- *            e atalhos de horários comuns. Sem React, para testar sem tela.
+ * VERSÃO: v5.78.0 (sem os atalhos: o relógio analógico, UX-18, substituiu o seletor); v5.77.0
+ * PROPÓSITO: (UX-17) Regras puras do horário da agenda (24 h, "HH:MM"): passo de 1 h e de
+ *            5 min com volta (23 → 00) e digitação direta com limites. Usadas pelos campos
+ *            de digitação do relógio (`ClockTimePicker`). Sem React, para testar sem tela.
  * =====================================================================================
  */
 
 export const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 export const MINUTE_STEP = 5;
-/** Horários comuns de rega (manhã cedo, meio-dia e fim de tarde). */
-export const TIME_SHORTCUTS: ReadonlyArray<string> = ['06:00', '07:00', '08:00', '12:00', '17:00', '18:00'];
 
 const pad = (n: number) => String(n).padStart(2, '0');
 

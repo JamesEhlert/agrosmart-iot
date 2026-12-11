@@ -53,6 +53,7 @@ import {
   OWNER_MAX_SCHEDULES,
   ScheduleModel,
   WEEKDAYS_LIST,
+  scheduleDurationSeconds,
 } from '../model/schedule.types';
 import {
   countOwnerSchedules,
@@ -60,7 +61,8 @@ import {
   findConflicts,
   formatNextRunDay,
   formatRelative,
-  minutesPerWeekday,
+  secondsPerWeekday,
+  formatWateringTotal,
   nextRunOf,
   parseHHMM,
   ScheduleSortMode,
@@ -88,13 +90,6 @@ function useMinuteClock(): number {
     return () => window.clearInterval(id);
   }, []);
   return now;
-}
-
-function formatMinutes(total: number): string {
-  if (total < 60) return `${total} min`;
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return m ? `${h} h ${m} min` : `${h} h`;
 }
 
 export function ScheduleList({ device }: ScheduleListProps) {
@@ -162,8 +157,9 @@ export function ScheduleList({ device }: ScheduleListProps) {
 
   // ---------- Derivados ----------
   const conflicts = useMemo(() => findConflicts(schedules), [schedules]);
-  const perDay = useMemo(() => minutesPerWeekday(schedules), [schedules]);
-  const weeklyMinutes = perDay.reduce((a, b) => a + b, 0);
+  // v5.78.0: totais em segundos (agendas de 10 s a 15 min)
+  const perDay = useMemo(() => secondsPerWeekday(schedules), [schedules]);
+  const weeklySeconds = perDay.reduce((a, b) => a + b, 0);
   const activeCount = schedules.filter((s) => s.isEnabled).length;
   const pausedCount = schedules.length - activeCount;
   const nextOverall = useMemo(() => {
@@ -412,7 +408,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
           <div className="flex items-center gap-1.5">
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-info text-xs font-bold">
               <Droplets className="w-3.5 h-3.5" />
-              {sched.durationMinutes} min
+              {formatWateringTotal(scheduleDurationSeconds(sched))}
             </span>
             {!isProtected && (
               <button
@@ -473,7 +469,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
                   {w.short}
                   {isToday && <span className="ml-1.5 text-[11px] font-bold uppercase">hoje</span>}
                 </p>
-                <p className="text-[11px] font-semibold text-ink-muted">{perDay[idx] ? `${formatMinutes(perDay[idx])} de rega` : 'sem rega'}</p>
+                <p className="text-[11px] font-semibold text-ink-muted">{perDay[idx] ? `${formatWateringTotal(perDay[idx])} de rega` : 'sem rega'}</p>
               </div>
               <div className="p-2 space-y-1.5 min-h-[120px]">
                 {items.length === 0 && <p className="text-[11px] text-center text-[#78909C] pt-6">—</p>}
@@ -484,7 +480,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
                       key={s.id}
                       type="button"
                       onClick={() => handleEditClick(s)}
-                      title={`${s.label} · ${s.time} · ${s.durationMinutes} min${s.isEnabled ? '' : ' · pausada'}${conflict ? ' · sobreposta' : ''}`}
+                      title={`${s.label} · ${s.time} · ${formatWateringTotal(scheduleDurationSeconds(s))}${s.isEnabled ? '' : ' · pausada'}${conflict ? ' · sobreposta' : ''}`}
                       className={`w-full text-left rounded-lg px-2 py-1.5 border text-xs leading-tight transition hover:shadow-sm ${
                         !s.isEnabled
                           ? 'bg-slate-50 border-slate-200 text-ink-muted'
@@ -494,7 +490,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
                       }`}
                     >
                       <span className="font-extrabold">{s.time}</span>
-                      <span className="opacity-80"> · {s.durationMinutes} min</span>
+                      <span className="opacity-80"> · {formatWateringTotal(scheduleDurationSeconds(s))}</span>
                       <span className="block truncate font-semibold">{s.label}</span>
                     </button>
                   );
@@ -555,7 +551,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
           </div>
           <div className="rounded-xl bg-sunken/70 p-3">
             <p className="text-xs font-bold text-ink-muted">Rega por semana</p>
-            <p className="text-lg font-extrabold text-ink">{formatMinutes(weeklyMinutes)}</p>
+            <p className="text-lg font-extrabold text-ink">{formatWateringTotal(weeklySeconds)}</p>
           </div>
           <div className="rounded-xl bg-sunken/70 p-3" data-testid="schedules-count-tile">
             <p className="text-xs font-bold text-ink-muted inline-flex items-center gap-1">

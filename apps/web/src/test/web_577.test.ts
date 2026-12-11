@@ -10,8 +10,9 @@ import { describe, expect, it } from 'vitest';
 import { chipTextColor, coverageSentence, SENSOR_SERIES } from '../features/telemetry/components/TelemetryChartCard';
 import { isAlertLog, matchesCategory, PRIMARY_LOG_CATEGORIES, stationDayLabel, stationTimeLabel } from '../features/events/model/logFilters';
 import type { ActivityLogModel } from '../features/events/model/event.types';
-import { joinTime, parseField, splitTime, stepTime, TIME_RE, TIME_SHORTCUTS } from '../features/schedules/model/timePicker';
-import { TimePicker24 } from '../features/schedules/components/TimePicker24';
+import { joinTime, parseField, splitTime, stepTime } from '../features/schedules/model/timePicker';
+// v5.78.0: o seletor TimePicker24 deu lugar ao relógio analógico (ClockTimePicker, testes em web_578)
+import { ClockTimePicker } from '../features/schedules/components/ClockTimePicker';
 
 const src = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8').replace(/\r\n/g, '\n');
 const semComentarios = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/^\s*\/\/.*$/gm, '');
@@ -122,20 +123,18 @@ describe('UX-17 seletor de horário', () => {
     expect(parseField('a5', 'm')).toBe(5);
     expect(joinTime(7, 5)).toBe('07:05');
     expect(splitTime('lixo')).toEqual({ h: 8, m: 0 });
-    for (const t of TIME_SHORTCUTS) expect(TIME_RE.test(t)).toBe(true);
   });
 
-  it('WEB-577-12 acessível: campos spinbutton com valor, botões com nome e rótulo ligado ao campo da hora', () => {
-    const html = renderToStaticMarkup(createElement(TimePicker24, { id: 'schedule-time-input', value: '06:30', onChange: () => undefined }));
+  it('WEB-577-12 acessível: campos spinbutton com valor e rótulo ligado ao campo da hora (agora no relógio 5.78.0)', () => {
+    const html = renderToStaticMarkup(createElement(ClockTimePicker, { id: 'schedule-time-input', value: '06:30', onChange: () => undefined }));
     expect(html).toContain('role="spinbutton"');
     expect(html).toContain('aria-valuenow="6"');
     expect(html).toContain('aria-valuenow="30"');
     expect(html).toContain('id="schedule-time-input"');
-    for (const n of ['Mais 1 hora', 'Menos 1 hora', 'Mais 5 minutos', 'Menos 5 minutos']) expect(html).toContain(`aria-label="${n}"`);
     expect(html).toMatch(/inputmode="numeric"/i);
     const modal = src('features/schedules/components/ScheduleFormModal.tsx');
     expect(modal).not.toContain('type="time"');
-    expect(modal).toContain('<TimePicker24 id="schedule-time-input"');
+    expect(modal).toContain('<ClockTimePicker id="schedule-time-input"');
     expect(modal).toContain('htmlFor="schedule-time-input"');
   });
 });

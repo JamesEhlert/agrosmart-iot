@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-11T07:10:00Z (UTC)
- * VERSÃO: v5.76.0 (números de 11/12: regras 56/56, site 540+); v5.68.0
+ * VERSÃO: v5.78.0 (regras 60/60); v5.76.0 (números de 11/12: site 540+); v5.68.0
  * PROPÓSITO: Explorador interativo da arquitetura (substitui as "4 camadas" estáticas).
  *            Cada peça do sistema é um botão; ao escolher uma, o painel mostra o que ela
  *            faz, a tecnologia, as proteções, uma prova medida, a documentação e com quem
@@ -158,7 +158,7 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     tech: 'Banco em tempo real',
     role: 'Estado da estação, comandos, agendas e a auditoria. O site recebe as mudanças na hora.',
     safeguards: ['Regras testadas no emulador (titular, convidado, intruso e anônimo)', 'Só o servidor escreve no histórico', 'Alertas de segurança protegidos por 30 dias'],
-    proof: '56 de 56 testes das regras a cada mudança.',
+    proof: '60 de 60 testes das regras a cada mudança.',
     doc: { label: 'Modelo de ameaças', path: 'docs/seguranca/modelo-de-ameacas.md' },
     talksTo: ['site', 'cmd', 'ack', 'agendador', 'presenca', 'auth'],
   },

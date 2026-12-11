@@ -95,7 +95,7 @@ export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação 
  * O teste WEB-557 falha se ele passar do total real ou ficar mais de 10% abaixo — assim o
  * número não envelhece em silêncio (a página dizia 270 com 367 testes).
  */
-export const SITE_TESTS_FLOOR = 540;  // v5.77.0: 584 testes (piso honesto, até 10% abaixo)
+export const SITE_TESTS_FLOOR = 540;  // v5.78.0: 594 testes (piso honesto, até 10% abaixo)
 
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },
@@ -290,7 +290,7 @@ const TEST_STATS: ReadonlyArray<{ value: string; label: string; text: string }> 
   { value: '1.528/1.528', label: 'leituras em 12,3 h sem internet', text: 'Roteador desligado por meio dia, com 2 reinícios no meio: nada perdido, nada repetido.' },
   { value: `${SITE_TESTS_FLOOR}+`, label: 'testes automáticos do site', text: 'Regras de tela, confirmação da válvula, agendas, CSV e proteções, a cada versão.' },
   { value: '280+', label: 'testes das funções da nuvem', text: 'Unidade, caracterização e regras de negócio: o comportamento conferido antes e depois de cada refatoração.' },
-  { value: '56', label: 'testes das regras do banco', text: 'Titular, convidado, intruso e anônimo, no emulador do Firestore.' },
+  { value: '60', label: 'testes das regras do banco', text: 'Titular, convidado, intruso e anônimo, no emulador do Firestore.' },
   { value: '10', label: 'verificações a cada mudança', text: 'No GitHub: site, firmware (inclusive com detectores de erro de memória), nuvem, regras, segredos e documentação.' },
   { value: '3/3', label: 'ataques ao OTA recusados', text: 'Firmware adulterado, assinatura errada e versão antiga: a placa recusa.' },
   { value: '9/9', label: 'retomadas do download no OTA', text: 'Roteador desligado e religado durante a atualização: nas 9 tentativas, a placa continuou de onde parou.' },

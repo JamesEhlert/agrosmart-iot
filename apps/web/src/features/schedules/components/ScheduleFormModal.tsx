@@ -3,12 +3,14 @@
  * ARQUIVO: src/features/schedules/components/ScheduleFormModal.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Teto 5 min na Demo)
- * DATA DE ATUALIZAÇÃO: 2026-12-11T07:50:00Z (UTC)
- * VERSÃO: v5.77.0 (seletor de horário próprio, UX-17); v5.30.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-11T08:30:00Z (UTC)
+ * VERSÃO: v5.78.0 (duração em segundos + relógio, SCH-DUR-S-01 / UX-18); v5.77.0; v5.30.0
  * PROPÓSITO: Modal unificado para Criação e Edição de rotinas de irrigação automática,
  *            respeitando o limite de 5 minutos para sessões Demo e 15 minutos para o
  *            Operador Titular.
  * CHANGELOG:
+ * - v5.78.0: duração na mesma escala da rega manual (10–60 s de 1 em 1, depois de 30 em 30 s
+ *   até 15 min; convidado até 5 min) com `ManualDurationPicker` e atalhos; grava `duration_s`.
  * - v5.30.0:
  *   * Na sessão Demo (`isDemoUser`), limita o slider a `max={5}`, garante valor inicial
  *     <= 5 min, exibe "Limite do Usuário Teste: 5 min por agenda" e valida com
@@ -20,7 +22,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { TimePicker24 } from './TimePicker24';
+import { ClockTimePicker } from './ClockTimePicker';
 import {
   Clock,
   Tag,
@@ -33,13 +35,19 @@ import {
   createDeviceSchedule,
   updateDeviceSchedule,
 } from '../api/scheduleRepository';
-import { validateScheduleDurationForCaller } from '../model/schedule.schema';
+import { validateScheduleSecondsForCaller } from '../model/schedule.schema';
 import {
   DEMO_MAX_SCHEDULE_DURATION_MIN,
   OWNER_MAX_SCHEDULE_DURATION_MIN,
   ScheduleModel,
   WEEKDAYS_LIST,
+  scheduleDurationSeconds,
 } from '../model/schedule.types';
+import { ManualDurationPicker } from '../../irrigation/components/ManualDurationPicker';
+import { formatManualDuration, maxManualSeconds, snapManualSeconds } from '../../irrigation/model/manualDuration';
+
+/** v5.78.0: atalhos de duração (o convidado só vê os que cabem em 5 min). */
+const DURATION_SHORTCUTS_S = [30, 60, 120, 300, 600, 900] as const;
 import { Dialog, useConfirm } from '../../../shared/ui';
 import { scheduleFormSnapshot, type ScheduleFormValues } from '../model/scheduleForm';
 import { formatOffset } from '../../station-settings/api/geocoding';
@@ -68,16 +76,13 @@ export function ScheduleFormModal({
   const confirm = useConfirm();
   const initialSnap = useRef('');
   const isEditing = Boolean(scheduleToEdit);
-  const maxDurationMinutes = isDemoUser
-    ? DEMO_MAX_SCHEDULE_DURATION_MIN
-    : OWNER_MAX_SCHEDULE_DURATION_MIN;
+  const maxSeconds = maxManualSeconds(isDemoUser);
+  const snap = (s: number) => snapManualSeconds(Math.min(maxSeconds, s), isDemoUser);
 
   const [label, setLabel] = useState('');
   const [time, setTime] = useState('08:00');
   const [selectedDays, setSelectedDays] = useState<number[]>([1, 2, 3, 4, 5]);
-  const [durationMinutes, setDurationMinutes] = useState<number>(
-    Math.min(5, maxDurationMinutes),
-  );
+  const [durationSeconds, setDurationSeconds] = useState<number>(snap(300));
   const [isEnabled, setIsEnabled] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -88,24 +93,24 @@ export function ScheduleFormModal({
     let v: ScheduleFormValues;
     if (scheduleToEdit) {
       v = { label: scheduleToEdit.label, time: scheduleToEdit.time, days: [...scheduleToEdit.days],
-        durationMinutes: Math.max(1, Math.min(maxDurationMinutes, scheduleToEdit.durationMinutes)), isEnabled: scheduleToEdit.isEnabled };
+        durationSeconds: snap(scheduleDurationSeconds(scheduleToEdit)), isEnabled: scheduleToEdit.isEnabled };
     } else if (prefill) {
       v = { label: `${prefill.label} (cópia)`.slice(0, 80), time: prefill.time, days: [...prefill.days],
-        durationMinutes: Math.max(1, Math.min(maxDurationMinutes, prefill.durationMinutes)), isEnabled: true };
+        durationSeconds: snap(scheduleDurationSeconds(prefill)), isEnabled: true };
     } else {
-      v = { label: '', time: '08:00', days: [1, 2, 3, 4, 5], durationMinutes: Math.min(5, maxDurationMinutes), isEnabled: true };
+      v = { label: '', time: '08:00', days: [1, 2, 3, 4, 5], durationSeconds: snap(300), isEnabled: true };
     }
     setLabel(v.label);
     setTime(v.time);
     setSelectedDays(v.days);
-    setDurationMinutes(v.durationMinutes);
+    setDurationSeconds(v.durationSeconds);
     setIsEnabled(v.isEnabled);
     initialSnap.current = scheduleFormSnapshot(v);
-  }, [isOpen, scheduleToEdit, prefill, deviceId, maxDurationMinutes]);
+  }, [isOpen, scheduleToEdit, prefill, deviceId, maxSeconds]);
 
   // v5.47.0: fechar com alterações não salvas pergunta antes (Esc, clique fora, X, voltar).
   const requestClose = async () => {
-    const dirty = scheduleFormSnapshot({ label, time, days: selectedDays, durationMinutes, isEnabled }) !== initialSnap.current;
+    const dirty = scheduleFormSnapshot({ label, time, days: selectedDays, durationSeconds, isEnabled }) !== initialSnap.current;
     if (dirty) {
       const ok = await confirm({
         title: 'Descartar as alterações?',
@@ -146,7 +151,7 @@ export function ScheduleFormModal({
 
     let validatedDuration: number;
     try {
-      validatedDuration = validateScheduleDurationForCaller(durationMinutes, isDemoUser);
+      validatedDuration = validateScheduleSecondsForCaller(durationSeconds, isDemoUser);
     } catch (durErr: unknown) {
       setErrorMsg(userFacingError(durErr, 'Duração inválida para o agendamento.'));
       return;
@@ -159,7 +164,7 @@ export function ScheduleFormModal({
         label: label.trim(),
         time,
         days: selectedDays,
-        durationMinutes: validatedDuration,
+        durationSeconds: validatedDuration,
         isEnabled,
       };
 
@@ -226,8 +231,8 @@ export function ScheduleFormModal({
                 <Clock className="w-4 h-4 text-brand" aria-hidden="true" />
                 Horário da rega (24 h)
               </label>
-              {/* v5.77.0 (UX-17): seletor próprio (+/−, digitação e atalhos) no lugar do relógio nativo */}
-              <TimePicker24 id="schedule-time-input" value={time} onChange={setTime} disabled={isSaving} />
+              {/* v5.78.0 (UX-18): relógio analógico no estilo do Android (tocar, arrastar, teclado ou digitar) */}
+              <ClockTimePicker id="schedule-time-input" value={time} onChange={setTime} disabled={isSaving} />
             </div>
 
             <div className="p-3.5 rounded-xl bg-sunken/60 border border-line flex flex-col justify-between">
@@ -314,54 +319,40 @@ export function ScheduleFormModal({
             </div>
           </div>
 
-          {/* 4. Duração da Irrigação (1 a 5 min na Demo | 1 a 15 min para Titular) */}
-          <div className="p-4 rounded-xl bg-sunken/50 border border-line space-y-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <label htmlFor="schedule-duration-range" className="text-xs font-bold text-ink block">
-                  Duração da Irrigação
-                </label>
-                <span className="text-xs text-ink-muted">
-                  {isDemoUser
-                    ? `Limite do Usuário Teste: ${DEMO_MAX_SCHEDULE_DURATION_MIN} min por agenda`
-                    : `Limite de segurança da estação: até ${OWNER_MAX_SCHEDULE_DURATION_MIN} min por rega`}
-                </span>
-              </div>
-              <span className="px-3 py-1 rounded-full bg-brand-soft/70 text-brand-strong text-xs font-extrabold">
-                {durationMinutes} min
-              </span>
-            </div>
-
-            <input
+          {/* 4. Duração da rega — v5.78.0: mesma escala da rega manual (10 s a 15 min; convidado até 5 min) */}
+          <div className="p-4 rounded-xl bg-sunken/50 border border-line space-y-3" data-testid="schedule-duration">
+            <ManualDurationPicker
               id="schedule-duration-range"
-              type="range"
-              min={1}
-              max={maxDurationMinutes}
-              step={1}
-              value={durationMinutes}
-              onChange={(e) =>
-                setDurationMinutes(
-                  Math.max(1, Math.min(maxDurationMinutes, Number(e.target.value))),
-                )
-              }
-              className="w-full accent-[#2E7D32] cursor-pointer"
+              label="Duração da rega"
+              valueSeconds={durationSeconds}
+              onChange={setDurationSeconds}
+              isDemoUser={isDemoUser}
+              disabled={isSaving}
             />
-            {isDemoUser ? (
-              <div className="flex justify-between text-[11px] font-semibold text-ink-muted">
-                <span>1 min</span>
-                <span>2 min</span>
-                <span>3 min</span>
-                <span>4 min</span>
-                <span>5 min (Máx)</span>
-              </div>
-            ) : (
-              <div className="flex justify-between text-[11px] font-semibold text-ink-muted">
-                <span>1 min</span>
-                <span>5 min</span>
-                <span>10 min</span>
-                <span>15 min (Máx)</span>
-              </div>
-            )}
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Atalhos de duração">
+              {DURATION_SHORTCUTS_S.filter((s) => s <= maxSeconds).map((s) => {
+                const active = durationSeconds === s;
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={isSaving}
+                    onClick={() => setDurationSeconds(s)}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+                      active ? 'bg-brand border-brand text-white' : 'bg-surface border-line text-ink hover:border-brand'
+                    }`}
+                  >
+                    {formatManualDuration(s)}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-ink-muted">
+              {isDemoUser
+                ? `Limite do Usuário Teste: até ${DEMO_MAX_SCHEDULE_DURATION_MIN} min por agenda.`
+                : `De 10 s a ${OWNER_MAX_SCHEDULE_DURATION_MIN} min (limite de segurança da estação).`}
+            </p>
           </div>
 
           {/* Botões de Ação */}
