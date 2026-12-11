@@ -44,7 +44,15 @@ import { useAuth } from '../../auth/hooks/useAuth';
 import { DeviceModel } from '../../devices/model/device.types';
 import { useValveControl } from '../hooks/useValveControl';
 import { Link } from 'react-router-dom';
-import { formatManualDuration, manualShortcuts, maxManualSeconds, resolveManualValveSeconds } from '../model/manualDuration';
+import {
+  MANUAL_DEFAULT_ANCHOR_ID,
+  MANUAL_DEFAULT_INPUT_ID,
+  formatManualDuration,
+  manualShortcuts,
+  maxManualSeconds,
+  resolveManualValveSeconds,
+} from '../model/manualDuration';
+import { revealAnchor } from '../../../shared/lib/revealAnchor';
 import {
   LastConfirmation,
   ValveButtonIcon,
@@ -318,7 +326,19 @@ export function ValveControlCard({
             ) : (
               <>
                 {' · '}
-                <Link to="/settings" className="font-bold text-brand hover:text-brand-strong">mudar em Configurações</Link>
+                {/* v5.74.1 (UX-12): leva direto ao card do tempo padrão, destaca e foca o controle */}
+                <Link
+                  to="/settings"
+                  onClick={() => {
+                    void revealAnchor([MANUAL_DEFAULT_ANCHOR_ID]).then((found) => {
+                      if (found) document.getElementById(MANUAL_DEFAULT_INPUT_ID)?.focus({ preventScroll: true });
+                    });
+                  }}
+                  className="font-bold text-brand hover:text-brand-strong"
+                  data-testid="valve-default-link"
+                >
+                  mudar em Configurações
+                </Link>
               </>
             )}
           </p>

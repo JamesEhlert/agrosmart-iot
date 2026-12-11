@@ -42,7 +42,12 @@ import {
 } from '../../irrigation/api/commandApi';
 import { useLatestTelemetry } from '../../telemetry/hooks/useLatestTelemetry';
 import { ManualDurationPicker } from '../../irrigation/components/ManualDurationPicker';
-import { formatManualDuration, wholeMinutesFor } from '../../irrigation/model/manualDuration';
+import {
+  MANUAL_DEFAULT_ANCHOR_ID,
+  MANUAL_DEFAULT_INPUT_ID,
+  formatManualDuration,
+  wholeMinutesFor,
+} from '../../irrigation/model/manualDuration';
 
 interface OperationalSettingsCardProps {
   device: DeviceModel;
@@ -218,9 +223,14 @@ export function OperationalSettingsCard({
           </div>
 
           {/* v5.73.0 (UX-06): um tempo só para o botão do site e o da caixa, em segundos */}
-          <div className="p-4 rounded-xl bg-sunken/60 border border-line space-y-2" data-testid="manual-duration-default">
+          {/* v5.74.1 (UX-12): âncora do link "mudar em Configurações" da tela inicial */}
+          <div
+            id={MANUAL_DEFAULT_ANCHOR_ID}
+            className="p-4 rounded-xl bg-sunken/60 border border-line space-y-2 scroll-mt-40"
+            data-testid="manual-duration-default"
+          >
             <ManualDurationPicker
-              id="op-manual-duration"
+              id={MANUAL_DEFAULT_INPUT_ID}
               label="Tempo padrão da rega manual"
               valueSeconds={manualSeconds}
               onChange={setManualSeconds}

@@ -90,7 +90,7 @@ export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação 
  * O teste WEB-557 falha se ele passar do total real ou ficar mais de 10% abaixo — assim o
  * número não envelhece em silêncio (a página dizia 270 com 367 testes).
  */
-export const SITE_TESTS_FLOOR = 540;  // v5.74.0: 552 testes (piso honesto, até 10% abaixo)
+export const SITE_TESTS_FLOOR = 540;  // v5.74.1: 555 testes (piso honesto, até 10% abaixo)
 
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },

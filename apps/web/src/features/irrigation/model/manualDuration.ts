@@ -136,3 +136,10 @@ export function manualShortcuts(defaultSeconds: number, isDemoUser: boolean): Ma
   const max = maxManualSeconds(isDemoUser);
   return all.map((s) => ({ seconds: s, label: formatManualDuration(s), isDefault: s === def, allowed: s <= max }));
 }
+
+/**
+ * v5.74.1 (UX-12): âncora do card do tempo padrão em Configurações. O link "mudar em Configurações"
+ * da tela inicial leva até ele, dá o destaque (`revealAnchor`) e põe o foco no controle do tempo.
+ */
+export const MANUAL_DEFAULT_ANCHOR_ID = 'tempo-padrao-rega';
+export const MANUAL_DEFAULT_INPUT_ID = 'op-manual-duration';

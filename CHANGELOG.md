@@ -19,6 +19,12 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.74.1] — 2026-12-11
+
+### Changed
+- The "change in Settings" link on the irrigation card now scrolls straight to the default-duration card,
+  highlights it briefly and focuses its control (no flashing when the system asks for reduced motion).
+
 ## [web 5.74.0 + rules 5.35.0] — 2026-12-11
 
 ### Changed
