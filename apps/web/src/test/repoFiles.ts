@@ -2,7 +2,8 @@
  * Lê arquivos de fora do web-app nos dois layouts do projeto (5.78.1).
  *
  * Privado:  web-app/firestore.rules, web-app/rules-tests/, backend/LambdasFuncs/
- * Público:  cloud/firebase/firestore.rules, cloud/firebase/rules-tests/, cloud/aws/lambdas/
+ * Público:  cloud/firebase/firestore.rules, cloud/firebase/rules-tests/, cloud/aws/lambdas/,
+ *           .github/workflows/web.yml (no privado: public-docs/.github/workflows/web.yml)
  *           (o site fica em apps/web/; ver tools/publish/publish-allowlist.txt, linhas MAP)
  *
  * Tenta o caminho do privado e depois o do público. Se nenhum existir, FALHA com a lista
@@ -18,6 +19,8 @@ const CANDIDATOS = {
   firestoreRules: ['firestore.rules', '../../cloud/firebase/firestore.rules'],
   rulesTests: ['rules-tests/tests/firestore.rules.test.mjs', '../../cloud/firebase/rules-tests/tests/firestore.rules.test.mjs'],
   lambdas: ['../backend/LambdasFuncs', '../../cloud/aws/lambdas'],
+  // 5.81.0 (TA-06): workflow do site do público (no privado fica em public-docs/, exportado para a raiz)
+  webWorkflow: ['../public-docs/.github/workflows/web.yml', '../../.github/workflows/web.yml'],
 } as const;
 
 function primeiroExistente(relativos: readonly string[]): string {
@@ -31,6 +34,7 @@ const ler = (caminho: string) => readFileSync(caminho, 'utf8').replace(/\r\n/g, 
 
 export const readFirestoreRules = () => ler(primeiroExistente(CANDIDATOS.firestoreRules));
 export const readRulesTests = () => ler(primeiroExistente(CANDIDATOS.rulesTests));
+export const readPublicWebWorkflow = () => ler(primeiroExistente(CANDIDATOS.webWorkflow));
 /** `rel` é relativo à pasta das Lambdas, ex.: 'AgroSmart_V5_SendCommand/sendcommand/demo_view.py'. */
 export const readLambdaFile = (rel: string) => ler(resolve(primeiroExistente(CANDIDATOS.lambdas), rel));
 /** Só para o teste da própria função (WEB-5781). */

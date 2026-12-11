@@ -19,6 +19,16 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.81.0] — 2026-12-11
+
+### Added
+- End-to-end test of the guest demo with Playwright (`apps/web/e2e/`, `npm run test:e2e`), on desktop and on a phone
+  viewport: the guest signs in with a pass code, starts the valve for 30 s, the station acknowledgement arrives, the
+  guest stops it; a rejected pass code; guest settings are read-only and hide the place name; the server message is
+  shown when display changes are rate limited (HTTP 429). Firebase is replaced by in-memory fakes and the API by a
+  `.invalid` host answered by the test, and every scenario asserts that no request left the machine.
+- The `Web app` workflow runs the end-to-end test after the production build.
+
 ## [web 5.80.1] — 2026-12-11
 
 ### Changed

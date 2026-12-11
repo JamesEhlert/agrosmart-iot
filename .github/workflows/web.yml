@@ -1,4 +1,5 @@
-# Web app: type check, unit/component tests and the production build (with the bundle-size budget).
+# Web app: type check, unit/component tests, the production build (with the bundle-size budget) and the
+# end-to-end test of the guest demo (Playwright, with fake Firebase and API: never touches production).
 name: Web app
 
 on:
@@ -41,6 +42,12 @@ jobs:
       - name: Production build (tsc -b, Vite, bundle budget)
         run: npm run build 2>&1 | tee "$RUNNER_TEMP/build.txt"
 
+      - name: Browser for the end-to-end test (Chromium)
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end test of the guest demo (Playwright, desktop and phone)
+        run: npx playwright test 2>&1 | tee "$RUNNER_TEMP/e2e.txt"
+
       - name: Job summary
         if: always()
         run: |
@@ -49,5 +56,6 @@ jobs:
             echo '```'
             grep -E 'Test Files|Tests ' "$RUNNER_TEMP/vitest.txt" | sed 's/\x1b\[[0-9;]*m//g' || true
             grep -E '^budget' "$RUNNER_TEMP/build.txt" || true
+            grep -E '[0-9]+ (passed|failed)' "$RUNNER_TEMP/e2e.txt" | sed 's/\x1b\[[0-9;]*m//g' || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
