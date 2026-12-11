@@ -19,6 +19,55 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.14.0] — 2026-12-11
+
+### Fixed
+- Release notes for `fw-v5.32.2`: the tag was pushed before its changelog section existed, so the release
+  workflow refused it ("a tag without a section is not released"). The section below was added afterwards and
+  the release is created by the workflow's backfill mode.
+
+### Changed
+- Firmware releases now follow the same pull-request flow as the web app: the station is updated by signed OTA
+  first, and the firmware tag and this snapshot are published only after the station reports the new version
+  and the published code is byte-for-byte the code of the signed build.
+
+## [fw 5.32.2] — 2026-12-11
+
+Station firmware delivered over the air only (signed OTA), as it will be in the field. It also carries the work
+of 5.32.0 and 5.32.1, two bench builds flashed over USB and never released.
+
+### Changed
+- **Arduino core stays on 2.0.17 for now.** Moving to Arduino ESP32 3.3.12 with its stock precompiled settings
+  (5.32.0) failed on the bench for RAM: the base image is about 25 KB heavier and, with the MQTT/TLS session
+  open, only about 18 KB stayed free (largest block 7.9 KB), so the memory guard rebooted the board. The 3.3.x
+  build keeps compiling in CI for a second phase with a project-tuned ESP-IDF configuration.
+- Kept from that work, valid on both cores: a boot self-test of the OTA signature verifier (a known-good
+  signature must pass and a tampered one must fail), task watchdog set through a core-independent API, SHA-256
+  helpers for Mbed TLS 2.28 and 3.x, a `[CORE]` boot line with the Arduino, ESP-IDF and Mbed TLS versions, and a
+  20 KB largest-free-block floor before the MQTT TLS handshake.
+- **Soil sensor faults tell "out of the soil" from "no signal".** A reading outside 100..4080 is re-read three
+  times within the same packet; a confirmed fault is sent as `sensors.soil_fault_kind` (`high` or `low`), with
+  `sensors.soil_mv`. Logged only on transitions; the OLED shows which case it is; schedules keep being skipped
+  while the fault lasts. 11 dB attenuation is set explicitly on the analog pins.
+- Remote configuration: if a value is saved but cannot be applied in RAM, the previous value is written back;
+  the configuration lock is retried before a lock-free read.
+- **Memory card:** mounted with 3 file slots instead of 5 (about 8 KB of RAM back); `sys.sd_err_ago` reports
+  how long ago the last write error happened, so the web app can show a recovered card as healthy.
+- **Real-time clock:** if the DS3231 does not answer at boot, it is probed again every 60 s and set from NTP
+  once found, without a reboot.
+
+### Verified on the bench (2026-12-11)
+- Signed OTA 5.32.1 → 5.32.2 with the router power-cycled during the download: 9 attempts, each one resuming
+  from the bytes already written (HTTP 206), SHA-256 and ECDSA signature checked, 90 s self-test approved.
+- Commands sent straight to the station's MQTT command topic, without a download URL: the genuinely signed
+  5.31.0 was refused as a downgrade (`ota_downgrade_blocked`) and 5.32.2 with a swapped SHA-256 was refused
+  (`ota_signature_invalid`).
+- RAM with the MQTT session open: about 52 KB free and a 41 KB largest block (5.32.1: about 44 KB and 33 KB).
+
+### Tests
+- Host tests: signature verifier against Mbed TLS 2.28 and 3.6 (29 checks), soil reading (2,310 checks), card
+  queue with the file-slot limit enforced (peak: 1 open file).
+
 ## [web 5.69.0] — 2026-12-10
 
 ### Changed
@@ -69,7 +118,7 @@ production together in 5.45.0 and 5.29.0, and are described here.
   handler storing only the code. All 11 fail on the previous code and pass on the new one.
 - The 82 unit tests and the 201 characterization tests pass.
 
-### Changed (repository tooling, released with these tags; there is no `repo-v1.14.0`)
+### Changed (repository tooling, released with these tags, not with a `repo-v` tag)
 - The release script can publish **several functions that are already deployed in one release**: one tag and
   one deployment manifest per function, in the same order. Each function's code must match the manifest printed
   by the deployment, every changed production file must belong to one of the listed functions, and each tag
