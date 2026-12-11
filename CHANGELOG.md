@@ -19,6 +19,22 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.74.0 + rules 5.35.0] — 2026-12-11
+
+### Changed
+- **Sensor cards** back to two rows of three on desktop. Clicking a card opens a quick 24-hour chart of that
+  sensor (min, average, max); one cached 24 h query (144 points) serves all six cards, loaded only on click.
+- **Station health** is a single card: a larger summary (Wi-Fi, SD card, upload queue, firmware) and one
+  "show all details" toggle that includes the technical details (the separate dialog is gone).
+- **Weather forecast** states it is the forecast for the station's location. The owner can name the place;
+  guests only see "station location (approximate area)". Desktop banner shows the next 3 days.
+- **Manual irrigation shortcuts** (30 s, 1, 5, 10, 15 min) on the home screen apply to that run only; the
+  default and fine-tuning stay in Settings.
+
+### Security
+- Firestore rules 5.35.0: optional `settings.location_label` (string up to 60), owner-only; not copied to the
+  guest projection (emulator tests R55–R56).
+
 ## [web 5.73.0 + rules 5.34.0] — 2026-12-11
 
 ### Changed

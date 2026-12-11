@@ -54,6 +54,8 @@ export function StationLocationCard({ device, disabled = false }: StationLocatio
   const [lonStr, setLonStr] = useState(String(saved.longitude));
   const [timezoneOffset, setTimezoneOffset] = useState(saved.timezoneOffset);
   const [pickedLabel, setPickedLabel] = useState<string | null>(null);
+  // v5.73.0 (UX-10): nome do local mostrado na previsão do tempo (só o titular vê)
+  const [locationLabel, setLocationLabel] = useState(saved.locationLabel);
   const [tzHint, setTzHint] = useState<Hint>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -78,7 +80,8 @@ export function StationLocationCard({ device, disabled = false }: StationLocatio
     setLatStr(String(saved.latitude));
     setLonStr(String(saved.longitude));
     setTimezoneOffset(saved.timezoneOffset);
-  }, [device.id, saved.enableWeatherControl, saved.latitude, saved.longitude, saved.timezoneOffset]);
+    setLocationLabel(saved.locationLabel);
+  }, [device.id, saved.enableWeatherControl, saved.latitude, saved.longitude, saved.timezoneOffset, saved.locationLabel]);
 
   const timezoneOptions = useMemo(() => {
     if (ALL_TIMEZONE_OPTIONS.some((tz) => tz.offset === timezoneOffset)) return ALL_TIMEZONE_OPTIONS;
@@ -131,7 +134,10 @@ export function StationLocationCard({ device, disabled = false }: StationLocatio
     setIsSaving(true);
     try {
       // Um único update: localização, fuso e previsão de chuva entram juntos
-      await updateDeviceOperationalSettings(originDeviceId, result.value);
+      await updateDeviceOperationalSettings(originDeviceId, {
+        ...result.value,
+        locationLabel: locationLabel.trim().slice(0, 60),
+      });
       setTzHint(null);
       setFeedback({
         type: 'success',
@@ -191,6 +197,7 @@ export function StationLocationCard({ device, disabled = false }: StationLocatio
               setLonStr(place.longitude.toFixed(4));
               setEnableWeather(true);
               setPickedLabel(formatPlace(place));
+              setLocationLabel(formatPlace(place).slice(0, 60));
               applySuggestion(place.timeZone, 'cidade');
             }}
           />
@@ -199,6 +206,27 @@ export function StationLocationCard({ device, disabled = false }: StationLocatio
               <span className="font-bold text-ink">{pickedLabel}</span> selecionada. Confira o fuso e clique em salvar.
             </p>
           )}
+        </div>
+
+        {/* v5.73.0 (UX-10): nome do local, que aparece na previsão do tempo */}
+        <div>
+          <label htmlFor="loc-label-input" className="block text-xs font-bold text-ink mb-1.5">
+            Nome do local da estação
+          </label>
+          <input
+            id="loc-label-input"
+            type="text"
+            maxLength={60}
+            disabled={disabled || isSaving}
+            value={locationLabel}
+            onChange={(e) => setLocationLabel(e.target.value)}
+            placeholder="Ex.: Jardim de casa"
+            className="w-full px-4 py-2.5 rounded-xl border border-line text-sm font-bold focus:outline-none focus:border-brand disabled:bg-slate-100"
+            data-testid="location-label-input"
+          />
+          <p className="mt-1 text-xs text-ink-muted">
+            Aparece na previsão do tempo da tela inicial. Só você vê: o Usuário Teste vê apenas "Local da estação".
+          </p>
         </div>
 
         {/* 2. Coordenadas e GPS */}

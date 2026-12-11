@@ -8,6 +8,8 @@
  * PROPÓSITO: Grid responsivo dos 6 sensores ambientais e de solo (paridade visual e
  *            semântica com `sensor_cards.dart` do aplicativo Flutter).
  * CHANGELOG:
+ * - v5.73.0: (UX-08) de volta a 2 linhas de 3 no computador (pedido do titular). Com `onOpenChart`,
+ *            o clique abre o gráfico rápido das últimas 24 h na própria tela (sem trocar de página).
  * - v5.67.0: (SENS-01) com barômetro (BMP280, firmware 5.31.0+) o card de PRESSÃO DO AR,
  *            com a tendência de 3 h, ocupa o lugar da luminosidade. A luminosidade continua
  *            nos gráficos, no histórico e no CSV. Sem barômetro, nada muda.
@@ -50,6 +52,8 @@ interface SensorSummaryGridProps {
   targetSoilMoisture: number;
   /** v5.67.0: tendência de 3 h da pressão (ausente = "em cálculo"). */
   pressureTrend?: PressureTrend;
+  /** v5.73.0 (UX-08): abre o gráfico rápido de 24 h da série (sem isso, o card leva à página de gráficos). */
+  onOpenChart?: (chartKey: string) => void;
 }
 
 interface SensorCardItemProps {
@@ -65,6 +69,7 @@ interface SensorCardItemProps {
   testId?: string;
   /** v5.72.0 (UX-05): série do gráfico que o clique abre (`/charts?serie=`). */
   chartKey?: string;
+  onOpenChart?: (chartKey: string) => void;
 }
 
 function SensorCardItem({
@@ -78,20 +83,16 @@ function SensorCardItem({
   hint,
   testId,
   chartKey,
+  onOpenChart,
 }: SensorCardItemProps) {
   const clampedPct =
     progressPct !== null ? Math.max(0, Math.min(100, progressPct)) : null;
-
-  return (
-    <Link
-      to={chartKey ? `/charts?serie=${chartKey}` : '/charts'}
-      title={hint ? `${hint} · Toque para ver o gráfico` : 'Toque para ver o gráfico'}
-      aria-label={`${label}: ${value}. Ver gráfico`}
-      data-testid={testId}
-      className={`bg-white rounded-2xl border p-3 shadow-sm transition hover:shadow-md hover:border-[#90A4AE] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand flex flex-col justify-between min-w-0 ${
-        isError ? 'border-red-300 bg-red-50/20' : 'border-line'
-      }`}
-    >
+  const cardClass = `text-left w-full bg-white rounded-2xl border p-3 shadow-sm transition hover:shadow-md hover:border-[#90A4AE] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand flex flex-col justify-between min-w-0 ${
+    isError ? 'border-red-300 bg-red-50/20' : 'border-line'
+  }`;
+  const title = hint ? `${hint} · Toque para ver as últimas 24 h` : 'Toque para ver as últimas 24 h';
+  const body = (
+    <>
       <div className="flex items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
           <span className="text-xs font-bold text-ink-muted block truncate">
@@ -137,6 +138,33 @@ function SensorCardItem({
           </p>
         )}
       </div>
+    </>
+  );
+
+  // v5.73.0 (UX-08): gráfico rápido na própria tela; sem o callback, continua levando à página de gráficos.
+  if (onOpenChart && chartKey) {
+    return (
+      <button
+        type="button"
+        onClick={() => onOpenChart(chartKey)}
+        title={title}
+        aria-label={`${label}: ${value}. Ver as últimas 24 horas`}
+        data-testid={testId}
+        className={cardClass}
+      >
+        {body}
+      </button>
+    );
+  }
+  return (
+    <Link
+      to={chartKey ? `/charts?serie=${chartKey}` : '/charts'}
+      title={hint ? `${hint} · Toque para ver o gráfico` : 'Toque para ver o gráfico'}
+      aria-label={`${label}: ${value}. Ver gráfico`}
+      data-testid={testId}
+      className={cardClass}
+    >
+      {body}
     </Link>
   );
 }
@@ -147,6 +175,7 @@ export function SensorSummaryGrid({
   capabilities,
   targetSoilMoisture,
   pressureTrend,
+  onOpenChart,
 }: SensorSummaryGridProps) {
   if (isLoading && !telemetry) {
     return (
@@ -306,10 +335,10 @@ export function SensorSummaryGrid({
           {cards.length}<span className="hidden sm:inline"> sensores monitorados</span><span className="sm:hidden"> sensores</span>
         </span>
       </div>
-      {/* v5.72.0 (UX-05): cards menores; no computador largo, os 6 numa linha (pressão OU luz) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5 sm:gap-3" data-testid="sensor-grid">
+      {/* v5.73.0 (UX-08): 2 linhas de 3 no computador (6 numa linha ficou espalhado na tela larga) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3" data-testid="sensor-grid">
         {cards.map((card, index) => (
-          <SensorCardItem key={index} {...card} />
+          <SensorCardItem key={index} {...card} onOpenChart={onOpenChart} />
         ))}
       </div>
     </div>

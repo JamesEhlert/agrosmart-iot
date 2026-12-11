@@ -103,8 +103,8 @@ describe('UX-03 — saúde da estação compacta', () => {
   it('WEB-572-07 tudo verde: resumo "Tudo certo" com Wi-Fi, cartão e fila; detalhes fechados', () => {
     const html = render(sys());
     expect(html).toContain('Tudo certo');
-    expect(html).toContain('Cartão 3% usado');
-    expect(html).toContain('Fila em dia');
+    expect(html).toContain('3% usado'); // v5.73.0: em quadros (Wi-Fi, Cartão, Fila de envio, Firmware)
+    expect(html).toContain('em dia');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toMatch(/<div id="[^"]+" hidden=""/);
     expect(html).not.toContain('data-testid="health-attention"');
@@ -117,16 +117,17 @@ describe('UX-03 — saúde da estação compacta', () => {
     expect(html).toContain('Cartão MicroSD indisponível'); // o alerta de hardware já fala do cartão (sem repetir)
   });
 
-  it('WEB-572-09 inspeção técnica continua a um clique, dentro dos detalhes', () => {
+  it('WEB-572-09 detalhes técnicos dentro do próprio card (v5.73.0: sem janela à parte)', () => {
     const card = src('features/telemetry/components/StationHealthCard.tsx');
-    expect(card).toContain('Detalhes técnicos (memória, tarefas e conexão)');
+    expect(card).toContain('<StationTechDetails');
+    expect(card).not.toContain('FreeRtosInspectModal');
     expect(card).not.toContain('Inspecionar RAM & FreeRTOS');
     expect(card).toContain('aria-controls={detailsId}');
   });
 });
 
 describe('UX-04/05/07 — Monitor mais enxuto', () => {
-  it('WEB-572-10 cards de sensor: cada um abre o gráfico da sua série; 6 numa linha no computador', () => {
+  it('WEB-572-10 cards de sensor: sem gráfico rápido, cada um leva à página de gráficos da sua série', () => {
     const html = renderToStaticMarkup(
       createElement(MemoryRouter, null, createElement(SensorSummaryGrid, {
         telemetry: item(sys()), isLoading: false, capabilities: ['air', 'soil', 'rain', 'uv'], targetSoilMoisture: 60,
@@ -134,7 +135,7 @@ describe('UX-04/05/07 — Monitor mais enxuto', () => {
     );
     expect(html).toContain('href="/charts?serie=soil"');
     expect(html).toContain('href="/charts?serie=temp"');
-    expect(html).toContain('xl:grid-cols-6');
+    expect(html).not.toContain('xl:grid-cols-6'); // v5.73.0: 2 linhas de 3
   });
 
   it('WEB-572-11 gráficos: série da URL só vale se existir na lista (nada de texto livre)', () => {

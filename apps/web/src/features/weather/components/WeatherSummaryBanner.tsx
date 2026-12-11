@@ -8,6 +8,8 @@
  * PROPÓSITO: Banner executivo de clima atual com gradiente verde institucional
  *            (`#2E7D32` -> `#1B5E20`) e abertura do modal de 7 dias.
  * CHANGELOG:
+ * - v5.73.0: (UX-10) diz de onde é a previsão ("Previsão do local da estação" + nome que só o
+ *            titular vê) e mostra os próximos 3 dias no computador (menos estático).
  * - v5.25.0: [Auditoria 04 - CL-1/CL-2]
  *            1. Exibe estado explícito de falha com botão de nova tentativa quando a
  *               Open-Meteo estiver indisponível;
@@ -20,6 +22,8 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Droplets, ChevronRight, MapPin, AlertCircle, RefreshCw } from 'lucide-react';
 import { DeviceModel } from '../../devices/model/device.types';
+import { useAuth } from '../../auth/hooks/useAuth';
+import { stationPlaceLabel } from '../model/stationPlace';
 import { fetchOpenMeteoForecast } from '../api/weatherApi';
 import { getWmoWeatherInfo } from '../model/weather.types';
 import { renderWmoIcon, WeatherForecastModal } from './WeatherForecastModal';
@@ -28,9 +32,18 @@ interface WeatherSummaryBannerProps {
   device: DeviceModel;
 }
 
+/** "Sáb", "Dom"… a partir de AAAA-MM-DD (data do calendário, sem fuso). */
+function shortWeekday(dateIso: string): string {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const w = new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+
 export function WeatherSummaryBanner({ device }: WeatherSummaryBannerProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const { latitude, longitude, deviceName, enableWeatherControl } = device.settings;
+  const { isDemoUser } = useAuth();
+  const { latitude, longitude, enableWeatherControl, locationLabel } = device.settings;
+  const place = stationPlaceLabel(locationLabel, isDemoUser);
   const hasGps = latitude !== 0 || longitude !== 0;
 
   const {
@@ -102,15 +115,21 @@ export function WeatherSummaryBanner({ device }: WeatherSummaryBannerProps) {
         onClick={() => setIsModalOpen(true)}
         role="button"
         tabIndex={0}
-        aria-label="Abrir previsão meteorológica de 7 dias"
+        aria-label={`Abrir a previsão de 7 dias do local da estação (${place})`}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             setIsModalOpen(true);
           }
         }}
-        className="rounded-2xl bg-gradient-to-br from-brand to-brand-strong text-white p-4 sm:p-5 lg:py-3 shadow-md hover:shadow-lg transition cursor-pointer flex items-center justify-between gap-3 sm:gap-4"
+        className="rounded-2xl bg-gradient-to-br from-brand to-brand-strong text-white p-4 sm:p-5 lg:py-3 shadow-md hover:shadow-lg transition cursor-pointer"
       >
+        {/* v5.73.0 (UX-10): de onde é a previsão (o local da estação, não o de quem vê) */}
+        <p className="flex items-center gap-1.5 text-[11px] font-semibold text-white/85 mb-2 min-w-0" data-testid="weather-place">
+          <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">Previsão do local da estação · {place}</span>
+        </p>
+        <div className="flex items-center justify-between gap-3 sm:gap-4">
         <div className="flex items-center gap-3 sm:gap-5 min-w-0">
           <div className="flex flex-col items-center justify-center w-14 sm:w-16 text-center shrink-0">
             {renderWmoIcon(info.kind, 'w-9 h-9')}
@@ -130,26 +149,42 @@ export function WeatherSummaryBanner({ device }: WeatherSummaryBannerProps) {
             <div className="flex flex-wrap items-center gap-1.5">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/20 text-xs font-semibold">
                 <Droplets className="w-3.5 h-3.5 text-sky-300" />
-                <span>Chuva máx. hoje: {forecast.todayRainProb}%</span>
+                <span>Chuva hoje: {forecast.todayRainProb}%</span>
               </div>
               <span className="text-xs font-medium text-emerald-100/90">
-                • {enableWeatherControl ? 'Bloqueio 3h Ativo' : 'Bloqueio 3h Desativado'}
+                • {enableWeatherControl ? 'Rega pausa com chuva prevista' : 'Rega não olha a previsão'}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center gap-1 text-xs font-bold text-white/85">
-          <span>Previsão 7 dias</span>
+        {/* v5.73.0 (UX-10): próximos 3 dias no computador */}
+        <div className="hidden lg:flex items-center gap-2" data-testid="weather-next-days">
+          {forecast.daily.slice(1, 4).map((d) => {
+            const di = getWmoWeatherInfo(d.weatherCode);
+            return (
+              <div key={d.dateStr} className="w-16 rounded-xl bg-black/15 px-2 py-1.5 text-center">
+                <span className="block text-[11px] font-bold text-white/85">{shortWeekday(d.dateStr)}</span>
+                <span className="flex justify-center my-0.5" aria-hidden="true">{renderWmoIcon(di.kind, 'w-5 h-5')}</span>
+                <span className="block text-[11px] font-bold">{d.maxTemp}° <span className="text-white/70 font-medium">{d.minTemp}°</span></span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="hidden sm:flex items-center gap-1 text-xs font-bold text-white/85 shrink-0">
+          <span>7 dias</span>
           <ChevronRight className="w-4 h-4" />
         </div>
         <ChevronRight className="sm:hidden w-5 h-5 text-white/85 shrink-0" aria-hidden="true" />
+        </div>
       </div>
 
       <WeatherForecastModal
         isOpen={isModalOpen}
         forecast={forecast}
-        deviceName={deviceName}
+        placeLabel={place}
+        enableWeatherControl={enableWeatherControl}
         onClose={() => setIsModalOpen(false)}
       />
     </>

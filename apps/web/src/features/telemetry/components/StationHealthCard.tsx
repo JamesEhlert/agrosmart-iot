@@ -17,6 +17,9 @@
  * - v5.62.0: (SD-3a) bloco "Cartão de memória" (uso, histórico, fila, gravações
  *            corrigidas) e (WEB-51) linha "Autodiagnóstico" (I²C, reinícios em série, campos
  *            omitidos). Só leitura da telemetria; aparece quando o firmware envia os campos.
+ * - v5.73.0: (UX-09) um card só (pedido do titular): resumo maior com 4 sinais (Wi-Fi, cartão,
+ *            fila de envio e firmware) e "Ver todos os detalhes" abre tudo, inclusive os detalhes
+ *            técnicos que antes ficavam numa janela à parte (`StationTechDetails`).
  * - v5.25.0: [Auditoria 02]
  *            1. Corrigida cor da fila SD (WAL) e do RSSI quando os campos são `null`
  *               (exibe tom neutro em vez de verde "Sincronizado" ou vermelho de erro);
@@ -28,26 +31,19 @@ import { useId, useState } from 'react';
 import {
   Cpu,
   Wifi,
-  Clock,
   HardDrive,
-  RotateCcw,
   ShieldCheck,
   AlertTriangle,
-  Search,
   Monitor,
   Activity,
   ChevronDown,
+  UploadCloud,
 } from 'lucide-react';
 import { StationProtections, TelemetryModel } from '../model/telemetry.types';
 import { describeLocalControlsSummary, readingAgeS } from '../model/localControls';
 import { describeRecovery, describeStorage, HealthTone } from '../model/stationStorage';
-import {
-  classifyRssiQuality,
-  formatPendingBytes,
-  formatResetReason,
-  formatUptime,
-} from '../../../shared/lib/formatters';
-import { FreeRtosInspectModal } from './FreeRtosInspectModal';
+import { classifyRssiQuality, formatPendingBytes } from '../../../shared/lib/formatters';
+import { StationTechDetails } from './StationTechDetails';
 import { InfoTip } from '../../../shared/ui/InfoTip';
 import { formatAge } from '../../../shared/lib/relativeTime';
 
@@ -98,7 +94,6 @@ export function StationHealthCard({
   telemetry,
   timezoneOffset,
 }: StationHealthCardProps) {
-  const [isInspectOpen, setIsInspectOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
 
@@ -106,7 +101,6 @@ export function StationHealthCard({
 
   const rssiInfo = classifyRssiQuality(telemetry.rssi);
   const isHealthy = !telemetry.hasHardwareFault && telemetry.hardwareAlerts.length === 0;
-  const partSuffix = telemetry.part ? ` (${telemetry.part})` : ' (partição n/d)';
 
   const rssiBadgeClass =
     rssiInfo.tone === 'success'
@@ -171,53 +165,64 @@ export function StationHealthCard({
       </div>
 
       <div className="bg-surface rounded-2xl border border-line shadow-sm" data-testid="health-card">
-        {/* v5.72.0 (UX-03): resumo sempre visível; o clique abre os detalhes */}
-        <button
-          type="button"
-          data-testid="health-summary"
-          aria-expanded={expanded}
-          aria-controls={detailsId}
-          onClick={() => setExpanded((v) => !v)}
-          className="w-full p-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-left rounded-2xl hover:bg-sunken/40 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-        >
-          <span className={`inline-flex items-center gap-2 text-sm font-extrabold ${allGood ? 'text-brand' : 'text-warning'}`}>
-            {allGood ? <ShieldCheck className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
-            {allGood ? 'Tudo certo' : `Atenção: ${attention.length} ${attention.length === 1 ? 'ponto' : 'pontos'}`}
-          </span>
-          <span className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-ink-muted">
-            <span className="inline-flex items-center gap-1 rounded-lg bg-sunken/70 px-2 py-0.5">
-              <Wifi className="w-3.5 h-3.5" aria-hidden="true" /> Wi-Fi {rssiInfo.label.toLowerCase()}
+        {/* v5.73.0 (UX-09): resumo maior, sempre visível; "Ver todos os detalhes" abre o resto */}
+        <div className="p-4 space-y-3" data-testid="health-summary">
+          <div className="flex items-center justify-between gap-3">
+            <span className={`inline-flex items-center gap-2 text-sm font-extrabold ${allGood ? 'text-brand' : 'text-warning'}`}>
+              {allGood ? <ShieldCheck className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+              {allGood ? 'Tudo certo' : `Atenção: ${attention.length} ${attention.length === 1 ? 'ponto' : 'pontos'}`}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-lg bg-sunken/70 px-2 py-0.5">
-              <HardDrive className="w-3.5 h-3.5" aria-hidden="true" /> Cartão {sdText}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-lg bg-sunken/70 px-2 py-0.5">
-              Fila {queueText}
-            </span>
-          </span>
-          <span className="ml-auto inline-flex items-center gap-0.5 text-xs font-bold text-ink-muted">
-            {expanded ? 'Menos' : 'Detalhes'}
-            <ChevronDown className={`w-4 h-4 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
-          </span>
-        </button>
-
-        {!allGood && !expanded && (
-          <ul data-testid="health-attention" className="px-4 pb-4 -mt-1 space-y-0.5 text-xs text-warning font-semibold">
-            {attention.map((a, idx) => (
-              <li key={idx}>• {a}</li>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {[
+              { icon: <Wifi className="w-4 h-4" />, k: 'Wi-Fi', v: rssiInfo.label, sub: telemetry.rssi !== null ? `${telemetry.rssi} dBm` : 'sem sinal', cls: rssiBadgeClass, tip: 'rssi' as const },
+              { icon: <HardDrive className="w-4 h-4" />, k: 'Cartão', v: sdText, sub: telemetry.sdOk ? 'gravando leituras' : 'sem gravação local', cls: walBadgeClass, tip: 'cartaoMemoria' as const },
+              { icon: <UploadCloud className="w-4 h-4" />, k: 'Fila de envio', v: queueText, sub: 'leituras esperando a nuvem', cls: walBadgeClass, tip: 'wal' as const },
+              { icon: <Cpu className="w-4 h-4" />, k: 'Firmware', v: telemetry.fw ? `v${telemetry.fw}` : '--', sub: telemetry.part ?? 'partição n/d', cls: 'bg-brand/10 text-brand', tip: 'firmware' as const },
+            ].map((t) => (
+              <div key={t.k} className="p-2.5 rounded-xl bg-sunken/60 border border-line flex items-center gap-2.5 min-w-0">
+                <div className={`p-1.5 rounded-lg shrink-0 ${t.cls}`} aria-hidden="true">{t.icon}</div>
+                <div className="min-w-0">
+                  <span className="text-[11px] font-medium text-ink-muted flex items-center gap-1">
+                    {t.k} <InfoTip k={t.tip} align="left" />
+                  </span>
+                  <span className="text-sm font-bold text-ink block truncate">{t.v}</span>
+                  <span className="text-[11px] text-ink-muted block truncate">{t.sub}</span>
+                </div>
+              </div>
             ))}
-          </ul>
-        )}
+          </div>
+
+          {!allGood && !expanded && (
+            <ul data-testid="health-attention" className="space-y-0.5 text-xs text-warning font-semibold">
+              {attention.map((a, idx) => (
+                <li key={idx}>• {a}</li>
+              ))}
+            </ul>
+          )}
+
+          <button
+            type="button"
+            data-testid="health-toggle"
+            aria-expanded={expanded}
+            aria-controls={detailsId}
+            onClick={() => setExpanded((v) => !v)}
+            className="w-full inline-flex items-center justify-center gap-1 rounded-xl border border-line px-3 py-2 text-xs font-bold text-ink-soft hover:bg-sunken transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          >
+            {expanded ? 'Ocultar detalhes' : 'Ver todos os detalhes'}
+            <ChevronDown className={`w-4 h-4 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+          </button>
+        </div>
 
         <div id={detailsId} hidden={!expanded} className="px-5 pb-5">
         {/* Banner de Integridade Física dos Periféricos */}
         {isHealthy ? (
-          <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5 text-xs font-semibold text-brand">
+          <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5 text-xs font-semibold text-brand">
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span>Cartão, relógio e sensores respondendo</span>
           </div>
         ) : (
-          <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-danger space-y-1.5">
+          <div className="mb-3 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-danger space-y-1.5">
             <div className="flex items-center gap-2 font-bold">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>Alerta de hardware na estação</span>
@@ -229,78 +234,6 @@ export function StationHealthCard({
             </ul>
           </div>
         )}
-
-        {/* Grid de Métricas do Bloco SYS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="p-3 rounded-xl bg-sunken/60 border border-line flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-brand/10 text-brand">
-              <Cpu className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-medium text-ink-muted block">
-                Firmware (Partição) <InfoTip k="firmware" align="left" />
-              </span>
-              <span className="text-sm font-bold text-ink truncate block">
-                {telemetry.fw ? `v${telemetry.fw}${partSuffix}` : 'Não informado'}
-              </span>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-sunken/60 border border-line flex items-center gap-3">
-            <div className={`p-2 rounded-lg ${rssiBadgeClass}`}>
-              <Wifi className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-medium text-ink-muted block">
-                Wi-Fi ({rssiInfo.label}) <InfoTip k="rssi" align="left" />
-              </span>
-              <span className="text-sm font-bold text-ink truncate block">
-                {telemetry.rssi !== null ? `${telemetry.rssi} dBm` : '--'}
-              </span>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-sunken/60 border border-line flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-blue-100 text-info">
-              <Clock className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-medium text-ink-muted block">
-                Tempo ativo <InfoTip k="uptime" align="left" />
-              </span>
-              <span className="text-sm font-bold text-ink truncate block">
-                {formatUptime(telemetry.uptimeSeconds)}
-              </span>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-sunken/60 border border-line flex items-center gap-3">
-            <div className={`p-2 rounded-lg ${walBadgeClass}`}>
-              <HardDrive className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-medium text-ink-muted block">
-                Fila no cartão SD <InfoTip k="wal" align="left" />
-              </span>
-              <span className="text-sm font-bold text-ink truncate block">
-                {!telemetry.sdOk
-                  ? 'ERRO NO CARTÃO SD'
-                  : formatPendingBytes(telemetry.pendingBytes)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Linha Inferior: Contagem de Boots e Reset */}
-        <div className="mt-3 p-3 rounded-xl bg-sunken/60 border border-line flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <RotateCcw className="w-4 h-4 text-ink-muted shrink-0" />
-            <span className="text-xs font-medium text-ink-muted">Reinícios / último motivo <InfoTip k="boot" align="left" /></span>
-          </div>
-          <span className="text-xs font-bold text-ink truncate">
-            #{telemetry.bootCount ?? '--'} • {formatResetReason(telemetry.resetReason)}
-          </span>
-        </div>
 
         {/* AGRO_E1: Proteções da estação (firmware 5.26.0+) */}
         {protectionInfo && (
@@ -386,23 +319,9 @@ export function StationHealthCard({
           );
         })()}
 
-        <button
-          type="button"
-          onClick={() => setIsInspectOpen(true)}
-          className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:text-brand-strong transition"
-        >
-          <Search className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Detalhes técnicos (memória, tarefas e conexão)</span>
-        </button>
+        <StationTechDetails telemetry={telemetry} timezoneOffset={timezoneOffset} />
         </div>
       </div>
-
-      <FreeRtosInspectModal
-        isOpen={isInspectOpen}
-        telemetry={telemetry}
-        timezoneOffset={timezoneOffset}
-        onClose={() => setIsInspectOpen(false)}
-      />
     </div>
   );
 }

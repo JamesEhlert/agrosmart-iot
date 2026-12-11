@@ -202,6 +202,10 @@ export async function updateDeviceOperationalSettings(
     updatePayload['settings.enable_weather_control'] =
       newSettings.enableWeatherControl;
   }
+  // v5.73.0 (UX-10): nome do local (regra: texto até 60; '' limpa)
+  if (newSettings.locationLabel !== undefined) {
+    updatePayload['settings.location_label'] = newSettings.locationLabel.trim().slice(0, 60);
+  }
   if (newSettings.latitude !== undefined) {
     updatePayload['settings.latitude'] = newSettings.latitude;
   }

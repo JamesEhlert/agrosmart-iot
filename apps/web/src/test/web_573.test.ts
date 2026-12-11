@@ -128,7 +128,7 @@ describe('WEB-573: duração manual em segundos (UX-06)', () => {
 
   it('WEB-573-11: válvula manda a escolha da vez em segundos, sem gravar o padrão', () => {
     const card = src('features/irrigation/components/ValveControlCard.tsx');
-    expect(card).toContain('ManualDurationPicker');
+    expect(card).toContain('manualShortcuts('); // v5.74.0: atalhos no lugar do seletor deslizante
     expect(card).toContain('triggerValveToggle(selectedSeconds)');
     expect(card).not.toContain('quickOptions');
     const hook = src('features/irrigation/hooks/useValveControl.ts');
@@ -158,3 +158,4 @@ describe('WEB-573: duração manual em segundos (UX-06)', () => {
     expect(cfg.firestore?.rules).toBe('firestore.rules');
   });
 });
+

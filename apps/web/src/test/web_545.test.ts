@@ -48,11 +48,10 @@ describe('5.45.0 — movimento e janelas', () => {
     expect(d).toMatch(/\}, \[open\]\);/);
     expect(d).toContain('eyebrow');
   });
-  it('WEB-545-05 cinco janelas migradas para o Dialog (sem fundo/esc próprios)', () => {
+  it('WEB-545-05 janelas migradas para o Dialog (sem fundo/esc próprios)', () => {
     for (const f of [
       'src/features/events/components/EventAuditModal.tsx',
       'src/features/weather/components/WeatherForecastModal.tsx',
-      'src/features/telemetry/components/FreeRtosInspectModal.tsx',
       'src/features/devices/components/DeviceSelectorModal.tsx',
       'src/features/devices/components/LinkDeviceModal.tsx',
     ]) {

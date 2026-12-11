@@ -2,8 +2,13 @@
 // ARQUIVO: firestore.rules (Cloud Firestore Security Rules)
 // PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 // RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3D — Verificacao final de robustez)
-// ULTIMA ATUALIZACAO: 2026-12-11T04:00:00Z (UTC)
-// VERSAO: v5.34.0 (duracao da rega manual em segundos: settings.manual_valve_duration_s)
+// ULTIMA ATUALIZACAO: 2026-12-11T04:30:00Z (UTC)
+// VERSAO: v5.35.0 (nome do local da estacao: settings.location_label)
+// =====================================================================================
+// CHANGELOG v5.35.0 (web 5.74.0 — UX-10):
+// - DEVICES/settings: campo OPCIONAL `location_label` (texto ate 60), nome do local da estacao
+//   mostrado na previsao do tempo; so o titular le e grava (a `demo_view` do convidado nao o
+//   copia) (R55-R56). Nada mais muda.
 // =====================================================================================
 // CHANGELOG v5.34.0 (web 5.73.0 — UX-06):
 // - DEVICES/settings: campo OPCIONAL `manual_valve_duration_s` (inteiro 10..900), gravado so pelo
@@ -131,6 +136,9 @@ service cloud.firestore {
         && (!('manual_valve_duration' in s) || (s.manual_valve_duration is int && s.manual_valve_duration >= 1 && s.manual_valve_duration <= 15))
         // web 5.73.0 (UX-06): tempo padrão da rega manual em segundos (mesma faixa da SendCommand e do firmware)
         && (!('manual_valve_duration_s' in s) || (s.manual_valve_duration_s is int && s.manual_valve_duration_s >= 10 && s.manual_valve_duration_s <= 900))
+        // web 5.74.0 (UX-10): nome do local da estação para a previsão do tempo (só o titular le e grava;
+        // a projecao do convidado `demo_view` nao copia este campo)
+        && (!('location_label' in s) || (s.location_label is string && s.location_label.size() <= 60))
         && (!('timezone_offset' in s) || (s.timezone_offset is int && s.timezone_offset >= -12 && s.timezone_offset <= 14))
         && (!('enable_weather_control' in s) || s.enable_weather_control is bool)
         && (!('latitude' in s) || (s.latitude is number && s.latitude >= -90 && s.latitude <= 90))
@@ -149,6 +157,7 @@ service cloud.firestore {
           'target_soil_moisture',
           'manual_valve_duration',
           'manual_valve_duration_s',
+          'location_label',
           'timezone_offset',
           'enable_weather_control',
           'latitude',
@@ -169,6 +178,7 @@ service cloud.firestore {
             'target_soil_moisture',
             'manual_valve_duration',
             'manual_valve_duration_s',
+            'location_label',
             'timezone_offset',
             'enable_weather_control',
             'latitude',

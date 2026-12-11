@@ -8,6 +8,8 @@
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
+ * - v5.73.0: (UX-08) o clique num card de sensor abre o gráfico rápido das últimas 24 h
+ *            (janela carregada sob demanda: o ECharts só baixa quando alguém abre).
  * - v5.72.0: (UX-07) cabeçalho sem jargão ("Online"); tela sem dados e erro da API sem nomes
  *            internos (tabela da AWS) nem a mensagem bruta do erro (SEC-UI-01, visível ao convidado).
  * - v5.51.0: cartão "Agora na estação" no topo (está tudo bem? + válvula, solo, próxima
@@ -20,7 +22,7 @@
  * =====================================================================================
  */
 
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   CloudOff,
   LayoutDashboard,
@@ -43,6 +45,9 @@ import {
 } from '../shared/lib/formatters';
 import { Button, PageHeader } from '../shared/ui';
 
+// v5.73.0 (UX-08): fora do pacote inicial (traz o ECharts).
+const SensorQuickChartDialog = lazy(() => import('../features/telemetry/components/SensorQuickChartDialog'));
+
 /** v5.42.0 (WEB-23): espera após LIGAR/DESLIGAR antes de buscar a leitura nova (estação mede em +2 s). */
 export const TELEMETRY_REFRESH_AFTER_VALVE_MS = 3500;
 
@@ -59,9 +64,12 @@ export function MonitorPage() {
   const pressureTrend = usePressureTrend(selectedDevice?.id ?? null, telemetry);
 
   const refreshTimerRef = useRef<number | null>(null);
+  const [quickChartKey, setQuickChartKey] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
+      // v5.73.0: trocar de estação fecha o gráfico rápido (nunca mostra a série de outra estação)
+      setQuickChartKey(null);
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
       }
@@ -178,8 +186,19 @@ export function MonitorPage() {
             capabilities={selectedDevice.settings.capabilities}
             targetSoilMoisture={selectedDevice.settings.targetMoisture}
             pressureTrend={pressureTrend}
+            onOpenChart={setQuickChartKey}
           />
         </div>
+      )}
+      {quickChartKey && (
+        <Suspense fallback={null}>
+          <SensorQuickChartDialog
+            deviceId={selectedDevice.id}
+            seriesKey={quickChartKey}
+            timezoneOffset={tzOffset}
+            onClose={() => setQuickChartKey(null)}
+          />
+        </Suspense>
       )}
 
       {/* 4. Seção Inferior em Duas Colunas no Desktop: Controle de Válvula + Saúde FreeRTOS */}

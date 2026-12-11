@@ -113,3 +113,26 @@ export function resolveManualValveSeconds(
 ): number {
   return snapManualSeconds(overrideSeconds ?? defaultSeconds, isDemoUser);
 }
+
+/**
+ * v5.74.0 (UX-11): atalhos da tela inicial (pedido do titular): 30 s, 1, 5, 10 e 15 min. Valem só
+ * para aquela rega; o tempo padrão (ajuste fino) fica em Configurações. Se o padrão não for um dos
+ * atalhos, ele entra na lista, em ordem. Para o convidado, os acima do teto aparecem desabilitados.
+ */
+export const MANUAL_SHORTCUT_SECONDS: readonly number[] = [30, 60, 300, 600, 900];
+
+export interface ManualShortcut {
+  seconds: number;
+  label: string;
+  isDefault: boolean;
+  allowed: boolean;
+}
+
+export function manualShortcuts(defaultSeconds: number, isDemoUser: boolean): ManualShortcut[] {
+  const def = snapManualSeconds(defaultSeconds, false);
+  const all = MANUAL_SHORTCUT_SECONDS.includes(def)
+    ? [...MANUAL_SHORTCUT_SECONDS]
+    : [...MANUAL_SHORTCUT_SECONDS, def].sort((a, b) => a - b);
+  const max = maxManualSeconds(isDemoUser);
+  return all.map((s) => ({ seconds: s, label: formatManualDuration(s), isDefault: s === def, allowed: s <= max }));
+}

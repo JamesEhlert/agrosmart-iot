@@ -65,7 +65,7 @@ describe('WEB-550 localização da estação e fuso', () => {
 
   it('WEB-550-05 um só cartão grava localização, fuso e previsão juntos; Demo só leitura', () => {
     const card = src('features/station-settings/components/StationLocationCard.tsx');
-    expect(card).toContain('updateDeviceOperationalSettings(originDeviceId, result.value)');
+    expect(card).toMatch(/updateDeviceOperationalSettings\(originDeviceId, \{\s*\.\.\.result\.value,/); // v5.73.0: + nome do local
     expect(card).toContain('Localização da estação');
     expect(card).toContain('Salvar localização');
     expect(card).toContain('não acompanha horário de verão');
@@ -97,7 +97,7 @@ describe('WEB-550 localização da estação e fuso', () => {
       'features/telemetry/model/readingsQuery.ts',
       'features/telemetry/components/TelemetryChartCard.tsx',
       'features/telemetry/components/TelemetryReadingsTable.tsx',
-      'features/telemetry/components/FreeRtosInspectModal.tsx',
+      'features/telemetry/components/StationTechDetails.tsx',
       'features/events/components/OperationTimeline.tsx',
       'features/events/components/EventAuditModal.tsx',
       'features/events/components/EventsTimeline.tsx',

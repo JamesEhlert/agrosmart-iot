@@ -43,8 +43,8 @@ import {
 import { useAuth } from '../../auth/hooks/useAuth';
 import { DeviceModel } from '../../devices/model/device.types';
 import { useValveControl } from '../hooks/useValveControl';
-import { formatManualDuration, maxManualSeconds, resolveManualValveSeconds } from '../model/manualDuration';
-import { ManualDurationPicker } from './ManualDurationPicker';
+import { Link } from 'react-router-dom';
+import { formatManualDuration, manualShortcuts, maxManualSeconds, resolveManualValveSeconds } from '../model/manualDuration';
 import {
   LastConfirmation,
   ValveButtonIcon,
@@ -137,6 +137,7 @@ export function ValveControlCard({
   // v5.70.0: enquanto a pergunta "Regar mesmo assim?" está aberta, outro clique não abre uma segunda
   const askingRef = useRef(false);
 
+  const defaultSeconds = resolveManualValveSeconds(undefined, device.settings.manualDurationS, isDemoUser);
   useEffect(() => {
     setSelectedSeconds(resolveManualValveSeconds(undefined, device.settings.manualDurationS, isDemoUser));
   }, [device.id, device.settings.manualDurationS, isDemoUser]);
@@ -167,6 +168,12 @@ export function ValveControlCard({
   const otaActive = isOtaEffectivelyActive(device.otaStatus, Date.now());
   const isLockedBySchedule = isValveOpen && device.state.valveOrigin === 'schedule';
   const selectorInactive = isValveOpen || isValvePending;
+  // v5.74.0 (UX-11): o atalho vale só para aquela rega; quando a válvula volta a fechar, volta o padrão
+  const wasInactiveRef = useRef(selectorInactive);
+  useEffect(() => {
+    if (wasInactiveRef.current && !selectorInactive) setSelectedSeconds(defaultSeconds);
+    wasInactiveRef.current = selectorInactive;
+  }, [selectorInactive, defaultSeconds]);
 
   const view = resolveValveButtonView({
     isBusy,
@@ -277,26 +284,45 @@ export function ValveControlCard({
       </div>
 
       <div className="bg-surface rounded-2xl border border-line p-5 shadow-sm space-y-3">
-        {/* Seletor de duração: sempre visível (o card não muda de tamanho). v5.73.0: em segundos. */}
+        {/* v5.74.0 (UX-11): atalhos pequenos só para esta rega; o ajuste fino fica em Configurações */}
         <div
-          className={`bg-[#EEF2F5]/70 p-3 rounded-xl border border-[#E0E6ED] transition-opacity duration-300 ${
-            selectorInactive ? 'opacity-50' : ''
-          }`}
+          className={`transition-opacity duration-300 ${selectorInactive ? 'opacity-50' : ''}`}
+          data-testid="valve-shortcuts"
         >
-          <ManualDurationPicker
-            id="valve-duration"
-            label="Tempo desta rega"
-            valueSeconds={selectedSeconds}
-            onChange={setSelectedSeconds}
-            isDemoUser={isDemoUser}
-            disabled={isBusy || selectorInactive || cooldownSec > 0}
-          />
-        </div>
-        {isDemoUser && (
-          <p className="text-xs font-medium px-1 text-ink-muted">
-            Limite do Usuário Teste: {formatManualDuration(maxManualSeconds(true))} por acionamento
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Tempo desta rega">
+            {manualShortcuts(defaultSeconds, isDemoUser).map((o) => {
+              const active = selectedSeconds === o.seconds;
+              return (
+                <button
+                  key={o.seconds}
+                  type="button"
+                  disabled={!o.allowed || isBusy || selectorInactive || cooldownSec > 0}
+                  aria-pressed={active}
+                  title={o.allowed ? (o.isDefault ? 'Tempo padrão (Configurações)' : 'Só para esta rega') : 'Acima do limite do Usuário Teste'}
+                  onClick={() => setSelectedSeconds(o.seconds)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    active
+                      ? 'bg-[#1976D2] text-white shadow-sm'
+                      : 'bg-surface text-ink-muted border border-line enabled:hover:text-ink'
+                  }`}
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-1.5 px-0.5 text-xs text-ink-muted">
+            Padrão: <strong className="text-ink">{formatManualDuration(defaultSeconds)}</strong>
+            {isDemoUser ? (
+              <> · limite do Usuário Teste: {formatManualDuration(maxManualSeconds(true))} por rega</>
+            ) : (
+              <>
+                {' · '}
+                <Link to="/settings" className="font-bold text-brand hover:text-brand-strong">mudar em Configurações</Link>
+              </>
+            )}
           </p>
-        )}
+        </div>
         {/* Botão principal: a cor e o rótulo SÃO o estado. Altura fixa. */}
         <button
           type="button"

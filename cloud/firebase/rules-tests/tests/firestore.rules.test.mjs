@@ -162,3 +162,15 @@ test('R54 [NOVO web 5.73] Demo e intruso NAO gravam o tempo padrao', async () =>
   await assertFails(updateDoc(doc(demo(), p()), { 'settings.manual_valve_duration_s': 30 }));
   await assertFails(updateDoc(doc(intruder(), p()), { 'settings.manual_valve_duration_s': 30 }));
 });
+
+// ---------- web 5.73.0 (UX-10): nome do local da estacao (previsao do tempo) ----------
+test('R55 [NOVO web 5.73] titular grava o nome do local (texto ate 60) e pode limpar', async () => {
+  await assertSucceeds(updateDoc(doc(owner(), p()), { 'settings.location_label': 'Cidade Exemplo, RS' }));
+  await assertSucceeds(updateDoc(doc(owner(), p()), { 'settings.location_label': '' }));
+  await assertFails(updateDoc(doc(owner(), p()), { 'settings.location_label': 'x'.repeat(61) }));
+  await assertFails(updateDoc(doc(owner(), p()), { 'settings.location_label': 42 }));
+});
+test('R56 [NOVO web 5.73] Demo e intruso NAO gravam o nome do local', async () => {
+  await assertFails(updateDoc(doc(demo(), p()), { 'settings.location_label': 'Outro lugar' }));
+  await assertFails(updateDoc(doc(intruder(), p()), { 'settings.location_label': 'Outro lugar' }));
+});

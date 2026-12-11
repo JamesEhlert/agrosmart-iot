@@ -47,6 +47,7 @@ export const deviceSettingsFormSchema = z
     targetMoisture: z.number().min(0).max(100),
     manualDuration: z.number().int().min(1).max(15),
     manualDurationS: z.number().int().min(10).max(900).optional(),
+    locationLabel: z.string().trim().max(60).optional(),
     timezoneOffset: z.number().int().min(-12).max(14),
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
@@ -246,6 +247,9 @@ export function parseDeviceFromFirestore(
       rawManualDuration,
     ),
     timezoneOffset: Math.min(14, Math.max(-12, Math.trunc(rawTz))),
+    // v5.73.0 (UX-10): só no documento do titular (a demo_view não tem); texto puro, até 60 caracteres
+    locationLabel:
+      typeof rawSettings.location_label === 'string' ? rawSettings.location_label.trim().slice(0, 60) : '',
     latitude: Math.min(90, Math.max(-90, parseSafeNumber(rawSettings.latitude, 0))),
     longitude: Math.min(180, Math.max(-180, parseSafeNumber(rawSettings.longitude, 0))),
     enableWeatherControl: parseSafeBool(rawSettings.enable_weather_control, false),

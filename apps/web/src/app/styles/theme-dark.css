@@ -1,5 +1,6 @@
 /* GERADO por scripts/dark-theme.mjs (npm run theme:dark). Não editar à mão. */
 :where(.dark) .bg-\[\#00E676\]{background-color:rgb(0 212 109)}
+:where(.dark) .bg-\[\#1976D2\]{background-color:rgb(23 109 193)}
 :where(.dark) .bg-\[\#3949AB\]{background-color:rgb(52 67 157)}
 :where(.dark) .bg-\[\#78909C\]{background-color:rgb(107 133 146)}
 :where(.dark) .bg-\[\#7986CB\]{background-color:rgb(102 117 196)}
@@ -8,7 +9,6 @@
 :where(.dark) .bg-\[\#B0BEC5\]{background-color:rgb(74 88 104)}
 :where(.dark) .bg-\[\#E0F2F1\]{background-color:rgb(23 54 52)}
 :where(.dark) .bg-\[\#E8EAF6\]\/40{background-color:rgb(28 37 48 / 0.4)}
-:where(.dark) .bg-\[\#EEF2F5\]\/70{background-color:rgb(34 44 55 / 0.7)}
 :where(.dark) .bg-\[\#EF6C00\]{background-color:rgb(220 99 0)}
 :where(.dark) .bg-\[\#F1F8E9\]{background-color:rgb(40 57 19)}
 :where(.dark) .bg-\[\#F3E5F5\]\/50{background-color:rgb(51 21 55 / 0.5)}
@@ -188,8 +188,10 @@
 :where(.dark) .text-slate-500{color:rgb(172 182 195)}
 :where(.dark) .text-violet-800{color:rgb(173 134 233)}
 :where(.dark) .from-\[\#F1F8E9\]{--tw-gradient-from:rgb(40 57 19) var(--tw-gradient-from-position);--tw-gradient-to:rgb(40 57 19 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from),var(--tw-gradient-to)}
+:where(.dark) .from-sky-400{--tw-gradient-from:rgb(33 181 247) var(--tw-gradient-from-position);--tw-gradient-to:rgb(33 181 247 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from),var(--tw-gradient-to)}
 :where(.dark) .to-\[\#388E3C\]{--tw-gradient-to:rgb(52 131 55) var(--tw-gradient-to-position)}
 :where(.dark) .to-\[\#E3F2FD\]{--tw-gradient-to:rgb(28 37 48) var(--tw-gradient-to-position)}
+:where(.dark) .to-amber-400{--tw-gradient-to:rgb(251 184 13) var(--tw-gradient-to-position)}
 :where(.dark) .to-white{--tw-gradient-to:rgb(22 29 37) var(--tw-gradient-to-position)}
 :where(.dark) .bg-\[\#00E676\].text-\[\#0B3D0F\]{color:rgb(11 61 15)}
 :where(.dark) .bg-\[\#00E676\].text-\[\#1B5E20\]{color:rgb(27 94 32)}

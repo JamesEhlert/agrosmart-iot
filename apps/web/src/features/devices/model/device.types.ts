@@ -46,6 +46,11 @@ export interface DeviceSettings {
   /** v5.73.0 (UX-06): tempo padrão da rega manual em SEGUNDOS (10..900), usado pelo site e pelo botão da caixa. */
   manualDurationS: number;
   timezoneOffset: number;
+  /**
+   * v5.73.0 (UX-10): nome do local da estação, mostrado na previsão do tempo (ex.: a cidade escolhida na
+   * busca). Só o titular tem: a projeção do convidado (`demo_view`) não copia este campo. '' = sem nome.
+   */
+  locationLabel: string;
   latitude: number;
   longitude: number;
   enableWeatherControl: boolean;

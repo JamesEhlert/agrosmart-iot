@@ -791,7 +791,7 @@ describe('Módulo 6 — Blindagem Zero-Trust Demo e Privacidade (Fase 1)', () =>
     const ownerView = parseDeviceFromFirestore(
       {
         online: true,
-        settings: { device_name: 'Estação Demo', latitude: -30.0347, longitude: -51.2178 },
+        settings: { device_name: 'Estação Exemplo', latitude: -12.3456, longitude: -45.6789 },
         demo_summary: {
           active: true,
           token_hint: 'AGRO-****-X4P2',
@@ -816,9 +816,9 @@ describe('Módulo 6 — Blindagem Zero-Trust Demo e Privacidade (Fase 1)', () =>
         online: true,
         connection: { state: 'online', fw: '5.23.0', part: 'app0' },
         settings: {
-          device_name: 'Estação Demo',
-          latitude: -30.85,
-          longitude: -51.81,
+          device_name: 'Estação Exemplo',
+          latitude: -12.35,
+          longitude: -45.68,
           demo_expires_epoch: 1800000000,
           demo_pass_claimed: true,
         },
@@ -830,7 +830,7 @@ describe('Módulo 6 — Blindagem Zero-Trust Demo e Privacidade (Fase 1)', () =>
     expect(demoView.lastIp).toBeNull();
     expect(demoView.settings.demoTokenHash).toBeNull();
     expect(demoView.settings.demoSessionId).toBeNull();
-    expect(demoView.settings.latitude).toBe(-30.85);
+    expect(demoView.settings.latitude).toBe(-12.35);
     expect(demoView.settings.demoPassClaimed).toBe(true);
   });
 
@@ -867,7 +867,7 @@ describe('Módulo 6 — Blindagem Zero-Trust Demo e Privacidade (Fase 1)', () =>
     logWebDiagnostic('INFO', 'security.test', {
       plain_code: 'AGRO-7K9M-X4P2',
       custom_token: 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature123456',
-      latitude: -30.0347,
+      latitude: -12.3456,
       ip: '192.168.1.50',
       free_text: 'Convite AGRO-7K9M-X4P2 e JWT eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature123456',
     });

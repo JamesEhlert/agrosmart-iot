@@ -62,7 +62,7 @@ interface TelemetryChartCardProps {
 
 type PresetRangeKey = '6h' | '24h' | '7d' | 'custom';
 
-interface SensorSeriesConfig {
+export interface SensorSeriesConfig {
   key: string;
   capability: SensorCapability;
   label: string;
@@ -101,7 +101,7 @@ export function formatPressureAxis(v: number): string {
   return Number.isInteger(r) ? String(r) : r.toFixed(1);
 }
 
-const SENSOR_SERIES: SensorSeriesConfig[] = [
+export const SENSOR_SERIES: SensorSeriesConfig[] = [
   {
     key: 'soil',
     capability: 'soil',
