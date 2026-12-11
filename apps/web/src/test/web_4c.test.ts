@@ -10,7 +10,6 @@ import { describe, expect, it } from 'vitest';
 import {
   SILENT_COOLDOWN_MAX_SEC,
   ValveButtonInput,
-  formatLatency,
   resolveValveButtonView,
   resolveValveStatusLine,
 } from '../features/irrigation/components/valveControlView';
@@ -90,26 +89,26 @@ describe('Fase 4.0-C — botão minimalista da válvula', () => {
     expect(resolveValveStatusLine({ ...st, feedback: { type: 'error', message: 'Falha X' } })).toEqual({ tone: 'error', text: 'Falha X' });
   });
 
-  it('WEB-4C-10: sucesso não vira caixa: a linha mostra o último ACK com horário e latência', () => {
+  it('WEB-4C-10: sucesso não vira caixa: a linha mostra o último ACK com horário (v5.72.0: sem latência)', () => {
     const line = resolveValveStatusLine({
       isBusy: false, isOnline: true, otaActive: false, confirmationUncertain: false,
       feedback: { type: 'success', message: 'Irrigação encerrada.' },
-      lastConfirmation: { action: 'parar', atMs: 0, latencyMs: 1812 },
+      lastConfirmation: { action: 'parar', atMs: 0 },
       formatTime: () => '17:45:54',
     });
-    expect(line).toEqual({ tone: 'success', text: 'Último comando (parar) confirmado pela estação às 17:45:54 · 1,8 s' });
-    expect(formatLatency(2456)).toBe('2,5 s');
+    expect(line).toEqual({ tone: 'success', text: 'Válvula fechada, confirmado pela estação às 17:45:54.' });
+    expect(line.text).not.toMatch(/\d,\d s/);
   });
 
   it('WEB-4C-11: durante a espera a linha NÃO troca para o aviso (fica estável)', () => {
     const before = resolveValveStatusLine({
       isBusy: false, isOnline: true, otaActive: false, confirmationUncertain: false, feedback: null,
-      lastConfirmation: { action: 'ligar', atMs: 0, latencyMs: 1500 }, formatTime: () => 't',
+      lastConfirmation: { action: 'ligar', atMs: 0 }, formatTime: () => 't',
     });
     const during = resolveValveStatusLine({
       isBusy: true, isOnline: true, otaActive: false, confirmationUncertain: true,
       feedback: { type: 'warning', message: 'w' },
-      lastConfirmation: { action: 'ligar', atMs: 0, latencyMs: 1500 }, formatTime: () => 't',
+      lastConfirmation: { action: 'ligar', atMs: 0 }, formatTime: () => 't',
     });
     expect(during).toEqual(before);
   });

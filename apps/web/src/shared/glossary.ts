@@ -11,7 +11,7 @@
  */
 
 export const GLOSSARY = {
-  ack: { term: 'ACK (confirmação)', text: 'Resposta que a estação envia depois de executar um comando. Só com ela o site mostra o resultado como “confirmado”.' },
+  ack: { term: 'ACK (confirmação)', text: 'Resposta que a estação envia depois de executar um comando. Só com ela o site mostra o resultado como “confirmado”. A vazão de água não é medida: a confirmação diz que a válvula foi acionada.' },
   operacao: { term: 'Operação', text: 'Número único de cada pedido (command_id). Se o mesmo número chegar duas vezes, a estação não repete a ação.' },
   idempotencia: { term: 'Idempotência', text: 'Repetir o mesmo pedido não muda o resultado: um comando reenviado não abre a válvula duas vezes.' },
   eventoTerminal: { term: 'Evento terminal', text: 'Número do registro final da estação para esta operação (concluída, recusada ou interrompida).' },

@@ -56,6 +56,8 @@ import { buildTimeSeriesData, findGaps, formatAxisTime, formatGapDuration, gapTh
 
 interface TelemetryChartCardProps {
   device: DeviceModel;
+  /** v5.72.0 (UX-05): série que abre marcada (vinda do clique num card de sensor, `?serie=`). */
+  initialSeries?: string | null;
 }
 
 type PresetRangeKey = '6h' | '24h' | '7d' | 'custom';
@@ -185,7 +187,7 @@ export const CHART_PALETTE = {
   dark: { bg: '#161D25', text: '#E6EDF3', muted: '#9AA7B2', axis: '#334150', grid: '#222C37', border: '#2A3643', tooltipBg: 'rgba(13, 18, 24, 0.96)' },
 } as const;
 
-export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
+export function TelemetryChartCard({ device, initialSeries = null }: TelemetryChartCardProps) {
   const tzOffset = device.settings.timezoneOffset;
 
   // v5.40.1: abre em 6 h (≈ 720 leituras) em vez de 24 h (≈ 2.900): tela mais rápida e menos leitura no banco.
@@ -197,7 +199,9 @@ export function TelemetryChartCard({ device }: TelemetryChartCardProps) {
     toDateTimeLocalInputValue(new Date(), tzOffset),
   );
 
-  const [activeKeys, setActiveKeys] = useState<string[]>(['soil']);
+  const [activeKeys, setActiveKeys] = useState<string[]>(() =>
+    initialSeries && SENSOR_SERIES.some((c) => c.key === initialSeries) ? [initialSeries] : ['soil'],
+  );
   const [autoScaleY, setAutoScaleY] = useState<boolean>(true);
   const [chartItems, setChartItems] = useState<TelemetryModel[]>([]);
   const availableSeries = useMemo(

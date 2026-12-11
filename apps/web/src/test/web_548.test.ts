@@ -18,7 +18,7 @@ describe('WEB-548 última versão da V5', () => {
     expect(all).toContain('data-testid="project-disclaimer"');
   });
   it('WEB-548-03 MOB-04 sensores em 2 colunas no celular', () => {
-    expect(src('features/telemetry/components/SensorSummaryGrid.tsx')).toContain('grid grid-cols-2 xl:grid-cols-3');
+    expect(src('features/telemetry/components/SensorSummaryGrid.tsx')).toContain('grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6'); // v5.72.0: 6 numa linha no computador
   });
   it('WEB-548-04 MOB-06 leituras compactas: ícones só a partir de sm', () => {
     const t = src('features/telemetry/components/TelemetryReadingsTable.tsx');

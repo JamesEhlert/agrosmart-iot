@@ -135,7 +135,7 @@ export function ValveControlCard({
   );
   const [durationSaveNotice, setDurationSaveNotice] = useState<string | null>(null);
   const [lastConfirmation, setLastConfirmation] = useState<LastConfirmation | null>(null);
-  const clickRef = useRef<{ action: LastConfirmation['action']; t0: number } | null>(null);
+  const clickRef = useRef<{ action: LastConfirmation['action'] } | null>(null);
   const cooldownStartRef = useRef<number>(0);
   // v5.70.0: enquanto a pergunta "Regar mesmo assim?" está aberta, outro clique não abre uma segunda
   const askingRef = useRef(false);
@@ -158,17 +158,13 @@ export function ValveControlCard({
 
   const isBusy = phase !== 'idle';
 
-  // Ao terminar a espera com ACK de sucesso, registra horário e latência (clique -> ACK).
+  // Ao terminar a espera com ACK de sucesso, registra o horário (v5.72.0: sem latência na tela).
   useEffect(() => {
     if (phase !== 'idle' || !clickRef.current || !feedback) return;
     const click = clickRef.current;
     clickRef.current = null;
     if (feedback.type === 'success') {
-      setLastConfirmation({
-        action: click.action,
-        atMs: Date.now(),
-        latencyMs: Math.round(performance.now() - click.t0),
-      });
+      setLastConfirmation({ action: click.action, atMs: Date.now() });
     }
   }, [phase, feedback]);
 
@@ -207,6 +203,9 @@ export function ValveControlCard({
     confirmationUncertain,
     feedback,
     lastConfirmation,
+    isValveOpen,
+    valveEndsAtMs: device.state.valveEndsAt ? device.state.valveEndsAt.getTime() : null,
+    isLockedBySchedule,
   });
 
   // O estado mais recente do botão, para conferir de novo depois que a pessoa responde à pergunta
@@ -220,7 +219,7 @@ export function ValveControlCard({
     if (view.disabled || view.action === 'none' || askingRef.current) return;
     // PARAR nunca pergunta: fechar a válvula é sempre imediato.
     if (view.action === 'stop') {
-      clickRef.current = { action: 'parar', t0: performance.now() };
+      clickRef.current = { action: 'parar' };
       requestValveStop();
       return;
     }
@@ -264,7 +263,7 @@ export function ValveControlCard({
       if (!ok || !stillStartable) return;
     }
 
-    clickRef.current = { action: 'ligar', t0: performance.now() };
+    clickRef.current = { action: 'ligar' };
     triggerValveToggle(selectedMinutes);
   };
 
@@ -371,9 +370,6 @@ export function ValveControlCard({
           <span>{status.text}</span>
         </p>
 
-        <p className="text-xs text-ink-muted px-1">
-          A confirmação informa a ação do controlador. A vazão de água não é monitorada.
-        </p>
       </div>
     </div>
   );

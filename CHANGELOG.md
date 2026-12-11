@@ -19,6 +19,19 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.72.0] — 2026-12-11
+
+### Changed
+- **Leaner screens.** Manual irrigation status shows "Watering until HH:MM:SS" instead of the ACK latency; the
+  station display card has a single toggle (light for 5 min, same as the physical button / turn off) and an
+  "always on" switch; the station health card collapses to a one-line summary (Wi-Fi, memory card, upload
+  queue) and anything not green stays visible while collapsed; the "now at the station" summary is a thin strip
+  on desktop; sensor cards are smaller and open the chart for that sensor.
+
+### Security
+- The empty-data screen no longer shows an internal cloud table name, and API errors no longer show the raw
+  error message (both were visible to guest users).
+
 ## [web 5.71.0] — 2026-12-11
 
 ### Fixed

@@ -37,6 +37,17 @@ export function describeDisplayState(lc: StationLocalControls, ageS: number = 0)
   return `Ligada · apaga em ~${formatDisplayLeft(Math.max(1, Math.round(left / 60)) * 60).replace(/ 00 s$/, '').replace(/ 00 min$/, '')}`;
 }
 
+/**
+ * v5.72.0 (UX-02): a tela está acesa agora? Decide o botão único "Acender / Apagar".
+ * Com prazo informado e já vencido pela idade da leitura, conta como apagada (a não ser no padrão
+ * "sempre ligada", em que ela volta a ficar acesa).
+ */
+export function isDisplayEffectivelyOn(lc: StationLocalControls, ageS: number = 0): boolean {
+  if (!lc.displayOn) return false;
+  if (lc.displayLeftS <= 0) return true;
+  return lc.displayLeftS - Math.max(0, ageS) > 0 || lc.displayDefaultOn;
+}
+
 /** Idade (s) de uma leitura; 0 se a data for inválida ou do futuro. */
 export function readingAgeS(readingAt: Date | null | undefined, nowMs: number = Date.now()): number {
   const t = readingAt?.getTime();

@@ -8,6 +8,8 @@
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
+ * - v5.72.0: (UX-07) cabeçalho sem jargão ("Online"); tela sem dados e erro da API sem nomes
+ *            internos (tabela da AWS) nem a mensagem bruta do erro (SEC-UI-01, visível ao convidado).
  * - v5.51.0: cartão "Agora na estação" no topo (está tudo bem? + válvula, solo, próxima
  *            rega e horário da estação com o fuso).
  * - v5.25.0: [Auditorias 02 e 05 - UI-03]
@@ -51,7 +53,6 @@ export function MonitorPage() {
     isLoading,
     isFetching,
     isError,
-    error,
     refetch,
   } = useLatestTelemetry(selectedDevice?.id ?? null);
   // v5.67.0 (SENS-01): mesma chave de cache do sininho (uma consulta serve aos dois).
@@ -94,9 +95,8 @@ export function MonitorPage() {
           selectedDevice.isOnline ? (
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-brand motion-safe:animate-pulse" aria-hidden="true" />
-              {/* v5.56.0: no celular, só "Online" (a frase longa ocupava duas linhas) */}
-              <span className="sm:hidden">Online</span>
-              <span className="hidden sm:inline">Online · conectada à nuvem por MQTT com certificado (mTLS)</span>
+              {/* v5.72.0: só "Online" em todas as telas (o detalhe técnico está na página Sobre) */}
+              <span>Online</span>
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-danger">
@@ -143,8 +143,7 @@ export function MonitorPage() {
           <div className="flex items-center gap-2.5 font-semibold">
             <AlertCircle className="w-5 h-5 shrink-0" />
             <span>
-              Não foi possível buscar a telemetria na AWS:{' '}
-              {(error as Error)?.message || 'Erro de rede'}
+              Não foi possível buscar as leituras agora. Confira a internet e tente de novo.
             </span>
           </div>
           <button
@@ -165,11 +164,10 @@ export function MonitorPage() {
         <div className="bg-surface rounded-2xl border border-line p-8 text-center shadow-sm">
           <Radio className="w-10 h-10 text-ink-muted mx-auto mb-3" />
           <h3 className="text-base font-bold text-ink">
-            Nenhum dado de telemetria encontrado para {selectedDevice.id}
+            Ainda não há leituras desta estação
           </h3>
           <p className="text-xs text-ink-muted mt-1 max-w-md mx-auto">
-            Verifique se a estação ESP32 já enviou leituras para a tabela AgroTelemetryData_V5
-            no Amazon DynamoDB ou clique em Atualizar.
+            Assim que ela enviar a primeira leitura, os sensores aparecem aqui. Toque em Atualizar em alguns segundos.
           </p>
         </div>
       ) : (

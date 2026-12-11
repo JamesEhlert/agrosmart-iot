@@ -8,6 +8,10 @@
  * PROPÓSITO: Card "Saúde da Estação (Diagnóstico)" com Banner de Integridade de Hardware,
  *            métricas do bloco `sys` e abertura do Modal de Inspeção FreeRTOS.
  * CHANGELOG:
+ * - v5.72.0 (UX-03): card compacto. Fechado mostra só "está tudo bem?" e três sinais (Wi-Fi,
+ *            cartão e fila); um clique abre o resto (firmware, tempo ativo, reinícios, proteções,
+ *            cartão, autodiagnóstico, display) e a inspeção técnica. Alerta nunca fica escondido:
+ *            o que não está verde aparece também com o card fechado.
  * - v5.64.0: vagas de confirmação pelo `ack_outbox_free` (firmware 5.30.3+); antes mostrava
  *            "0 de 8 vagas livres" com as entregues contadas como ocupadas.
  * - v5.62.0: (SD-3a) bloco "Cartão de memória" (uso, histórico, fila, gravações
@@ -20,7 +24,7 @@
  * =====================================================================================
  */
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Cpu,
   Wifi,
@@ -32,6 +36,7 @@ import {
   Search,
   Monitor,
   Activity,
+  ChevronDown,
 } from 'lucide-react';
 import { StationProtections, TelemetryModel } from '../model/telemetry.types';
 import { describeLocalControlsSummary, readingAgeS } from '../model/localControls';
@@ -94,6 +99,8 @@ export function StationHealthCard({
   timezoneOffset,
 }: StationHealthCardProps) {
   const [isInspectOpen, setIsInspectOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
 
   if (!telemetry) return null;
 
@@ -126,6 +133,32 @@ export function StationHealthCard({
         ? 'bg-amber-50 border-amber-200 text-warning'
         : 'bg-emerald-50 border-emerald-200 text-brand';
 
+  // v5.72.0 (UX-03): o que precisa de atenção aparece com o card fechado também
+  const storageInfo = telemetry.storage ? describeStorage(telemetry.storage, telemetry.sdOk) : null;
+  const recoveryInfo = describeRecovery(telemetry.recovery);
+  const attention: string[] = [];
+  if (!isHealthy) attention.push(...(telemetry.hardwareAlerts.length ? telemetry.hardwareAlerts : ['Alerta de hardware na estação']));
+  if (!telemetry.sdOk) {
+    if (isHealthy) attention.push('Erro no cartão de memória');
+  }
+  else if (storageInfo && storageInfo.tone !== 'ok') attention.push(storageInfo.headline);
+  if (protectionInfo && protectionInfo.tone !== 'ok') attention.push(protectionInfo.items[0]);
+  if (recoveryInfo && recoveryInfo.tone !== 'ok') attention.push(recoveryInfo.items[0]);
+  if (rssiInfo.tone === 'error') attention.push(`Wi-Fi ${rssiInfo.label.toLowerCase()}`);
+  const allGood = attention.length === 0;
+  const queueText = !telemetry.sdOk
+    ? 'erro'
+    : telemetry.pendingBytes === null
+      ? '--'
+      : telemetry.pendingBytes === 0
+        ? 'em dia'
+        : formatPendingBytes(telemetry.pendingBytes);
+  const sdText = !telemetry.sdOk
+    ? 'erro'
+    : storageInfo?.usedPct != null
+      ? `${storageInfo.usedPct}% usado`
+      : 'OK';
+
   return (
     <div>
       <div className="flex items-center justify-between mb-3 px-1">
@@ -135,40 +168,59 @@ export function StationHealthCard({
             Última leitura: <strong className="text-ink">{formatAge(telemetry.timestamp)}</strong> <InfoTip k="ultimaLeitura" align="left" />
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setIsInspectOpen(true)}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:text-brand-strong transition"
-        >
-          <Search className="w-3.5 h-3.5" />
-          <span>Inspecionar RAM & FreeRTOS</span>
-        </button>
       </div>
 
-      <div
-        onClick={() => setIsInspectOpen(true)}
-        role="button"
-        tabIndex={0}
-        aria-label="Abrir inspeção detalhada de telemetria e FreeRTOS"
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            setIsInspectOpen(true);
-          }
-        }}
-        className="bg-surface rounded-2xl border border-line p-5 shadow-sm hover:shadow-md transition cursor-pointer"
-      >
+      <div className="bg-surface rounded-2xl border border-line shadow-sm" data-testid="health-card">
+        {/* v5.72.0 (UX-03): resumo sempre visível; o clique abre os detalhes */}
+        <button
+          type="button"
+          data-testid="health-summary"
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          onClick={() => setExpanded((v) => !v)}
+          className="w-full p-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-left rounded-2xl hover:bg-sunken/40 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        >
+          <span className={`inline-flex items-center gap-2 text-sm font-extrabold ${allGood ? 'text-brand' : 'text-warning'}`}>
+            {allGood ? <ShieldCheck className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+            {allGood ? 'Tudo certo' : `Atenção: ${attention.length} ${attention.length === 1 ? 'ponto' : 'pontos'}`}
+          </span>
+          <span className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-ink-muted">
+            <span className="inline-flex items-center gap-1 rounded-lg bg-sunken/70 px-2 py-0.5">
+              <Wifi className="w-3.5 h-3.5" aria-hidden="true" /> Wi-Fi {rssiInfo.label.toLowerCase()}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-lg bg-sunken/70 px-2 py-0.5">
+              <HardDrive className="w-3.5 h-3.5" aria-hidden="true" /> Cartão {sdText}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-lg bg-sunken/70 px-2 py-0.5">
+              Fila {queueText}
+            </span>
+          </span>
+          <span className="ml-auto inline-flex items-center gap-0.5 text-xs font-bold text-ink-muted">
+            {expanded ? 'Menos' : 'Detalhes'}
+            <ChevronDown className={`w-4 h-4 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+          </span>
+        </button>
+
+        {!allGood && !expanded && (
+          <ul data-testid="health-attention" className="px-4 pb-4 -mt-1 space-y-0.5 text-xs text-warning font-semibold">
+            {attention.map((a, idx) => (
+              <li key={idx}>• {a}</li>
+            ))}
+          </ul>
+        )}
+
+        <div id={detailsId} hidden={!expanded} className="px-5 pb-5">
         {/* Banner de Integridade Física dos Periféricos */}
         {isHealthy ? (
           <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5 text-xs font-semibold text-brand">
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>Periféricos físicos íntegros (SD, RTC DS3231 e Sensores OK)</span>
+            <span>Cartão, relógio e sensores respondendo</span>
           </div>
         ) : (
           <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-danger space-y-1.5">
             <div className="flex items-center gap-2 font-bold">
               <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>Alerta de Hardware Detectado na Estação</span>
+              <span>Alerta de hardware na estação</span>
             </div>
             <ul className="list-disc list-inside space-y-0.5 text-ink">
               {telemetry.hardwareAlerts.map((alert, idx) => (
@@ -267,8 +319,8 @@ export function StationHealthCard({
         )}
 
         {/* v5.62.0 (SD-3a): cartão de memória (firmware 5.30.0+) */}
-        {telemetry.storage && (() => {
-          const st = describeStorage(telemetry.storage, telemetry.sdOk);
+        {storageInfo && (() => {
+          const st = storageInfo;
           const barColor = st.tone === 'alert' ? 'bg-danger' : st.tone === 'warn' ? 'bg-amber-500' : 'bg-brand';
           return (
             <div data-testid="health-storage" className={`mt-3 p-3 rounded-xl border text-xs ${toneClass(st.tone)}`}>
@@ -300,7 +352,7 @@ export function StationHealthCard({
 
         {/* v5.62.0 (WEB-51): autodiagnóstico (firmware 5.29.1+), só quando há o que contar */}
         {(() => {
-          const rec = describeRecovery(telemetry.recovery);
+          const rec = recoveryInfo;
           if (!rec) return null;
           return (
             <div data-testid="health-recovery" className={`mt-3 p-3 rounded-xl border text-xs ${toneClass(rec.tone)}`}>
@@ -334,9 +386,15 @@ export function StationHealthCard({
           );
         })()}
 
-        <p className="text-xs text-center text-ink-muted mt-3">
-          Clique no card para inspecionar RAM FreeRTOS, reconexões MQTT, ADC 12-bit e NVS
-        </p>
+        <button
+          type="button"
+          onClick={() => setIsInspectOpen(true)}
+          className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:text-brand-strong transition"
+        >
+          <Search className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Detalhes técnicos (memória, tarefas e conexão)</span>
+        </button>
+        </div>
       </div>
 
       <FreeRtosInspectModal

@@ -27,18 +27,21 @@ describe('WEB-556 navegação do celular', () => {
 });
 
 describe('WEB-556 cartão "Agora" e cabeçalho compactos', () => {
-  it('WEB-556-03 celular: os 4 valores numa linha; quadros só ao tocar em "Ver detalhes"', () => {
+  it('WEB-556-03 (v5.72.0: celular e computador) os 4 valores numa linha; quadros só ao tocar em "Ver detalhes"', () => {
     const card = src('features/monitor/components/StationNowCard.tsx');
-    expect(card).toContain('className="lg:hidden mt-2.5 grid grid-cols-4 gap-1.5"');
+    expect(card).toContain('className="grid grid-cols-4 gap-1.5 lg:w-[30rem] lg:shrink-0"');
     expect(card).toContain('aria-expanded={expanded} aria-controls="station-now-details"');
-    expect(card).toContain("${expanded ? 'grid' : 'hidden lg:grid'}");
-    expect(card).toContain("${view.level === 'ok' ? 'hidden lg:block' : ''}");
+    expect(card).toContain("${expanded ? 'grid' : 'hidden'}");
+    expect(card).toContain("{view.level !== 'ok' && <p");
     expect(card).toContain("chip: telemetry?.soilFault ? 'Falha' : undefined");
   });
 
   it('WEB-556-04 cabeçalho do Monitor curto no celular, sem perder o nome acessível do botão', () => {
     const page = src('pages/MonitorPage.tsx');
-    expect(page).toContain('<span className="sm:hidden">Online</span>');
+    expect(page).toContain('<span>Online</span>'); // v5.72.0: sem a frase do mTLS em nenhuma tela
+    expect(page).not.toContain('mTLS');
+    expect(page).not.toContain('AgroTelemetryData_V5');
+    expect(page).not.toContain('(error as Error)?.message');
     expect(page).toContain('className="hidden sm:inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-surface border border-line text-xs font-bold text-ink"');
     expect(page).toContain('aria-label="Atualizar as leituras"');
     expect(page).toContain('<span className="hidden sm:inline">Atualizar</span>');

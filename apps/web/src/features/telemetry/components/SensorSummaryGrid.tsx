@@ -15,6 +15,7 @@
  */
 
 import React from 'react';
+import { Link } from 'react-router-dom';
 import {
   Thermometer,
   Droplets,
@@ -62,6 +63,8 @@ interface SensorCardItemProps {
   /** v5.67.0: explicação ao passar o mouse. */
   hint?: string;
   testId?: string;
+  /** v5.72.0 (UX-05): série do gráfico que o clique abre (`/charts?serie=`). */
+  chartKey?: string;
 }
 
 function SensorCardItem({
@@ -74,25 +77,28 @@ function SensorCardItem({
   isError = false,
   hint,
   testId,
+  chartKey,
 }: SensorCardItemProps) {
   const clampedPct =
     progressPct !== null ? Math.max(0, Math.min(100, progressPct)) : null;
 
   return (
-    <div
-      title={hint}
+    <Link
+      to={chartKey ? `/charts?serie=${chartKey}` : '/charts'}
+      title={hint ? `${hint} · Toque para ver o gráfico` : 'Toque para ver o gráfico'}
+      aria-label={`${label}: ${value}. Ver gráfico`}
       data-testid={testId}
-      className={`bg-white rounded-2xl border p-3 sm:p-4 shadow-sm transition hover:shadow-md flex flex-col justify-between min-w-0 ${
+      className={`bg-white rounded-2xl border p-3 shadow-sm transition hover:shadow-md hover:border-[#90A4AE] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand flex flex-col justify-between min-w-0 ${
         isError ? 'border-red-300 bg-red-50/20' : 'border-line'
       }`}
     >
       <div className="flex items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
-          <span className="text-xs font-bold sm:uppercase sm:tracking-wider text-ink-muted block truncate">
+          <span className="text-xs font-bold text-ink-muted block truncate">
             {label}
           </span>
           <span
-            className={`text-xl sm:text-2xl font-extrabold mt-1 block tabular-nums ${
+            className={`text-lg sm:text-xl font-extrabold mt-0.5 block tabular-nums whitespace-nowrap ${
               isError ? 'text-danger' : 'text-ink'
             }`}
           >
@@ -100,7 +106,7 @@ function SensorCardItem({
           </span>
         </div>
         <div
-          className="p-2 sm:p-3 rounded-xl sm:rounded-2xl shrink-0"
+          className="p-2 rounded-xl shrink-0"
           style={{
             backgroundColor: `${accentColor}1F`,
             color: accentColor,
@@ -110,9 +116,9 @@ function SensorCardItem({
         </div>
       </div>
 
-      <div className="mt-3 sm:mt-4">
+      <div className="mt-2.5">
         {clampedPct !== null ? (
-          <div className="w-full h-2 rounded-full bg-sunken overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-sunken overflow-hidden">
             <div
               className="h-full rounded-full transition-all duration-500"
               style={{
@@ -122,16 +128,16 @@ function SensorCardItem({
             />
           </div>
         ) : (
-          <div className="h-2 rounded-full bg-red-100" />
+          <div className="h-1.5 rounded-full bg-red-100" />
         )}
 
         {subLabel && (
-          <p className="text-xs font-medium text-ink-muted mt-2 truncate">
+          <p className="text-xs font-medium text-ink-muted mt-1.5 truncate">
             {subLabel}
           </p>
         )}
       </div>
-    </div>
+    </Link>
   );
 }
 
@@ -170,8 +176,9 @@ export function SensorSummaryGrid({
 
   if (capabilities.includes('air')) {
     cards.push({
-      icon: <Thermometer className="w-6 h-6" />,
+      icon: <Thermometer className="w-5 h-5" />,
       label: 'Temp. do Ar',
+      chartKey: 'temp',
       value: telemetry.ahtOk ? `${telemetry.airTemp.toFixed(1)}°C` : 'ERRO I2C',
       subLabel: telemetry.ahtOk
         ? 'Sensor digital AHT10/20'
@@ -182,8 +189,9 @@ export function SensorSummaryGrid({
     });
 
     cards.push({
-      icon: <Droplets className="w-6 h-6" />,
+      icon: <Droplets className="w-5 h-5" />,
       label: 'Umid. do Ar',
+      chartKey: 'air_hum',
       value: telemetry.ahtOk ? `${telemetry.airHumidity.toFixed(0)}%` : 'ERRO I2C',
       subLabel: telemetry.ahtOk
         ? 'Umidade relativa ambiente'
@@ -201,11 +209,12 @@ export function SensorSummaryGrid({
     const soilText = soilKind ? describeSoilFault(soilKind, telemetry.soilRaw) : null;
     cards.push({
       icon: telemetry.soilFault ? (
-        <AlertTriangle className="w-6 h-6" />
+        <AlertTriangle className="w-5 h-5" />
       ) : (
-        <Sprout className="w-6 h-6" />
+        <Sprout className="w-5 h-5" />
       ),
       label: telemetry.soilFault ? 'Falha no Solo' : 'Umid. do Solo',
+      chartKey: 'soil',
       value: soilText ? soilText.value : `${telemetry.soilMoisture.toFixed(0)}%`,
       subLabel: soilText
         ? soilText.subLabel
@@ -220,8 +229,9 @@ export function SensorSummaryGrid({
     const p = telemetry.pressureHpa ?? null;
     const falling = pressureTrend?.kind === 'falling' || pressureTrend?.kind === 'falling_fast';
     cards.push({
-      icon: <Gauge className="w-6 h-6" />,
+      icon: <Gauge className="w-5 h-5" />,
       label: 'Pressão do Ar',
+      chartKey: 'pressure',
       value: p !== null ? `${p.toFixed(0)} hPa` : 'ERRO I2C',
       subLabel:
         p !== null
@@ -240,8 +250,9 @@ export function SensorSummaryGrid({
     });
   } else if (capabilities.includes('light')) {
     cards.push({
-      icon: <Sun className="w-6 h-6" />,
+      icon: <Sun className="w-5 h-5" />,
       label: 'Luminosidade',
+      chartKey: 'light',
       value: `${telemetry.lightLevel.toFixed(0)}%`,
       subLabel: 'Incidência solar (LDR GPIO 33)',
       accentColor: '#D97706',
@@ -251,8 +262,9 @@ export function SensorSummaryGrid({
 
   if (capabilities.includes('uv')) {
     cards.push({
-      icon: <Sparkles className="w-6 h-6" />,
+      icon: <Sparkles className="w-5 h-5" />,
       label: 'Índice UV',
+      chartKey: 'uv',
       value: telemetry.uvIndex.toFixed(1),
       subLabel:
         telemetry.uvIndex >= 8
@@ -268,11 +280,12 @@ export function SensorSummaryGrid({
   if (capabilities.includes('rain')) {
     cards.push({
       icon: telemetry.rainDetected ? (
-        <CloudRain className="w-6 h-6" />
+        <CloudRain className="w-5 h-5" />
       ) : (
-        <Cloud className="w-6 h-6" />
+        <Cloud className="w-5 h-5" />
       ),
       label: telemetry.rainDetected ? 'Chovendo Agora!' : 'Chuva (Seco)',
+      chartKey: 'rain',
       value: `${telemetry.rainPct}%`,
       subLabel: telemetry.rainDetected
         ? 'Edge Rain Interlock ativo na placa'
@@ -287,13 +300,14 @@ export function SensorSummaryGrid({
       <div className="flex items-center justify-between mb-3 px-1">
         <h2 className="text-sm font-bold uppercase tracking-wider text-ink-muted">
           <span className="sm:hidden">Sensores agora</span>
-          <span className="hidden sm:inline">Ambiente & Solo (Tempo Real)</span>
+          <span className="hidden sm:inline">Sensores agora</span>
         </h2>
         <span className="text-xs font-semibold text-brand">
           {cards.length}<span className="hidden sm:inline"> sensores monitorados</span><span className="sm:hidden"> sensores</span>
         </span>
       </div>
-      <div className="grid grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-4" data-testid="sensor-grid">
+      {/* v5.72.0 (UX-05): cards menores; no computador largo, os 6 numa linha (pressão OU luz) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5 sm:gap-3" data-testid="sensor-grid">
         {cards.map((card, index) => (
           <SensorCardItem key={index} {...card} />
         ))}

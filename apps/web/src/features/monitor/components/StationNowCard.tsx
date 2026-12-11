@@ -132,39 +132,42 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
   ];
 
   return (
-    <section aria-labelledby="station-now-title" data-testid="station-now-card" className={`rounded-2xl border p-3.5 lg:p-4 shadow-sm ${style.box}`}>
-      <div className="flex items-start gap-2.5">
-        <div className={`shrink-0 ${style.text}`}>{style.icon}</div>
-        <div className="min-w-0 flex-1">
-          <p className={`text-[11px] font-extrabold uppercase tracking-wide ${style.text}`}>
-            Agora na estação
-          </p>
-          <h2 id="station-now-title" className="text-base lg:text-lg font-extrabold text-ink leading-tight">
-            {view.headline}
-          </h2>
-          {/* v5.56.0: quando está tudo certo, a frase de apoio só aparece no computador (no celular repetia o título) */}
-          <p className={`text-sm text-ink-muted mt-0.5 ${view.level === 'ok' ? 'hidden lg:block' : ''}`}>{view.detail}</p>
+    <section aria-labelledby="station-now-title" data-testid="station-now-card" className={`rounded-2xl border p-3.5 shadow-sm ${style.box}`}>
+      {/* v5.72.0 (UX-04): no computador também é uma faixa fina — título à esquerda, 4 valores à direita */}
+      <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 lg:gap-4">
+        <div className="flex items-start gap-2.5 min-w-0 lg:flex-1">
+          <div className={`shrink-0 ${style.text}`}>{style.icon}</div>
+          <div className="min-w-0 flex-1">
+            <p className={`text-[11px] font-extrabold uppercase tracking-wide ${style.text}`}>
+              Agora na estação
+            </p>
+            <h2 id="station-now-title" className="text-base font-extrabold text-ink leading-tight">
+              {view.headline}
+            </h2>
+            {/* v5.72.0: a frase de apoio só aparece quando há algo a explicar (no "tudo certo" repetia o título) */}
+            {view.level !== 'ok' && <p className="text-sm text-ink-muted mt-0.5">{view.detail}</p>}
+          </div>
         </div>
-      </div>
 
-      {/* v5.56.0: celular — os 4 valores numa linha só (rótulo pequeno + valor); "Detalhes" abre os quadros */}
-      <ul className="lg:hidden mt-2.5 grid grid-cols-4 gap-1.5" aria-label="Resumo da estação" data-testid="station-now-chips">
-        {tiles.map((t) => (
-          <li key={t.key} className="min-w-0 rounded-lg bg-surface border border-line px-1.5 py-1 text-center">
-            <span className="flex items-center justify-center gap-1 text-[11px] font-bold uppercase tracking-wide text-ink-muted truncate">
-              {t.short}
-            </span>
-            <span className="block text-xs font-extrabold text-ink truncate" title={t.title}>{'chip' in t && t.chip ? t.chip : t.title}</span>
-          </li>
-        ))}
-      </ul>
+        {/* Os 4 valores numa linha só (rótulo pequeno + valor); "Detalhes" abre os quadros */}
+        <ul className="grid grid-cols-4 gap-1.5 lg:w-[30rem] lg:shrink-0" aria-label="Resumo da estação" data-testid="station-now-chips">
+          {tiles.map((t) => (
+            <li key={t.key} className="min-w-0 rounded-lg bg-surface border border-line px-1.5 py-1 text-center">
+              <span className="flex items-center justify-center gap-1 text-[11px] font-bold uppercase tracking-wide text-ink-muted truncate">
+                {t.short}
+              </span>
+              <span className="block text-xs font-extrabold text-ink truncate" title={t.title}>{'chip' in t && t.chip ? t.chip : t.title}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
       <button type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} aria-controls="station-now-details"
-        className="lg:hidden mt-1.5 inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-xs font-bold text-ink-muted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+        className="mt-1.5 inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-xs font-bold text-ink-muted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
         {expanded ? 'Ocultar detalhes' : 'Ver detalhes'}
         <ChevronDown className={`w-4 h-4 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
 
-      <dl id="station-now-details" className={`mt-2 lg:mt-3 grid-cols-2 lg:grid-cols-4 gap-2 lg:gap-3 ${expanded ? 'grid' : 'hidden lg:grid'}`}>
+      <dl id="station-now-details" className={`mt-2 grid-cols-2 lg:grid-cols-4 gap-2 lg:gap-3 ${expanded ? 'grid' : 'hidden'}`}>
         {tiles.map((t) => (
           <div key={t.key} className="bg-surface rounded-xl border border-line px-3 py-2 min-w-0">
             <dt className="flex items-center gap-1.5 text-xs font-bold text-ink-muted">

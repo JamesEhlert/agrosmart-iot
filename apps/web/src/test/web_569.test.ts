@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { SensorSummaryGrid } from '../features/telemetry/components/SensorSummaryGrid';
 import {
@@ -126,12 +127,12 @@ describe('WEB-569 falha do sensor de solo com tipo e leitura', () => {
   it('WEB-569-09b card renderizado: "FORA DO SOLO" com 4095, "SEM SINAL" com 0 e porcentagem quando está bom', () => {
     const render = (sensors: Record<string, unknown>, sys: Record<string, unknown>) =>
       renderToStaticMarkup(
-        createElement(SensorSummaryGrid, {
+        createElement(MemoryRouter, null, createElement(SensorSummaryGrid, {
           telemetry: parseTelemetryItem(pacote(sensors, sys)),
           isLoading: false,
           capabilities: ['soil'],
           targetSoilMoisture: 60,
-        }),
+        })),
       );
     const alta = render({ soil_moisture: 0, soil_raw: 4095, soil_fault: true }, { soil_fault: true });
     expect(alta).toContain('FORA DO SOLO');

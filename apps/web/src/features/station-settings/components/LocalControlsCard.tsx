@@ -26,7 +26,6 @@ import {
   MonitorOff,
   Power,
   Save,
-  ToggleRight,
 } from 'lucide-react';
 import { DeviceModel } from '../../devices/model/device.types';
 import {
@@ -36,7 +35,7 @@ import {
   waitForCommandAck,
 } from '../../irrigation/api/commandApi';
 import { useLatestTelemetry } from '../../telemetry/hooks/useLatestTelemetry';
-import { describeDisplayState, readingAgeS } from '../../telemetry/model/localControls';
+import { describeDisplayState, isDisplayEffectivelyOn, readingAgeS } from '../../telemetry/model/localControls';
 import { InfoTip } from '../../../shared/ui/InfoTip';
 
 interface LocalControlsCardProps {
@@ -44,7 +43,10 @@ interface LocalControlsCardProps {
   disabled?: boolean;
 }
 
-type ActionKey = 'on5' | 'on30' | 'off' | 'default_on' | 'default_off' | 'btn';
+type ActionKey = 'on' | 'off' | 'default_on' | 'default_off' | 'btn';
+
+/** v5.72.0: o site acende a tela pelo mesmo tempo do toque no botão físico (`DISPLAY_TAP_ON_MS`, 5 min). */
+export const DISPLAY_ON_MINUTES = 5;
 
 interface Feedback {
   type: 'success' | 'warning' | 'error';
@@ -100,6 +102,11 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
   const supported = lc !== null;
   const fwLabel = telemetry?.fw ? `v${telemetry.fw}` : 'versão desconhecida';
   const blocked = disabled || !device.isOnline || !supported || busy !== null;
+  // v5.72.0: o botão único alterna conforme o estado; prazo vencido conta como apagada.
+  const ageS = readingAgeS(telemetry?.timestamp);
+  const displayText = lc ? describeDisplayState(lc, ageS) : '';
+  const screenOn = !!lc && isDisplayEffectivelyOn(lc, ageS);
+  const defaultOn = !!lc && lc.displayDefaultOn;
 
   const send = async (
     key: ActionKey,
@@ -128,7 +135,7 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
       });
       if (myGen !== genRef.current) return;
       if (ack.status === 'done' && ack.result !== 'failed') {
-        setFeedback({ type: 'success', message: `${successText} A estação confirmou (ACK).` });
+        setFeedback({ type: 'success', message: `${successText} A estação confirmou.` });
         if (key === 'btn') setBtnDirty(false);
         // A estação envia uma leitura logo após o ajuste: atualiza o estado mostrado.
         if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
@@ -171,8 +178,8 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
             <InfoTip k="botaoFisico" />
           </h2>
           <p className="text-xs text-ink-muted">
-            Ligue ou apague a tela da placa e ajuste o botão físico de irrigação. Cada ajuste só aparece como feito depois da
-            confirmação da estação.
+            Ligue ou apague a tela da placa e ajuste o botão físico de irrigação. Cada ajuste vale depois que a estação
+            confirma.
           </p>
         </div>
       </div>
@@ -198,8 +205,9 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
         </div>
       )}
 
+      {/* v5.72.0 (UX-02): um botão só, que alterna conforme o estado da tela (como o botão da válvula),
+          com o mesmo tempo do toque no botão físico; o padrão virou uma chave liga/desliga. */}
       <div className="grid gap-5 lg:grid-cols-2">
-        {/* Tela agora */}
         <section className="space-y-3" aria-labelledby="lc-now">
           <div className="flex items-center justify-between gap-2">
             <h3 id="lc-now" className="text-xs font-extrabold uppercase tracking-wide text-ink-muted flex items-center gap-1">
@@ -209,82 +217,74 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
               <span
                 data-testid="display-state"
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold ${
-                  lc.displayOn ? 'bg-emerald-100 text-brand-strong' : 'bg-slate-200 text-ink-soft'
+                  screenOn ? 'bg-emerald-100 text-brand-strong' : 'bg-slate-200 text-ink-soft'
                 }`}
               >
-                {lc.displayOn ? <Monitor className="w-3.5 h-3.5" /> : <MonitorOff className="w-3.5 h-3.5" />}
-                {describeDisplayState(lc, readingAgeS(telemetry?.timestamp))}
+                {screenOn ? <Monitor className="w-3.5 h-3.5" /> : <MonitorOff className="w-3.5 h-3.5" />}
+                {displayText}
               </span>
             )}
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              disabled={blocked}
-              onClick={() => send('on5', { displayMode: 'on', displayMinutes: 5 }, 'Display ligado por 5 min.')}
-              className={`${quickBtn} border-brand bg-brand-tint text-brand-strong hover:bg-brand-soft`}
-            >
-              {spin('on5') ?? <Power className="w-4 h-4 hidden sm:block" />} Ligar 5 min
-            </button>
-            <button
-              type="button"
-              disabled={blocked}
-              onClick={() => send('on30', { displayMode: 'on', displayMinutes: 30 }, 'Display ligado por 30 min.')}
-              className={`${quickBtn} border-brand bg-brand-tint text-brand-strong hover:bg-brand-soft`}
-            >
-              {spin('on30') ?? <Power className="w-4 h-4 hidden sm:block" />} Ligar 30 min
-            </button>
-            <button
-              type="button"
-              disabled={blocked}
-              onClick={() => send('off', { displayMode: 'off' }, 'Display apagado.')}
-              className={`${quickBtn} border-[#CFD8DC] bg-subtle text-ink-soft hover:bg-sunken`}
-            >
-              {spin('off') ?? <MonitorOff className="w-4 h-4 hidden sm:block" />} Apagar
-            </button>
-          </div>
-          <p className="text-xs text-ink-muted leading-relaxed">
-            “Ligar por X min” vale até o tempo acabar ou até a estação reiniciar; depois ela volta ao padrão abaixo.
-          </p>
+          <button
+            type="button"
+            data-testid="display-toggle"
+            disabled={blocked}
+            aria-pressed={screenOn}
+            onClick={() =>
+              screenOn
+                ? send('off', { displayMode: 'off' }, 'Tela apagada.')
+                : send('on', { displayMode: 'on', displayMinutes: DISPLAY_ON_MINUTES }, `Tela acesa por ${DISPLAY_ON_MINUTES} min.`)
+            }
+            className={`${quickBtn} w-full ${
+              screenOn
+                ? 'border-[#CFD8DC] bg-subtle text-ink-soft hover:bg-sunken'
+                : 'border-brand bg-brand-tint text-brand-strong hover:bg-brand-soft'
+            }`}
+          >
+            {spin(screenOn ? 'off' : 'on') ?? (screenOn ? <MonitorOff className="w-4 h-4" /> : <Power className="w-4 h-4" />)}
+            {screenOn ? 'Apagar a tela' : `Acender por ${DISPLAY_ON_MINUTES} min`}
+          </button>
         </section>
 
-        {/* Padrão */}
         <section className="space-y-3" aria-labelledby="lc-default">
           <h3 id="lc-default" className="text-xs font-extrabold uppercase tracking-wide text-ink-muted">
-            Padrão da tela (fica gravado na placa)
+            Padrão da tela
           </h3>
-          <div className="grid sm:grid-cols-2 gap-2" role="radiogroup" aria-labelledby="lc-default">
-            {([
-              { key: 'default_on' as const, on: true, title: 'Sempre ligada', text: 'Bom na bancada, para acompanhar tudo.' },
-              { key: 'default_off' as const, on: false, title: 'Apagada', text: 'Acende 5 min ao tocar no botão. Ideal no campo.' },
-            ]).map((opt) => {
-              const active = lc ? lc.displayDefaultOn === opt.on : false;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  disabled={blocked || active}
-                  onClick={() =>
-                    send(opt.key, { displayMode: opt.key }, opt.on ? 'Padrão: tela sempre ligada.' : 'Padrão: tela apagada (acende pelo botão).')
-                  }
-                  className={`p-3 rounded-xl border text-left transition disabled:cursor-not-allowed ${
-                    active
-                      ? 'bg-brand-soft/45 border-brand text-brand-strong'
-                      : 'bg-sunken/60 border-line text-ink-soft hover:border-[#90A4AE] disabled:opacity-50'
+          <button
+            type="button"
+            role="switch"
+            data-testid="display-default-switch"
+            aria-checked={defaultOn}
+            aria-labelledby="lc-default-label"
+            disabled={blocked}
+            onClick={() =>
+              defaultOn
+                ? send('default_off', { displayMode: 'default_off' }, 'Padrão: tela apagada (acende pelo botão).')
+                : send('default_on', { displayMode: 'default_on' }, 'Padrão: tela sempre ligada.')
+            }
+            className="w-full flex items-center justify-between gap-3 p-3 rounded-xl border border-line bg-sunken/60 text-left transition hover:border-[#90A4AE] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <span className="min-w-0">
+              <span id="lc-default-label" className="block text-xs font-extrabold text-ink">
+                Manter a tela sempre ligada
+              </span>
+              <span className="block text-xs text-ink-muted mt-0.5 leading-snug">
+                {defaultOn ? 'Bom na bancada.' : `Desligado: a tela acende ${DISPLAY_ON_MINUTES} min ao tocar no botão. Ideal no campo.`}
+              </span>
+            </span>
+            {spin(defaultOn ? 'default_off' : 'default_on') ?? (
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors ${defaultOn ? 'bg-brand' : 'bg-[#B0BEC5]'}`}
+              >
+                <span
+                  className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    defaultOn ? 'translate-x-[22px]' : 'translate-x-0.5'
                   }`}
-                >
-                  <span className="flex items-center gap-1.5 text-xs font-extrabold">
-                    {spin(opt.key) ?? <ToggleRight className={`w-4 h-4 ${active ? '' : 'opacity-40'}`} />}
-                    {opt.title}
-                    {active && <span className="ml-auto text-[11px] font-bold uppercase">atual</span>}
-                  </span>
-                  <span className="block text-xs text-ink-muted mt-1 leading-snug">{opt.text}</span>
-                </button>
-              );
-            })}
-          </div>
+                />
+              </span>
+            )}
+          </button>
         </section>
       </div>
 
@@ -334,7 +334,7 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
           </p>
           <ul className="mt-2 space-y-1.5 text-xs text-ink-soft leading-relaxed">
             <li>
-              <strong>Display:</strong> um toque acende por 5 min; outro toque apaga. A tela troca no máximo a cada
+              <strong>Display:</strong> um toque acende por {DISPLAY_ON_MINUTES} min; outro toque apaga. A tela troca no máximo a cada
               0,4 s; mais de 10 trocas em 1 minuto pausam o botão por 30 s (a tela fica como está).
             </li>
             <li>

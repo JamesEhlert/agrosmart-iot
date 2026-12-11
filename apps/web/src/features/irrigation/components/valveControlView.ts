@@ -112,7 +112,6 @@ export interface ValveStatusLine {
 export interface LastConfirmation {
   action: 'ligar' | 'parar';
   atMs: number;
-  latencyMs: number;
 }
 
 export interface ValveStatusInput {
@@ -122,13 +121,12 @@ export interface ValveStatusInput {
   confirmationUncertain: boolean;
   feedback: { type: 'success' | 'warning' | 'error'; message: string } | null;
   lastConfirmation: LastConfirmation | null;
+  /** v5.72.0: válvula aberta e hora prevista para fechar (`state.valve_ends_at`), se conhecida. */
+  isValveOpen?: boolean;
+  valveEndsAtMs?: number | null;
+  isLockedBySchedule?: boolean;
   /** Formata o horário local (injetável para teste). */
   formatTime?: (ms: number) => string;
-}
-
-export function formatLatency(ms: number): string {
-  const s = Math.max(0, ms) / 1000;
-  return `${s.toFixed(1).replace('.', ',')} s`;
 }
 
 function defaultFormatTime(ms: number): string {
@@ -152,12 +150,23 @@ export function resolveValveStatusLine(i: ValveStatusInput): ValveStatusLine {
   if (i.feedback && i.feedback.type !== 'success' && !i.isBusy) {
     return { tone: i.feedback.type, text: i.feedback.message };
   }
+  // v5.72.0 (UX-01): sem latência na tela (dado de teste; continua no registro de diagnóstico).
+  // Com a válvula aberta, o que importa é até quando ela rega.
+  if (i.isValveOpen && !i.isBusy && i.valveEndsAtMs) {
+    return {
+      tone: 'success',
+      text: `Regando até ${fmt(i.valveEndsAtMs)}${i.isLockedBySchedule ? ' (agenda)' : ''}.`,
+    };
+  }
   if (i.lastConfirmation) {
     const c = i.lastConfirmation;
     return {
       tone: 'success',
-      text: `Último comando (${c.action}) confirmado pela estação às ${fmt(c.atMs)} · ${formatLatency(c.latencyMs)}`,
+      text:
+        c.action === 'ligar'
+          ? `Rega confirmada pela estação às ${fmt(c.atMs)}.`
+          : `Válvula fechada, confirmado pela estação às ${fmt(c.atMs)}.`,
     };
   }
-  return { tone: 'neutral', text: 'Cada comando é confirmado pela própria estação (ACK).' };
+  return { tone: 'neutral', text: 'Cada comando é confirmado pela própria estação.' };
 }

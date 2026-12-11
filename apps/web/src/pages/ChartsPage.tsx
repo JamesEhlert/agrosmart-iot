@@ -11,12 +11,15 @@
  */
 
 import { LineChart } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { useSelectedDevice } from '../features/devices/hooks/useSelectedDevice';
 import { TelemetryChartCard } from '../features/telemetry/components/TelemetryChartCard';
 import { PageHeader } from '../shared/ui';
 
 export function ChartsPage() {
   const { selectedDevice } = useSelectedDevice();
+  // v5.72.0 (UX-05): o card de sensor do Monitor abre aqui com a série dele marcada
+  const [searchParams] = useSearchParams();
 
   if (!selectedDevice) return null;
 
@@ -29,7 +32,7 @@ export function ChartsPage() {
         station={{ name: selectedDevice.settings.deviceName, id: selectedDevice.id }}
       />
 
-      <TelemetryChartCard device={selectedDevice} />
+      <TelemetryChartCard device={selectedDevice} initialSeries={searchParams.get('serie')} />
     </div>
   );
 }
