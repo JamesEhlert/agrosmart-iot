@@ -41,7 +41,10 @@ export interface DeviceDemoSummary {
 export interface DeviceSettings {
   deviceName: string;
   targetMoisture: number;
+  /** Tempo padrão da rega manual em minutos (campo antigo, 1..15; mantido para compatibilidade). */
   manualDuration: number;
+  /** v5.73.0 (UX-06): tempo padrão da rega manual em SEGUNDOS (10..900), usado pelo site e pelo botão da caixa. */
+  manualDurationS: number;
   timezoneOffset: number;
   latitude: number;
   longitude: number;

@@ -148,3 +148,17 @@ test('R50 [NOVO v5.32] lote com alerta recente e recusado inteiro', () => {
   return assertFails(b.commit());
 });
 test('R51 [NOVO v5.32] ninguem exclui comando pelo cliente', () => assertFails(deleteDoc(doc(owner(), p('/commands/app-owner-on')))));
+
+// ---------- web 5.73.0 (UX-06): tempo padrao da rega manual em segundos ----------
+test('R52 [NOVO web 5.73] titular grava o tempo padrao em segundos (45 s) junto com os minutos', () =>
+  assertSucceeds(updateDoc(doc(owner(), p()), { 'settings.manual_valve_duration_s': 45, 'settings.manual_valve_duration': 1 })));
+test('R53 [NOVO web 5.73] segundos fora da faixa 10..900 ou nao inteiros sao recusados', async () => {
+  await assertFails(updateDoc(doc(owner(), p()), { 'settings.manual_valve_duration_s': 9 }));
+  await assertFails(updateDoc(doc(owner(), p()), { 'settings.manual_valve_duration_s': 901 }));
+  await assertFails(updateDoc(doc(owner(), p()), { 'settings.manual_valve_duration_s': 12.5 }));
+  await assertFails(updateDoc(doc(owner(), p()), { 'settings.manual_valve_duration_s': '45' }));
+});
+test('R54 [NOVO web 5.73] Demo e intruso NAO gravam o tempo padrao', async () => {
+  await assertFails(updateDoc(doc(demo(), p()), { 'settings.manual_valve_duration_s': 30 }));
+  await assertFails(updateDoc(doc(intruder(), p()), { 'settings.manual_valve_duration_s': 30 }));
+});

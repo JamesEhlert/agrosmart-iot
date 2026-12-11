@@ -32,6 +32,7 @@ import {
   SensorCapability,
 } from './device.types';
 import { isOtaStale, otaPhase, otaPhaseStep } from '../../firmware-update/model/otaLiveness';
+import { resolveDefaultManualSeconds } from '../../irrigation/model/manualDuration';
 
 /**
  * Schema Zod para validar edições de configurações operacionais antes de salvar no Firestore.
@@ -45,6 +46,7 @@ export const deviceSettingsFormSchema = z
       .max(60, 'O nome deve ter no máximo 60 caracteres.'),
     targetMoisture: z.number().min(0).max(100),
     manualDuration: z.number().int().min(1).max(15),
+    manualDurationS: z.number().int().min(10).max(900).optional(),
     timezoneOffset: z.number().int().min(-12).max(14),
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
@@ -238,6 +240,11 @@ export function parseDeviceFromFirestore(
         : 'Estação Sem Nome',
     targetMoisture: Math.min(100, Math.max(0, rawTargetMoisture)),
     manualDuration: Math.min(15, Math.max(1, Math.trunc(rawManualDuration))),
+    // v5.73.0 (UX-06): segundos quando gravado; senão vem dos minutos antigos
+    manualDurationS: resolveDefaultManualSeconds(
+      typeof rawSettings.manual_valve_duration_s === 'number' ? rawSettings.manual_valve_duration_s : null,
+      rawManualDuration,
+    ),
     timezoneOffset: Math.min(14, Math.max(-12, Math.trunc(rawTz))),
     latitude: Math.min(90, Math.max(-90, parseSafeNumber(rawSettings.latitude, 0))),
     longitude: Math.min(180, Math.max(-180, parseSafeNumber(rawSettings.longitude, 0))),

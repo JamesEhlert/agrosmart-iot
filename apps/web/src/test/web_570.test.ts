@@ -106,9 +106,9 @@ describe('WEB-VALVE-01 — ligação no card da válvula', () => {
 
   it('WEB-570-11 INICIAR só envia depois do "sim" e com o botão ainda em "iniciar"', () => {
     expect((handler.match(/await confirm\(/g) ?? []).length).toBe(1);
-    expect((handler.match(/triggerValveToggle\(selectedMinutes\)/g) ?? []).length).toBe(1);
+    expect((handler.match(/triggerValveToggle\(selectedSeconds\)/g) ?? []).length).toBe(1);
     expect(handler.indexOf('if (!ok || !stillStartable) return;')).toBeGreaterThan(handler.indexOf('await confirm('));
-    expect(handler.indexOf('triggerValveToggle(selectedMinutes)')).toBeGreaterThan(handler.indexOf('if (!ok || !stillStartable) return;'));
+    expect(handler.indexOf('triggerValveToggle(selectedSeconds)')).toBeGreaterThan(handler.indexOf('if (!ok || !stillStartable) return;'));
     expect(handler).toContain("viewRef.current.action === 'start'");
     expect(handler).toContain('deviceIdRef.current === askedDeviceId');
   });

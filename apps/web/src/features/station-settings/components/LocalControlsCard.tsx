@@ -25,7 +25,6 @@ import {
   Monitor,
   MonitorOff,
   Power,
-  Save,
 } from 'lucide-react';
 import { DeviceModel } from '../../devices/model/device.types';
 import {
@@ -43,7 +42,7 @@ interface LocalControlsCardProps {
   disabled?: boolean;
 }
 
-type ActionKey = 'on' | 'off' | 'default_on' | 'default_off' | 'btn';
+type ActionKey = 'on' | 'off' | 'default_on' | 'default_off';
 
 /** v5.72.0: o site acende a tela pelo mesmo tempo do toque no botão físico (`DISPLAY_TAP_ON_MS`, 5 min). */
 export const DISPLAY_ON_MINUTES = 5;
@@ -65,7 +64,6 @@ export function friendlyLocalConfigError(reasonOrError: string | null | undefine
   return reasonOrError ? `motivo: ${reasonOrError}` : 'sem detalhe.';
 }
 
-const BUTTON_MINUTES = Array.from({ length: 15 }, (_, i) => i + 1);
 
 export function LocalControlsCard({ device, disabled = false }: LocalControlsCardProps) {
   const queryClient = useQueryClient();
@@ -74,8 +72,6 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
 
   const [busy, setBusy] = useState<ActionKey | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [btnMin, setBtnMin] = useState<number>(lc?.btnIrrigMin ?? 5);
-  const [btnDirty, setBtnDirty] = useState(false);
 
   const genRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -87,17 +83,12 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
     abortRef.current?.abort();
     setBusy(null);
     setFeedback(null);
-    setBtnDirty(false);
     return () => {
       abortRef.current?.abort();
       if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
     };
   }, [device.id]);
 
-  // Valor confirmado pela estação chega pela telemetria (sem sobrescrever o que o usuário está editando).
-  useEffect(() => {
-    if (!btnDirty && lc?.btnIrrigMin) setBtnMin(lc.btnIrrigMin);
-  }, [lc?.btnIrrigMin, btnDirty]);
 
   const supported = lc !== null;
   const fwLabel = telemetry?.fw ? `v${telemetry.fw}` : 'versão desconhecida';
@@ -110,7 +101,7 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
 
   const send = async (
     key: ActionKey,
-    params: { displayMode?: DisplayModeCommand; displayMinutes?: number; btnIrrigMin?: number },
+    params: { displayMode?: DisplayModeCommand; displayMinutes?: number },
     successText: string,
   ) => {
     if (blocked) return;
@@ -136,7 +127,6 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
       if (myGen !== genRef.current) return;
       if (ack.status === 'done' && ack.result !== 'failed') {
         setFeedback({ type: 'success', message: `${successText} A estação confirmou.` });
-        if (key === 'btn') setBtnDirty(false);
         // A estação envia uma leitura logo após o ajuste: atualiza o estado mostrado.
         if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = window.setTimeout(() => {
@@ -178,8 +168,7 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
             <InfoTip k="botaoFisico" />
           </h2>
           <p className="text-xs text-ink-muted">
-            Ligue ou apague a tela da placa e ajuste o botão físico de irrigação. Cada ajuste vale depois que a estação
-            confirma.
+            Ligue ou apague a tela da placa. Cada ajuste vale depois que a estação confirma.
           </p>
         </div>
       </div>
@@ -290,41 +279,17 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
 
       {/* Botão de irrigação */}
       <section className="mt-5 pt-5 border-t border-line grid gap-4 lg:grid-cols-2" aria-labelledby="lc-btn">
-        <div className="space-y-2">
+        {/* v5.73.0 (UX-06): o tempo do botão da caixa é o "Tempo padrão da rega manual" de Configurações */}
+        <div className="space-y-2" data-testid="btn-irrig-readonly">
           <h3 id="lc-btn" className="text-xs font-extrabold uppercase tracking-wide text-ink-muted">
             Botão de irrigação
           </h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="lc-btn-min" className="text-xs font-bold text-ink">
-              Ao segurar o botão, irrigar por
-            </label>
-            <select
-              id="lc-btn-min"
-              value={btnMin}
-              disabled={disabled || !supported || busy !== null}
-              onChange={(e) => {
-                setBtnMin(Number(e.target.value));
-                setBtnDirty(true);
-              }}
-              className="px-3 py-2 rounded-lg border border-line bg-surface text-sm font-bold text-ink disabled:bg-slate-100"
-            >
-              {BUTTON_MINUTES.map((m) => (
-                <option key={m} value={m}>
-                  {m} min
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={blocked || !btnDirty || btnMin === lc?.btnIrrigMin}
-              onClick={() => send('btn', { btnIrrigMin: btnMin }, `Botão de irrigação ajustado para ${btnMin} min.`)}
-              className={`${quickBtn} border-[#1565C0] bg-info-strong text-white hover:bg-[#0D47A1]`}
-            >
-              {spin('btn') ?? <Save className="w-4 h-4" />} Salvar
-            </button>
-          </div>
+          <p className="text-sm font-bold text-ink">
+            {lc?.btnIrrigMin ? `Segurar 1 s rega por ${lc.btnIrrigMin} min` : 'Segurar 1 s liga a rega'}
+          </p>
           <p className="text-xs text-ink-muted leading-relaxed">
-            Valem as mesmas proteções do botão do site: tempo máximo, chuva, anti-rajada e modo seguro.
+            O tempo é o mesmo do botão de rega do site: mude em “Tempo padrão da rega manual”, nos parâmetros de
+            irrigação acima. Valem as mesmas proteções do site: tempo máximo, chuva, anti-rajada e modo seguro.
           </p>
         </div>
 

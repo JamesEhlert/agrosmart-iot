@@ -8,6 +8,8 @@
  * VERSÃO: v5.70.0 (WEB-VALVE-01 — confirmação ao regar com solo úmido ou chuva)
  * PROPÓSITO: Card de controle manual e parada da válvula solenoide.
  * CHANGELOG:
+ * - v5.73.0 (UX-06): duração em SEGUNDOS com o seletor da escala (10–60 s de 1 em 1, depois de 30
+ *   em 30 s); vale só para esta rega. O tempo padrão (site e botão da caixa) fica em Configurações.
  * - v5.70.0 (WEB-VALVE-01): antes de INICIAR a rega manual com o solo na meta ou acima, ou
  *   com chuva detectada, o site pergunta "Regar mesmo assim?" (mesma janela do "Sair", foco
  *   em não regar). Não bloqueia: é a decisão da pessoa. PARAR nunca pergunta. Regra em
@@ -27,10 +29,9 @@
  * =====================================================================================
  */
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   CheckCircle2,
-  Clock,
   Droplets,
   Info,
   Loader2,
@@ -41,13 +42,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../auth/hooks/useAuth';
 import { DeviceModel } from '../../devices/model/device.types';
-import { updateDeviceOperationalSettings } from '../../devices/api/deviceRepository';
-import {
-  DEMO_MAX_MANUAL_MINUTES,
-  OWNER_MAX_MANUAL_MINUTES,
-  resolveManualValveMinutes,
-  useValveControl,
-} from '../hooks/useValveControl';
+import { useValveControl } from '../hooks/useValveControl';
+import { formatManualDuration, maxManualSeconds, resolveManualValveSeconds } from '../model/manualDuration';
+import { ManualDurationPicker } from './ManualDurationPicker';
 import {
   LastConfirmation,
   ValveButtonIcon,
@@ -130,10 +127,10 @@ export function ValveControlCard({
     requestValveStop,
   } = useValveControl(device, onTelemetryRefreshRequested);
 
-  const [selectedMinutes, setSelectedMinutes] = useState<number>(() =>
-    resolveManualValveMinutes(undefined, device.settings.manualDuration, isDemoUser),
+  // v5.73.0 (UX-06): escolha desta rega, em segundos; começa no tempo padrão de Configurações
+  const [selectedSeconds, setSelectedSeconds] = useState<number>(() =>
+    resolveManualValveSeconds(undefined, device.settings.manualDurationS, isDemoUser),
   );
-  const [durationSaveNotice, setDurationSaveNotice] = useState<string | null>(null);
   const [lastConfirmation, setLastConfirmation] = useState<LastConfirmation | null>(null);
   const clickRef = useRef<{ action: LastConfirmation['action'] } | null>(null);
   const cooldownStartRef = useRef<number>(0);
@@ -141,11 +138,8 @@ export function ValveControlCard({
   const askingRef = useRef(false);
 
   useEffect(() => {
-    setSelectedMinutes(
-      resolveManualValveMinutes(undefined, device.settings.manualDuration, isDemoUser),
-    );
-    setDurationSaveNotice(null);
-  }, [device.id, device.settings.manualDuration, isDemoUser]);
+    setSelectedSeconds(resolveManualValveSeconds(undefined, device.settings.manualDurationS, isDemoUser));
+  }, [device.id, device.settings.manualDurationS, isDemoUser]);
 
   useEffect(() => {
     setLastConfirmation(null);
@@ -168,14 +162,6 @@ export function ValveControlCard({
     }
   }, [phase, feedback]);
 
-  const quickOptions = useMemo(() => {
-    const maxMins = isDemoUser ? DEMO_MAX_MANUAL_MINUTES : OWNER_MAX_MANUAL_MINUTES;
-    const base = isDemoUser ? [1, 3, 5] : [1, 3, 5, 10, 15];
-    if (!base.includes(selectedMinutes) && selectedMinutes >= 1 && selectedMinutes <= maxMins) {
-      return [...base, selectedMinutes].sort((a, b) => a - b);
-    }
-    return base;
-  }, [selectedMinutes, isDemoUser]);
 
   // v5.60.0: OTA sem resposta além do prazo não trava mais a válvula na tela
   const otaActive = isOtaEffectivelyActive(device.otaStatus, Date.now());
@@ -192,7 +178,7 @@ export function ValveControlCard({
     isLockedBySchedule,
     cooldownSec,
     cooldownStartSec: cooldownStartRef.current,
-    selectedMinutes,
+    selectedSeconds,
     remainingText,
   });
 
@@ -264,22 +250,9 @@ export function ValveControlCard({
     }
 
     clickRef.current = { action: 'ligar' };
-    triggerValveToggle(selectedMinutes);
+    triggerValveToggle(selectedSeconds);
   };
 
-  const handleQuickMinutesChange = async (mins: number) => {
-    const effectiveMins = resolveManualValveMinutes(mins, mins, isDemoUser);
-    setSelectedMinutes(effectiveMins);
-    setDurationSaveNotice(null);
-    if (isDemoUser) return;
-    try {
-      await updateDeviceOperationalSettings(device.id, { manualDuration: effectiveMins });
-    } catch {
-      setDurationSaveNotice(
-        `Tempo de ${effectiveMins} min selecionado para o próximo disparo (não foi possível salvar como padrão no Firestore).`,
-      );
-    }
-  };
 
   // Durante a espera o registro antecipado já marca 'incerto': a etiqueta só reflete isso
   // depois que a espera termina (senão piscaria "Estado não confirmado" a cada clique).
@@ -304,42 +277,26 @@ export function ValveControlCard({
       </div>
 
       <div className="bg-surface rounded-2xl border border-line p-5 shadow-sm space-y-3">
-        {/* Seletor de duração: sempre visível (o card não muda de tamanho). */}
+        {/* Seletor de duração: sempre visível (o card não muda de tamanho). v5.73.0: em segundos. */}
         <div
-          className={`flex flex-wrap items-center justify-between gap-3 bg-[#EEF2F5]/70 p-3 rounded-xl border border-[#E0E6ED] transition-opacity duration-300 ${
+          className={`bg-[#EEF2F5]/70 p-3 rounded-xl border border-[#E0E6ED] transition-opacity duration-300 ${
             selectorInactive ? 'opacity-50' : ''
           }`}
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-            <Clock className="w-4 h-4 text-brand" aria-hidden />
-            <span>Tempo de rega manual</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {quickOptions.map((m) => (
-              <button
-                key={m}
-                type="button"
-                disabled={isBusy || selectorInactive || cooldownSec > 0}
-                aria-pressed={selectedMinutes === m}
-                onClick={() => handleQuickMinutesChange(m)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition disabled:cursor-not-allowed ${
-                  selectedMinutes === m
-                    ? 'bg-brand text-white shadow-sm'
-                    : 'bg-surface text-ink-muted border border-line enabled:hover:text-ink'
-                }`}
-              >
-                {m} min
-              </button>
-            ))}
-          </div>
+          <ManualDurationPicker
+            id="valve-duration"
+            label="Tempo desta rega"
+            valueSeconds={selectedSeconds}
+            onChange={setSelectedSeconds}
+            isDemoUser={isDemoUser}
+            disabled={isBusy || selectorInactive || cooldownSec > 0}
+          />
         </div>
-
-        {(isDemoUser || durationSaveNotice) && (
-          <p className={`text-xs font-medium px-1 ${durationSaveNotice ? 'text-warning' : 'text-ink-muted'}`}>
-            {durationSaveNotice ?? 'Limite do Usuário Teste: 5 min por acionamento'}
+        {isDemoUser && (
+          <p className="text-xs font-medium px-1 text-ink-muted">
+            Limite do Usuário Teste: {formatManualDuration(maxManualSeconds(true))} por acionamento
           </p>
         )}
-
         {/* Botão principal: a cor e o rótulo SÃO o estado. Altura fixa. */}
         <button
           type="button"

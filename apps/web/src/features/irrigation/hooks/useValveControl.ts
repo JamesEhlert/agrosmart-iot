@@ -50,6 +50,7 @@ import {
   parseAckRetryAfterSec,
   translateValveRejectionReason,
 } from '../model/command.types';
+import { formatManualDuration, resolveManualValveSeconds } from '../model/manualDuration';
 
 export type ValvePhase = 'idle' | 'sending_http' | 'waiting_ack';
 
@@ -374,7 +375,8 @@ export function useValveControl(
     return () => globalThis.clearInterval(intervalId);
   }, [isValveOpen, isValvePending, valveEndsAt]);
 
-  const triggerValveToggle = async (overrideMinutes?: number, forceAction?: 'off') => {
+  // v5.73.0 (UX-06): a duração vem em SEGUNDOS (10..900; convidado até 300)
+  const triggerValveToggle = async (overrideSeconds?: number, forceAction?: 'off') => {
     if (isBusyRef.current || phase !== 'idle' || (cooldownSec > 0 && forceAction !== 'off')) {
       logWebDiagnostic('WARN', 'ui.valve.click_ignored_busy_or_cooldown', {
         device_id: device.id,
@@ -410,7 +412,7 @@ export function useValveControl(
       intended_action: intendedAction,
       observed_valve_open_before: isValveOpen,
       observed_valve_pending_before: isValvePending,
-      override_minutes: overrideMinutes ?? null,
+      override_seconds: overrideSeconds ?? null,
     });
 
     const uncertaintyBeforeRequest = readUncertainty(targetDeviceId);
@@ -504,12 +506,12 @@ export function useValveControl(
           });
         }
       } else {
-        const minutes = resolveManualValveMinutes(
-          overrideMinutes,
-          device.settings.manualDuration,
+        const durationSeconds = resolveManualValveSeconds(
+          overrideSeconds,
+          device.settings.manualDurationS,
           isDemoUser,
         );
-        const durationSeconds = minutes * 60;
+        const durationText = formatManualDuration(durationSeconds);
 
         const res = await sendValveCommand({
           deviceId: targetDeviceId,
@@ -585,8 +587,8 @@ export function useValveControl(
           setFeedback({
             type: 'success',
             message: byTelemetry
-              ? `Irrigação iniciada. A estação ESP32 confirmou pela leitura da válvula (${minutes} min). ${SLOW_REALTIME_NOTE}`
-              : `Irrigação iniciada. A estação ESP32 confirmou a válvula aberta por ${minutes} min.`,
+              ? `Irrigação iniciada. A estação ESP32 confirmou pela leitura da válvula (${durationText}). ${SLOW_REALTIME_NOTE}`
+              : `Irrigação iniciada. A estação ESP32 confirmou a válvula aberta por ${durationText}.`,
           });
           setCooldownSec(POST_CONFIRM_GUARD_SECONDS);
           onTelemetryRefreshRequested();

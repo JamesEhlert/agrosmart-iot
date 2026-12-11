@@ -15,6 +15,7 @@
  *   - Uma única linha de status, de altura fixa, com prioridade definida.
  * =====================================================================================
  */
+import { formatManualDuration } from '../model/manualDuration';
 
 export type ValveButtonTone = 'start' | 'stop' | 'busy' | 'warning' | 'locked' | 'cooldown';
 export type ValveButtonIcon = 'droplets' | 'stop' | 'spinner' | 'alert' | 'lock' | 'timer';
@@ -43,7 +44,8 @@ export interface ValveButtonInput {
   cooldownSec: number;
   /** Valor inicial da pausa atual (para distinguir a pausa curta da longa). */
   cooldownStartSec: number;
-  selectedMinutes: number;
+  /** v5.73.0 (UX-06): duração escolhida, em segundos. */
+  selectedSeconds: number;
   remainingText: string;
 }
 
@@ -95,7 +97,7 @@ export function resolveValveButtonView(i: ValveButtonInput): ValveButtonView {
     tone: 'start',
     icon: 'droplets',
     label: 'Iniciar irrigação',
-    detail: `${i.selectedMinutes} min`,
+    detail: formatManualDuration(i.selectedSeconds),
     disabled,
     dimmed,
     action: 'start',

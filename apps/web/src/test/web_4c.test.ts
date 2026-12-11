@@ -24,7 +24,7 @@ const base: ValveButtonInput = {
   isLockedBySchedule: false,
   cooldownSec: 0,
   cooldownStartSec: 0,
-  selectedMinutes: 1,
+  selectedSeconds: 60,
   remainingText: '--:--',
 };
 

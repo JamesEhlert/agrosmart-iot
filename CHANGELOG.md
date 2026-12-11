@@ -19,6 +19,19 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.73.0 + rules 5.34.0] — 2026-12-11
+
+### Changed
+- **Manual irrigation in seconds.** New duration picker: 10–60 s in 1 s steps, then 30 s steps up to 15 min
+  (guest pass capped at 5 min). The command API and firmware already took seconds (max 900 s), so only the web
+  app and the Firestore rules changed.
+- **One default for both buttons.** The default set in Settings is used by the web button and pushed to the
+  station's physical button (whole minutes until firmware 5.33.0), confirmed by the station's ACK.
+
+### Security
+- Firestore rules 5.34.0: optional `settings.manual_valve_duration_s`, integer 10..900, owner-only writes
+  (emulator tests R52–R54).
+
 ## [web 5.72.0] — 2026-12-11
 
 ### Changed

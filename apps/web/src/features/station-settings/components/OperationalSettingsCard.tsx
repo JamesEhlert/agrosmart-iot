@@ -8,6 +8,10 @@
  * PROPÓSITO: Card de configurações operacionais no Cloud Firestore: Nome Amigável da
  *            Estação, Meta de Umidade do Solo (0..100%) e Tempo de Rega Manual (1..15m).
  * CHANGELOG:
+ * - v5.73.0 (UX-06): "Tempo padrão da rega manual" em SEGUNDOS (10–60 s de 1 em 1, depois de 30 em 30 s),
+ *   o mesmo para o botão do site e o da caixa. Ao salvar grava os segundos e os minutos antigos no
+ *   Firestore e, com a estação online, ajusta o botão da caixa (`btn_irrig_min`, minutos inteiros
+ *   até o firmware 5.33.0) e espera a confirmação.
  * - v5.50.0: o FUSO saiu daqui e foi para o cartão "Localização da estação", que salva
  *            cidade, coordenadas e fuso juntos. Este cartão NÃO grava mais
  *            `timezone_offset` (antes podia regravar um fuso antigo por cima do novo).
@@ -27,10 +31,18 @@ import {
   CheckCircle2,
   AlertCircle,
   Tag,
-  Clock,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { DeviceModel } from '../../devices/model/device.types';
 import { updateDeviceOperationalSettings } from '../../devices/api/deviceRepository';
+import {
+  generateClientCommandId,
+  sendLocalControlsConfigCommand,
+  waitForCommandAck,
+} from '../../irrigation/api/commandApi';
+import { useLatestTelemetry } from '../../telemetry/hooks/useLatestTelemetry';
+import { ManualDurationPicker } from '../../irrigation/components/ManualDurationPicker';
+import { formatManualDuration, wholeMinutesFor } from '../../irrigation/model/manualDuration';
 
 interface OperationalSettingsCardProps {
   device: DeviceModel;
@@ -43,24 +55,28 @@ export function OperationalSettingsCard({
 }: OperationalSettingsCardProps) {
   const [deviceName, setDeviceName] = useState(device.settings.deviceName);
   const [targetMoisture, setTargetMoisture] = useState(device.settings.targetMoisture);
-  const [manualDuration, setManualDuration] = useState(device.settings.manualDuration);
+  const [manualSeconds, setManualSeconds] = useState(device.settings.manualDurationS);
+  // v5.73.0: o botão da caixa segue o mesmo tempo (a estação informa o valor dela na telemetria)
+  const queryClient = useQueryClient();
+  const { data: telemetry } = useLatestTelemetry(device.id);
+  const stationBtnMin = telemetry?.localControls?.btnIrrigMin ?? null;
 
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
+    type: 'success' | 'warning' | 'error';
     message: string;
   } | null>(null);
 
   useEffect(() => {
     setDeviceName(device.settings.deviceName);
     setTargetMoisture(device.settings.targetMoisture);
-    setManualDuration(device.settings.manualDuration);
+    setManualSeconds(device.settings.manualDurationS);
     setFeedback(null);
   }, [
     device.id,
     device.settings.deviceName,
     device.settings.targetMoisture,
-    device.settings.manualDuration,
+    device.settings.manualDurationS,
   ]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -79,12 +95,47 @@ export function OperationalSettingsCard({
       await updateDeviceOperationalSettings(originDeviceId, {
         deviceName: deviceName.trim(),
         targetMoisture,
-        manualDuration,
+        manualDurationS: manualSeconds,
+        manualDuration: wholeMinutesFor(manualSeconds),
       });
-      setFeedback({
-        type: 'success',
-        message: 'Parâmetros operacionais sincronizados no Cloud Firestore!',
-      });
+      const btnMin = wholeMinutesFor(manualSeconds);
+      const note = manualSeconds % 60 !== 0 ? ' (a caixa ainda só aceita minutos inteiros)' : '';
+      if (stationBtnMin === null) {
+        setFeedback({ type: 'success', message: 'Salvo.' });
+      } else if (stationBtnMin === btnMin) {
+        setFeedback({ type: 'success', message: `Salvo. O botão da caixa já rega por ${btnMin} min${note}.` });
+      } else if (!device.isOnline) {
+        setFeedback({
+          type: 'warning',
+          message: `Salvo no site. A estação está offline: salve de novo quando ela voltar para o botão da caixa passar a ${btnMin} min.`,
+        });
+      } else {
+        // O site já salvou: uma falha daqui em diante vira aviso, não erro.
+        const ack = await sendLocalControlsConfigCommand({
+          deviceId: originDeviceId,
+          btnIrrigMin: btnMin,
+          commandId: generateClientCommandId('cfg'),
+        })
+          .then((res) =>
+            waitForCommandAck({
+              deviceId: originDeviceId,
+              commandId: res.commandId,
+              targetStatuses: ['done', 'failed', 'error', 'publish_failed'],
+              expectedAction: 'config',
+              timeoutMs: 15_000,
+            }),
+          )
+          .catch(() => null);
+        if (ack && ack.status === 'done' && ack.result !== 'failed') {
+          setFeedback({ type: 'success', message: `Salvo. O botão da caixa agora rega por ${btnMin} min${note}.` });
+          void queryClient.invalidateQueries({ queryKey: ['telemetry', 'latest'] });
+        } else {
+          setFeedback({
+            type: 'warning',
+            message: 'Salvo no site, mas a estação não confirmou o ajuste do botão da caixa. Tente salvar de novo.',
+          });
+        }
+      }
     } catch (err: unknown) {
       setFeedback({
         type: 'error',
@@ -166,33 +217,22 @@ export function OperationalSettingsCard({
             />
           </div>
 
-          <div className="p-4 rounded-xl bg-sunken/60 border border-line space-y-2">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="op-manual-duration"
-                className="text-xs font-bold text-ink flex items-center gap-1.5"
-              >
-                <Clock className="w-3.5 h-3.5 text-info" />
-                Duração da Rega Manual
-              </label>
-              <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-info text-xs font-extrabold">
-                {manualDuration} min
-              </span>
-            </div>
-            <p className="text-xs text-ink-muted">
-              Tempo padrão ao acionar o botão manual na aba Monitor (teto físico: 15 min).
-            </p>
-            <input
+          {/* v5.73.0 (UX-06): um tempo só para o botão do site e o da caixa, em segundos */}
+          <div className="p-4 rounded-xl bg-sunken/60 border border-line space-y-2" data-testid="manual-duration-default">
+            <ManualDurationPicker
               id="op-manual-duration"
-              type="range"
+              label="Tempo padrão da rega manual"
+              valueSeconds={manualSeconds}
+              onChange={setManualSeconds}
+              isDemoUser={false}
               disabled={disabled || isSaving}
-              min={1}
-              max={15}
-              step={1}
-              value={manualDuration}
-              onChange={(e) => setManualDuration(Number(e.target.value))}
-              className="w-full accent-[#1976D2] cursor-pointer"
             />
+            <p className="text-xs text-ink-muted">
+              Vale para o botão de rega do site e para o botão da caixa (segurar 1 s).
+              {stationBtnMin !== null && (
+                <> Hoje a caixa rega por {stationBtnMin} min{manualSeconds % 60 !== 0 ? `; com ${formatManualDuration(manualSeconds)} ela usará ${wholeMinutesFor(manualSeconds)} min, porque ainda só aceita minutos inteiros` : ''}.</>
+              )}
+            </p>
           </div>
         </div>
 
@@ -203,7 +243,9 @@ export function OperationalSettingsCard({
             className={`p-3.5 rounded-xl border flex items-center gap-2.5 text-xs font-semibold ${
               feedback.type === 'success'
                 ? 'bg-emerald-50 border-emerald-200 text-brand'
-                : 'bg-red-50 border-red-200 text-danger'
+                : feedback.type === 'warning'
+                  ? 'bg-amber-50 border-amber-200 text-warning'
+                  : 'bg-red-50 border-red-200 text-danger'
             }`}
           >
             {feedback.type === 'success' ? (

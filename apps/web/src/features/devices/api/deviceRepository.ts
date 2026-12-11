@@ -191,6 +191,10 @@ export async function updateDeviceOperationalSettings(
   if (newSettings.manualDuration !== undefined) {
     updatePayload['settings.manual_valve_duration'] = newSettings.manualDuration;
   }
+  // v5.73.0 (UX-06): segundos; quem grava aqui também grava os minutos antigos (compatibilidade)
+  if (newSettings.manualDurationS !== undefined) {
+    updatePayload['settings.manual_valve_duration_s'] = newSettings.manualDurationS;
+  }
   if (newSettings.timezoneOffset !== undefined) {
     updatePayload['settings.timezone_offset'] = newSettings.timezoneOffset;
   }
