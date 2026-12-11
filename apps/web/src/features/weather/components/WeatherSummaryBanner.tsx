@@ -86,20 +86,17 @@ export function WeatherSummaryBanner({ device }: WeatherSummaryBannerProps) {
 
   if (isError && !forecast) {
     return (
-      <div className="bg-surface rounded-2xl border border-amber-200 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-xs font-semibold text-warning">
-          <AlertCircle className="w-5 h-5 shrink-0" />
-          <span>
-            Previsão meteorológica Open-Meteo temporariamente indisponível para estas coordenadas.
-          </span>
-        </div>
+      // v5.79.0 (UX-22): uma linha discreta; a previsão é um extra, não um alarme
+      <div className="px-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted" data-testid="weather-unavailable">
+        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <span>Previsão do tempo indisponível agora.</span>
         <button
           type="button"
           onClick={() => refetch()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-ink transition"
+          className="inline-flex items-center gap-1 font-bold text-brand hover:text-brand-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
         >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Tentar Novamente</span>
+          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Tentar de novo</span>
         </button>
       </div>
     );

@@ -9,7 +9,7 @@ export const ROUTE_TITLES: Record<string, string> = {
   '/readings': 'Histórico de leituras',
   '/schedules': 'Agendamentos',
   '/logs': 'Logs e auditoria',
-  '/settings': 'Configurações e OTA',
+  '/settings': 'Configurações',
   '/about': 'Sobre o projeto',
   '/design': 'Design system',
   '/sobre': 'Sobre o projeto',

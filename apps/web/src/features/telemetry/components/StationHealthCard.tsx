@@ -173,12 +173,12 @@ export function StationHealthCard({
               {allGood ? 'Tudo certo' : `Atenção: ${attention.length} ${attention.length === 1 ? 'ponto' : 'pontos'}`}
             </span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 gap-2" data-testid="health-tiles">
             {[
               { icon: <Wifi className="w-4 h-4" />, k: 'Wi-Fi', v: rssiInfo.label, sub: telemetry.rssi !== null ? `${telemetry.rssi} dBm` : 'sem sinal', cls: rssiBadgeClass, tip: 'rssi' as const },
               { icon: <HardDrive className="w-4 h-4" />, k: 'Cartão', v: sdText, sub: telemetry.sdOk ? 'gravando leituras' : 'sem gravação local', cls: walBadgeClass, tip: 'cartaoMemoria' as const },
               { icon: <UploadCloud className="w-4 h-4" />, k: 'Fila de envio', v: queueText, sub: 'leituras esperando a nuvem', cls: walBadgeClass, tip: 'wal' as const },
-              { icon: <Cpu className="w-4 h-4" />, k: 'Firmware', v: telemetry.fw ? `v${telemetry.fw}` : '--', sub: telemetry.part ?? 'partição n/d', cls: 'bg-brand/10 text-brand', tip: 'firmware' as const },
+              { icon: <Cpu className="w-4 h-4" />, k: 'Firmware', v: telemetry.fw ? `v${telemetry.fw}` : '--', sub: telemetry.part ? `partição ${telemetry.part}` : 'instalado', cls: 'bg-brand/10 text-brand', tip: 'firmware' as const },
             ].map((t) => (
               <div key={t.k} className="p-2.5 rounded-xl bg-sunken/60 border border-line flex items-center gap-2.5 min-w-0">
                 <div className={`p-1.5 rounded-lg shrink-0 ${t.cls}`} aria-hidden="true">{t.icon}</div>

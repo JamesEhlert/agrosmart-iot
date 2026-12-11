@@ -56,6 +56,24 @@ interface Feedback {
 /** Primeira versão do firmware com display e botões controláveis. */
 export const LOCAL_CONTROLS_MIN_FW = '5.27.0';
 
+/**
+ * v5.79.0 (UX-23): `fw` é igual ou mais nova que `min`? Compara número a número ("5.32.2" ≥ "5.27.0").
+ * Versão vazia ou estranha conta como "não": o card mostra a mensagem de atualizar.
+ */
+export function isFirmwareAtLeast(fw: string | null | undefined, min: string): boolean {
+  const parse = (v: string) => v.trim().replace(/^v/i, '').split('.').map((x) => Number.parseInt(x, 10));
+  if (!fw) return false;
+  const a = parse(fw);
+  const b = parse(min);
+  if (a.some((n) => !Number.isFinite(n))) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x > y;
+  }
+  return true;
+}
+
 /** Mensagem amigável para recusas da estação ou do servidor. */
 export function friendlyLocalConfigError(reasonOrError: string | null | undefined): string {
   const r = (reasonOrError ?? '').toLowerCase();
@@ -177,10 +195,17 @@ export function LocalControlsCard({ device, disabled = false }: LocalControlsCar
       {!supported && !isLoading && (
         <div className="mb-5 p-3.5 rounded-xl border border-info-soft bg-info-tint/60 text-xs text-info-strong font-semibold flex items-start gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>
-            Disponível a partir do firmware {LOCAL_CONTROLS_MIN_FW}. A estação está com {fwLabel}: atualize em “Atualização de
-            firmware (OTA)” acima.
-          </span>
+          {/* v5.79.0 (UX-23): firmware novo sem o estado da tela no último pacote = só esperar */}
+          {isFirmwareAtLeast(telemetry?.fw, LOCAL_CONTROLS_MIN_FW) ? (
+            <span data-testid="local-controls-waiting">
+              A estação ainda não informou o estado da tela. Ele chega no próximo envio de leituras.
+            </span>
+          ) : (
+            <span data-testid="local-controls-needs-update">
+              Disponível a partir do firmware {LOCAL_CONTROLS_MIN_FW}. A estação está com {fwLabel}: atualize na aba
+              “Firmware”.
+            </span>
+          )}
         </div>
       )}
 

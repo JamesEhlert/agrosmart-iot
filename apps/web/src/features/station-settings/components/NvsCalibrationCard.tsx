@@ -63,10 +63,10 @@ interface NvsCalibrationCardProps {
 }
 
 const INTERVAL_PRESETS = [
-  { ms: 30000, label: '30 seg (Bancada / Stress Test)' },
-  { ms: 60000, label: '1 min (Teste Rápido)' },
-  { ms: 600000, label: '10 min (Modo Campo Padrão)' },
-  { ms: 1800000, label: '30 min (Modo Campo Econômico)' },
+  { ms: 30000, label: '30 s (bancada)' },
+  { ms: 60000, label: '1 min (teste)' },
+  { ms: 600000, label: '10 min (campo, padrão)' },
+  { ms: 1800000, label: '30 min (campo, economia)' },
 ] as const;
 
 export function NvsCalibrationCard({
@@ -279,11 +279,10 @@ export function NvsCalibrationCard({
         </div>
         <div>
           <h2 className="text-base font-extrabold text-ink">
-            Calibração Remota de Hardware & Intervalo (Flash NVS ESP32)
+            Sensor de solo e envio de leituras
           </h2>
           <p className="text-xs text-ink-muted">
-            Envia comando MQTT <code>action: &quot;config&quot;</code> e desperta a telemetria
-            imediatamente (Instant Wakeup v5.22.3)
+            Os ajustes vão para a estação e ficam gravados nela. A estação confirma e já manda uma leitura nova.
           </p>
         </div>
       </div>
@@ -292,7 +291,7 @@ export function NvsCalibrationCard({
         {/* Intervalo de Coleta */}
         <div>
           <span className="block text-xs font-bold text-ink mb-2">
-            Frequência de Envio de Telemetria (Bancada vs. Campo)
+            De quanto em quanto tempo a estação envia leituras
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             {intervalOptions.map((preset) => {
@@ -311,9 +310,6 @@ export function NvsCalibrationCard({
                   }`}
                 >
                   <span className="text-xs block">{preset.label}</span>
-                  <span className="text-[11px] font-mono opacity-80">
-                    {preset.ms.toLocaleString('pt-BR')} ms
-                  </span>
                 </button>
               );
             })}
@@ -370,7 +366,7 @@ export function NvsCalibrationCard({
               htmlFor="nvs-soil-dry"
               className="block text-xs font-bold text-ink mb-1"
             >
-              ADC Solo 100% Seco (solo seco: 100..4080)
+              Leitura com o solo seco (100 a 4080)
             </label>
             <input
               id="nvs-soil-dry"
@@ -400,7 +396,7 @@ export function NvsCalibrationCard({
               htmlFor="nvs-soil-wet"
               className="block text-xs font-bold text-ink mb-1"
             >
-              ADC Solo 100% Molhado (Saturado: 100..4080)
+              Leitura com o solo encharcado (100 a 4080)
             </label>
             <input
               id="nvs-soil-wet"
@@ -450,7 +446,7 @@ export function NvsCalibrationCard({
         <div className="flex items-center justify-between gap-3 pt-2">
           <span className="text-xs font-medium text-ink-muted flex items-center gap-1.5">
             <Cpu className="w-3.5 h-3.5 text-brand" />
-            Delta ADC atual: <strong>{soilDry - soilWet}</strong> (mínimo exigido: 100)
+            Diferença entre seco e encharcado: <strong>{soilDry - soilWet}</strong> (mínimo 100)
           </span>
 
           <button

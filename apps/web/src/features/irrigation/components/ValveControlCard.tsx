@@ -53,6 +53,7 @@ import {
   resolveManualValveSeconds,
 } from '../model/manualDuration';
 import { revealAnchor } from '../../../shared/lib/revealAnchor';
+import { settingsHref } from '../../station-settings/model/settingsTabs';
 import {
   LastConfirmation,
   ValveButtonIcon,
@@ -328,7 +329,7 @@ export function ValveControlCard({
                 {' · '}
                 {/* v5.74.1 (UX-12): leva direto ao card do tempo padrão, destaca e foca o controle */}
                 <Link
-                  to="/settings"
+                  to={settingsHref('rega')}
                   onClick={() => {
                     void revealAnchor([MANUAL_DEFAULT_ANCHOR_ID]).then((found) => {
                       if (found) document.getElementById(MANUAL_DEFAULT_INPUT_ID)?.focus({ preventScroll: true });

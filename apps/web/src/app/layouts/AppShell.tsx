@@ -43,7 +43,6 @@ import {
   Cpu,
   ArrowUpCircle,
   Droplets,
-  ShieldCheck,
   Lock,
   AlertTriangle,
   ScrollText,
@@ -79,7 +78,7 @@ const NAV_ITEMS = [
   { to: '/readings', label: 'Histórico de Leituras', shortLabel: 'Leituras', icon: List },
   { to: '/schedules', label: 'Agendamentos', shortLabel: 'Agenda', icon: CalendarClock },
   { to: '/logs', label: 'Logs & Auditoria', shortLabel: 'Logs', icon: ScrollText },
-  { to: '/settings', label: 'Configurações & OTA', shortLabel: 'Config', icon: Settings },
+  { to: '/settings', label: 'Configurações', shortLabel: 'Config', icon: Settings },
   { to: '/about', label: 'Sobre o Projeto', shortLabel: 'Sobre', icon: BookOpen },
 ] as const;
 
@@ -255,19 +254,7 @@ export function AppShell() {
                 </p>
               </div>
             </div>
-          ) : (
-            <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/80 flex items-center gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-brand shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-brand-strong truncate">
-                  Segurança Zero-Trust Ativa
-                </p>
-                <p className="text-[11px] text-ink-muted truncate">
-                  JWT RS256 + mTLS X.509
-                </p>
-              </div>
-            </div>
-          )}
+          ) : null /* v5.79.0 (UX-22): o selo "Zero-Trust / JWT / mTLS" saiu do menu; a explicação fica na Sobre */}
 
           {/* v5.45.0 (WEB-31): sem e-mail na tela (aparece em compartilhamento de tela);
               mostra iniciais, nome e o papel da conta. */}

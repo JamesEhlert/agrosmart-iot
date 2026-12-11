@@ -313,12 +313,12 @@ export function SensorSummaryGrid({
       ) : (
         <Cloud className="w-5 h-5" />
       ),
-      label: telemetry.rainDetected ? 'Chovendo Agora!' : 'Chuva (Seco)',
+      label: telemetry.rainDetected ? 'Chovendo agora' : 'Chuva',
       chartKey: 'rain',
       value: `${telemetry.rainPct}%`,
       subLabel: telemetry.rainDetected
-        ? 'Edge Rain Interlock ativo na placa'
-        : `ADC Chuva: ${telemetry.rainRaw} / 4095`,
+        ? 'A estação segura a rega enquanto chove'
+        : 'Sem chuva', // v5.79.0 (UX-22): sem o valor bruto do sensor (ADC) na tela inicial
       accentColor: telemetry.rainDetected ? AgroColors.info : AgroColors.sensorRain,
       progressPct: telemetry.rainPct,
     });

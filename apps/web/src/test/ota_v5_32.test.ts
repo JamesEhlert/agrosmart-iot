@@ -217,9 +217,10 @@ describe('Fase 3 / Parte A — OTA Anti-Downgrade e Assinatura (v5.32.0)', () =>
     expect(codeOnly).not.toContain('handleManualSubmit');
     expect(codeOnly).not.toContain('s3Key');
     expect(codeOnly).not.toContain('<input');
-    expect(codeOnly).toContain('4. Self-Test e Auto-Rollback');
+    // v5.79.0 (UX-20): mesmo conteúdo do passo 4 (90 s conectada, prazo de 10 min, volta sozinha), em português simples
+    expect(codeOnly).toContain('4. Testar ou voltar');
     expect(codeOnly).toContain(
-      'Aprova a nova versão após 90 s contínuos conectada à AWS (prazo total de 10 min); se falhar, volta à versão anterior',
+      'Fica com a versão nova só depois de 90 s seguidos conectada à nuvem (prazo de 10 min); senão, volta sozinha à anterior',
     );
   });
 

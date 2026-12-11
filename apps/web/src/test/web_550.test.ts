@@ -74,7 +74,9 @@ describe('WEB-550 localização da estação e fuso', () => {
     expect((card.match(/disabled=\{disabled/g) ?? []).length).toBeGreaterThanOrEqual(6);
     expect(existsSync(resolve(__dirname, '../features/station-settings/components/WeatherGpsCard.tsx'))).toBe(false);
     const page = src('pages/SettingsPage.tsx');
-    expect(page).toContain('<StationLocationCard device={selectedDevice} disabled={isDemoUser} />');
+    // v5.79.0 (UX-24): o convidado nem recebe o cartão (vê GuestSettingsSummary antes das abas)
+    expect(page).toContain('<StationLocationCard device={selectedDevice} />');
+    expect(page.indexOf('<GuestSettingsSummary')).toBeLessThan(page.indexOf('<StationLocationCard'));
     expect(page).not.toContain('WeatherGpsCard');
   });
 

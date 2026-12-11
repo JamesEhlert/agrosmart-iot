@@ -22,7 +22,7 @@ const NAV: (CommandItem & { to: string })[] = [
   { id: 'nav-readings', label: 'Histórico de leituras', group: 'Ir para', to: '/readings', keywords: 'leituras csv exportar tabela', shortcut: ['G', 'R'] },
   { id: 'nav-schedules', label: 'Agendamentos', group: 'Ir para', to: '/schedules', keywords: 'agenda rotina horario rega', shortcut: ['G', 'A'] },
   { id: 'nav-logs', label: 'Logs & Auditoria', group: 'Ir para', to: '/logs', keywords: 'eventos historico ack comandos', shortcut: ['G', 'L'] },
-  { id: 'nav-settings', label: 'Configurações & OTA', group: 'Ir para', to: '/settings', keywords: 'firmware atualizar calibracao display botoes passe convidado', shortcut: ['G', 'C'] },
+  { id: 'nav-settings', label: 'Configurações', group: 'Ir para', to: '/settings', keywords: 'firmware atualizar calibracao display botoes passe convidado', shortcut: ['G', 'C'] },
   { id: 'nav-about', label: 'Sobre o projeto', group: 'Ir para', to: '/about', keywords: 'arquitetura seguranca contato', shortcut: ['G', 'S'] },
   { id: 'nav-design', label: 'Design system', group: 'Ir para', to: '/design', keywords: 'cores componentes paleta', shortcut: ['G', 'D'] },
 ];

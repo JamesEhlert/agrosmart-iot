@@ -55,7 +55,7 @@ import { fetchTelemetryHistory } from '../api/telemetryApi';
 import { TelemetryModel } from '../model/telemetry.types';
 import { formatWithDeviceTimezone } from '../../../shared/lib/formatters';
 import { stationParts } from '../model/chartTime';
-import { defaultReadingsView, groupReadingsByDay, type ReadingsViewMode } from '../model/readingsView';
+import { defaultReadingsView, groupReadingsByDay, readSavedReadingsView, saveReadingsView, showFirmwareAt, type ReadingsViewMode } from '../model/readingsView';
 import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
 import { CustomRangeInput, formatCount, stationIsoDay } from '../../events/model/logQuery';
 import {
@@ -132,7 +132,9 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   // v5.58.0 (MOB-06): no celular abre na lista compacta (1 leitura ≈ 1/5 da altura do cartão)
-  const [viewMode, setViewMode] = useState<ReadingsViewMode>(() => defaultReadingsView());
+  const [viewMode, setViewModeState] = useState<ReadingsViewMode>(() => readSavedReadingsView() ?? defaultReadingsView());
+  // v5.79.0: a visão escolhida fica lembrada neste navegador
+  const setViewMode = (mode: ReadingsViewMode) => { setViewModeState(mode); saveReadingsView(mode); };
   const [showLegend, setShowLegend] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -602,7 +604,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                         Chuva Ativa
                       </span>
                     )}
-                    {item.fw && (
+                    {showFirmwareAt(pageItems, idx) && (
                       <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sunken text-ink-muted text-xs font-bold">
                         <Cpu className="w-3.5 h-3.5 text-brand" />v{item.fw}
                         {item.part ? ` (${item.part})` : ''}
@@ -814,7 +816,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                       {item.rainPct}%
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap font-mono text-ink-muted">
-                      {item.fw ? `v${item.fw} (${item.part ?? 'n/d'})` : '--'}
+                      {showFirmwareAt(pageItems, idx) ? `v${item.fw}${item.part ? ` (${item.part})` : ''}` : ''}
                     </td>
                   </tr>
                 ))}

@@ -314,13 +314,14 @@ export function DemoAccessManagerCard({ device }: DemoAccessManagerCardProps) {
           </div>
           <div>
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand block">
-              Exclusivo do Proprietário • Zero-Credential Server-Side (SHA-256)
+              Só você vê esta parte
             </span>
             <h2 className="text-base font-extrabold text-ink">
-              Gerador de Passe de Uso Único — Modo Usuário Teste
+              Acesso de convidado
             </h2>
             <p className="text-xs text-ink-muted">
-              Gera o token no backend AWS (<code>AGRO-XXXX-XXXX</code>), isola o hash e a sessão em <code>private/demo_auth</code> e serve uma projeção sanitizada para a Demo
+              Crie um passe temporário para um recrutador ou convidado testar o sistema. O código vale para um login e
+              expira sozinho; o convidado nunca vê seus dados pessoais.
             </p>
           </div>
         </div>

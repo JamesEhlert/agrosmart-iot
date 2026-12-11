@@ -24,6 +24,7 @@ import { isFailedLog, isSecurityLog, isSkippedWateringLog, isUnconfirmedLog } fr
 import { isOtaEffectivelyActive, isOtaStale } from '../../firmware-update/model/otaLiveness';
 import { isOtaSupersededByInstalledFw } from '../../devices/model/device.schema';
 import { assessRainRisk, formatPressureDelta } from '../../telemetry/model/pressureTrend';
+import { settingsHref } from '../../station-settings/model/settingsTabs';
 
 export type NotificationSeverity = 'critical' | 'warning' | 'info' | 'success';
 
@@ -108,7 +109,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
         title: 'Botão da estação travado',
         body: `${which} está apertado há mais de 10 s e foi ignorado. Verifique umidade ou fio em curto na caixa.`,
         at: telemetry.timestamp ?? null,
-        link: { to: '/settings', label: 'Ver display e botões', anchors: ['display-botoes'] },
+        link: { to: settingsHref('estacao'), label: 'Ver display e botões', anchors: ['display-botoes'] },
       });
     }
     if (telemetry.protections?.ackOutboxFault) {
@@ -132,7 +133,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
       title: `Nova versão do firmware: v${device.availableOta.version}`,
       body: `A estação está com v${device.currentFw ?? '?'}. A atualização é assinada e volta sozinha se algo der errado.`,
       at: null,
-      link: { to: '/settings', label: 'Atualizar firmware', anchors: ['firmware'] },
+      link: { to: settingsHref('firmware'), label: 'Atualizar firmware', anchors: ['firmware'] },
     });
   }
   // v5.60.0: "em andamento" só dentro do prazo; vencido vira aviso de "sem resposta"
@@ -147,7 +148,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
       title: 'Atualização de firmware sem resposta',
       body: 'A estação não respondeu ao pedido a tempo e ele expirou. Confira se ela está online e tente de novo.',
       at: null,
-      link: { to: '/settings', label: 'Ver atualização', anchors: ['firmware'] },
+      link: { to: settingsHref('firmware'), label: 'Ver atualização', anchors: ['firmware'] },
     });
   } else if (device.otaStatus && isOtaEffectivelyActive(device.otaStatus, nowMs)) {
     out.push({
@@ -157,7 +158,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
       title: 'Atualização de firmware em andamento',
       body: 'Não desligue a estação até a confirmação da nova versão.',
       at: null,
-      link: { to: '/settings', label: 'Acompanhar', anchors: ['firmware'] },
+      link: { to: settingsHref('firmware'), label: 'Acompanhar', anchors: ['firmware'] },
     });
   }
 
@@ -223,7 +224,7 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
             ? 'A previsão de chuva está ligada: regas agendadas podem ser puladas para economizar água.'
             : 'A previsão de chuva está desligada: considere pausar as agendas ou ligá-la em Configurações.',
           at: null,
-          link: { to: ai ? '/schedules' : '/settings', label: ai ? 'Ver agendas' : 'Abrir configurações', anchors: [ai ? 'lista-agendas' : 'localizacao'] },
+          link: { to: ai ? '/schedules' : settingsHref('local'), label: ai ? 'Ver agendas' : 'Abrir configurações', anchors: [ai ? 'lista-agendas' : 'localizacao'] },
         });
       }
     });

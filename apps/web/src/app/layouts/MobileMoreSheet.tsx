@@ -19,7 +19,7 @@ import { diagnosticsAvailable, openDiagnostics } from './DiagnosticsLauncher';
 
 const MORE_LINKS = [
   { to: '/logs', label: 'Logs & Auditoria', hint: 'Comandos e confirmações', icon: ScrollText },
-  { to: '/settings', label: 'Configurações', hint: 'Estação, clima e OTA', icon: Settings },
+  { to: '/settings', label: 'Configurações', hint: 'Rega, local, sensor e firmware', icon: Settings },
   { to: '/about', label: 'Sobre', hint: 'Arquitetura e contato', icon: BookOpen },
 ] as const;
 

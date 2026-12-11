@@ -160,10 +160,10 @@ export function OperationalSettingsCard({
         </div>
         <div>
           <h2 className="text-base font-extrabold text-ink">
-            Parâmetros Operacionais de Irrigação
+            Rega
           </h2>
           <p className="text-xs text-ink-muted">
-            Usados pelo agendador na nuvem a cada minuto e pela rega manual
+            Valem para a rega manual e para as agendas
           </p>
         </div>
       </div>
@@ -176,7 +176,7 @@ export function OperationalSettingsCard({
               htmlFor="op-device-name"
               className="block text-xs font-bold text-ink mb-1.5"
             >
-              Nome Amigável da Estação
+              Nome da estação
             </label>
             <div className="relative">
               <Tag className="w-4 h-4 text-ink-muted absolute left-3.5 top-3" />

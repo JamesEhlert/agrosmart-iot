@@ -19,6 +19,21 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.79.0] — 2026-12-11
+
+### Changed
+- Settings is split into tabs (Watering, Location and forecast, Sensor and display, Firmware, Guest); the tab is kept
+  in the URL so notification links land on the right one. Card titles use plain language instead of internal jargon.
+- Guests see a short read-only summary of how the station is configured instead of disabled form fields.
+- Reading history opens as a table on desktop (list on phones), remembers the chosen view, and shows the firmware
+  version only when it changes.
+- Home: unavailable forecast is a single quiet line, the rain card no longer shows the raw sensor value, and the
+  station health tiles no longer truncate.
+
+### Fixed
+- The display card no longer asks to update firmware 5.32.2 to 5.27.0 when the latest packet simply has not reported
+  the display state yet.
+
 ## [web 5.78.1] — 2026-12-11
 
 ### Fixed

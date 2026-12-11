@@ -31,7 +31,6 @@
 :where(.dark) .bg-emerald-100{background-color:rgb(19 57 38)}
 :where(.dark) .bg-emerald-50{background-color:rgb(19 57 39)}
 :where(.dark) .bg-emerald-50\/70{background-color:rgb(19 57 39 / 0.7)}
-:where(.dark) .bg-emerald-50\/80{background-color:rgb(19 57 39 / 0.8)}
 :where(.dark) .bg-emerald-500\/15{background-color:rgb(15 170 119 / 0.15)}
 :where(.dark) .bg-emerald-600{background-color:rgb(5 138 97)}
 :where(.dark) .bg-orange-100{background-color:rgb(57 41 19)}
@@ -86,7 +85,6 @@
 :where(.dark) .border-amber-300{border-color:rgb(171 141 43)}
 :where(.dark) .border-blue-200{border-color:rgb(39 68 104)}
 :where(.dark) .border-emerald-200{border-color:rgb(39 104 74)}
-:where(.dark) .border-emerald-200\/80{border-color:rgb(39 104 74 / 0.8)}
 :where(.dark) .border-emerald-300{border-color:rgb(43 171 120)}
 :where(.dark) .border-orange-200{border-color:rgb(104 74 39)}
 :where(.dark) .border-orange-200\/60{border-color:rgb(104 74 39 / 0.6)}

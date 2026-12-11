@@ -98,9 +98,9 @@ describe('MOB-07 gráfico no celular', () => {
 describe('MOB-06 leituras em lista compacta', () => {
   it('WEB-558-09 celular abre na lista; computador nos cartões; sem matchMedia não quebra', () => {
     expect(defaultReadingsView({ matchMedia: () => ({ matches: true }) })).toBe('list');
-    expect(defaultReadingsView({ matchMedia: () => ({ matches: false }) })).toBe('cards');
-    expect(defaultReadingsView(undefined)).toBe('cards');
-    expect(defaultReadingsView({ matchMedia: () => { throw new Error('x'); } })).toBe('cards');
+    expect(defaultReadingsView({ matchMedia: () => ({ matches: false }) })).toBe('table');
+    expect(defaultReadingsView(undefined)).toBe('table');
+    expect(defaultReadingsView({ matchMedia: () => { throw new Error('x'); } })).toBe('table');
   });
 
   it('WEB-558-10 agrupa por dia no fuso da estação, mantendo ordem e numeração', () => {

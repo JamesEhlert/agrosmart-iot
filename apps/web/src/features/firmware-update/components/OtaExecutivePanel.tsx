@@ -77,23 +77,23 @@ interface OtaFeedbackState {
 const OTA_STEPS = [
   {
     step: 1,
-    title: '1. Assinatura S3 & Lock ACID',
-    desc: 'Lambda valida assinatura ECDSA no S3 e gera Pre-Signed URL HTTPS',
+    title: '1. Conferir a assinatura',
+    desc: 'A nuvem confere a assinatura digital do arquivo e gera um link temporário e seguro',
   },
   {
     step: 2,
-    title: '2. Download TLS & SHA-256',
-    desc: 'ESP32 baixa em blocos de 1 KB e confere integridade e assinatura',
+    title: '2. Baixar e conferir',
+    desc: 'A estação baixa em pedaços e confere que o arquivo chegou inteiro e não foi alterado',
   },
   {
     step: 3,
-    title: '3. Graceful Drain & Reboot',
-    desc: 'Drena fila da RAM para o MicroSD WAL e alterna partição Flash',
+    title: '3. Guardar e reiniciar',
+    desc: 'Guarda no cartão de memória as leituras que ainda não subiram e reinicia na versão nova',
   },
   {
     step: 4,
-    title: '4. Self-Test e Auto-Rollback',
-    desc: 'Aprova a nova versão após 90 s contínuos conectada à AWS (prazo total de 10 min); se falhar, volta à versão anterior',
+    title: '4. Testar ou voltar',
+    desc: 'Fica com a versão nova só depois de 90 s seguidos conectada à nuvem (prazo de 10 min); senão, volta sozinha à anterior',
   },
 ] as const;
 
@@ -271,13 +271,13 @@ export function OtaExecutivePanel({
           </div>
           <div>
             <h2 className="text-base font-extrabold text-ink">
-              Painel Executivo de Atualização Remota (Dual-Bank OTA S3 + ECDSA)
+              Atualização do firmware
             </h2>
             <p className="text-xs text-ink-muted">
-              Firmware reportado pela estação:{' '}
+              Versão na estação:{' '}
               <strong className="text-brand-strong">
-                {device.currentFw ? `v${device.currentFw}` : 'Não informado'} (
-                {device.currentPartition ?? 'partição não informada'})
+                {device.currentFw ? `v${device.currentFw}` : 'ainda não informada'}
+                {device.currentPartition ? ` (${device.currentPartition})` : ''}
               </strong>
             </p>
           </div>
@@ -285,7 +285,7 @@ export function OtaExecutivePanel({
 
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sunken text-ink">
           <ShieldCheck className="w-4 h-4 text-brand" />
-          Arquitetura Dual-Bank (app0 ⇄ app1)
+          Volta sozinha se der errado
         </span>
       </div>
 
@@ -399,8 +399,17 @@ export function OtaExecutivePanel({
         </div>
       )}
 
-      {/* 2. Stepper Visual das 4 Etapas do Motor OTA */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* 2. As 4 etapas: abertas durante uma atualização (ou erro); fechadas em "Como funciona" no resto (v5.79.0, UX-20) */}
+      <details
+        className="group rounded-xl"
+        open={stateTone === 'active' || stateTone === 'error'}
+        data-testid="ota-steps"
+      >
+        <summary className="cursor-pointer select-none text-xs font-bold text-ink-soft hover:text-ink list-none inline-flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded">
+          <span className="transition-transform group-open:rotate-90" aria-hidden="true">›</span>
+          Como a atualização funciona (4 etapas)
+        </summary>
+      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {OTA_STEPS.map((item) => {
           const isCompleted =
             (stateTone === 'success' && item.step <= 4) ||
@@ -443,6 +452,7 @@ export function OtaExecutivePanel({
           );
         })}
       </div>
+      </details>
 
       {/* Status Detalhado do Último Ciclo OTA */}
       {device.otaStatus.status && (
@@ -458,7 +468,7 @@ export function OtaExecutivePanel({
           }`}
         >
           <div className="font-bold">
-            Status OTA ({supersededByInstalled ? 'Versão já instalada' : otaStale ? 'Sem resposta' : translateOtaStatus(device.otaStatus.status)}):{' '}
+            Situação ({supersededByInstalled ? 'Versão já instalada' : otaStale ? 'Sem resposta' : translateOtaStatus(device.otaStatus.status)}):{' '}
             <span className="font-normal text-ink">
               {supersededByInstalled
                 ? `A estação já está na v${device.currentFw} (instalada por outro meio, como o cabo USB). O pedido anterior foi encerrado e não há nada pendente.`
@@ -472,7 +482,7 @@ export function OtaExecutivePanel({
                     ? otaDeadline
                       ? `Operação OTA em processamento... (aguardando a estação até ${fmtTime(otaDeadline)})`
                       : 'Operação OTA em processamento...'
-                    : 'Aguardando próximo evento OTA'}
+                    : 'nenhuma atualização em andamento'}
             </span>
           </div>
           {device.otaStatus.targetVersion && (

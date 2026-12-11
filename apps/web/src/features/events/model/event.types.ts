@@ -468,6 +468,8 @@ export function translateOtaStatus(status?: string | null): string {
       return 'Falhou';
     case 'publish_failed':
       return 'Falha ao publicar';
+    case 'idle':
+      return 'Parada'; // v5.79.0: antes aparecia "IDLE"
     default:
       return s ? s.toUpperCase() : '—';
   }
