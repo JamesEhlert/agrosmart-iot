@@ -190,6 +190,13 @@ history contains release snapshots rather than every working commit.
   soil sensor fault or a stale reading there is no question. The choice is recorded in the diagnostics
   export (`ui.valve.start_advice`). Interface only: authorization stays on the server.
 
+## [repo 1.15.0] — 2026-12-12
+
+### Security
+- The public exporter now has two more fail-closed checks: any file under the private `docs/` folder is refused
+  even if an allowlist line covers it by mistake, and any file that carries the private-only marker is refused
+  wherever it is copied. Both run before anything is written, and the marker is part of the scanner self-test.
+
 ## [repo 1.14.0] — 2026-12-11
 
 ### Fixed
