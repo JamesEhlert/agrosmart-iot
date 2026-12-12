@@ -2,7 +2,8 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/model/stationNow.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.53.0 (porcentagem sem espaço, como o resto do Monitor); v5.52.0 (frase do solo
+ * VERSÃO: v5.81.3 (WEB-NOW-UNCERT-01: com o comando a caminho ou sem confirmação, o topo diz isso
+ *         e nunca "Tudo certo"/"Fechada"); v5.53.0 (porcentagem sem espaço, como o resto do Monitor); v5.52.0 (frase do solo
  *         coerente com "nenhuma rotina ativa")
  * PROPÓSITO: Regras puras do cartão "Agora na estação" (Monitor): responde "está tudo
  *            bem?" com um nível (ok / atenção / problema), uma frase e quatro resumos
@@ -33,11 +34,18 @@ export interface StationNowInput {
   nextRun: { whenText: string; relText: string; label: string | null } | null;
   nowMs: number;
   tzOffset: number;
+  /**
+   * web 5.81.3 (WEB-NOW-UNCERT-01): o que o card da irrigação sabe do último comando
+   * (`valveCommandStatus.ts`). Sem o campo, como antes.
+   */
+  command?: { busyAction: 'on' | 'off' | null; uncertain: boolean };
 }
 
 export interface NowTile {
   title: string;
   detail: string;
+  /** web 5.81.3: texto curto para o chip do celular (quando o título não cabe). */
+  chip?: string;
 }
 
 export interface StationNowView {
@@ -67,7 +75,15 @@ export function assessStationNow(i: StationNowInput): StationNowView {
     : null;
 
   // ---- válvula
-  const valve: NowTile = i.valveOpen
+  // web 5.81.3 (WEB-NOW-UNCERT-01): o comando em curso ou sem resposta vence o último estado lido.
+  const busy = i.command?.busyAction ?? null;
+  const uncertain = Boolean(i.command?.uncertain) && !busy;
+  const lastKnown = i.valveOpen ? 'aberta' : 'fechada';
+  const valve: NowTile = busy
+    ? { title: busy === 'on' ? 'Iniciando' : 'Parando', detail: 'aguardando a estação confirmar', chip: 'Enviando' }
+    : uncertain
+      ? { title: 'Não confirmado', detail: `a válvula pode estar aberta (último dado: ${lastKnown})`, chip: 'Incerta' }
+      : i.valveOpen
     ? { title: 'Regando', detail: fim ? `termina às ${fim}` : 'em andamento' }
     : i.valvePending
       ? { title: 'Iniciando', detail: 'aguardando a estação confirmar' }
@@ -114,7 +130,29 @@ export function assessStationNow(i: StationNowInput): StationNowView {
     level, headline, detail, valve, soil, next, clock,
   });
   if (!i.isOnline) {
-    return out('problem', 'Estação offline', 'Sem conexão com a nuvem: as regas agendadas não chegam até ela.');
+    return out(
+      'problem',
+      'Estação offline',
+      uncertain || busy
+        ? 'Sem conexão com a nuvem, e o último comando não foi confirmado: a válvula pode estar aberta. Confira no local.'
+        : 'Sem conexão com a nuvem: as regas agendadas não chegam até ela.',
+    );
+  }
+  if (uncertain) {
+    return out(
+      'attention',
+      'Estado da válvula não confirmado',
+      'A estação não respondeu ao último comando e a válvula pode estar aberta. Use "Enviar parada de segurança" no card Irrigação.',
+    );
+  }
+  if (busy) {
+    return out(
+      'attention',
+      'Aguardando a estação',
+      busy === 'on'
+        ? 'Pedido de rega enviado; ainda sem a confirmação da estação.'
+        : 'Pedido de parada enviado; ainda sem a confirmação da estação.',
+    );
   }
   if (i.freshness === 'stale') {
     return out('problem', 'Sem leituras recentes', 'A última leitura é antiga. Confira a energia e o Wi-Fi da estação.');

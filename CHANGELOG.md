@@ -19,6 +19,21 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.81.3] — 2026-12-12
+
+### Fixed
+- The "Now at the station" summary at the top of the Monitor reads the same command state as the irrigation card.
+  While a command is on its way it says "Waiting for the station"; when the station did not confirm, it says the
+  valve state is not confirmed (the valve may be open), shows the last known value and links to the safety stop.
+  It never says "All good / Closed" while the irrigation card says "State not confirmed".
+- The end-to-end tests' fake Firestore now understands `onSnapshot(ref, options, next)`, the form used to confirm
+  commands. Before, that listener never fired and the test passed through the fallback polling; now a test proves
+  the confirmation arrives through the real-time listener, and any error inside the fake fails the run.
+- The "Update to vX" button and the "Settings" item of the mobile "More" menu (with the OTA badge) open the
+  Firmware tab instead of the Irrigation tab.
+- When the station is offline with the valve open or unconfirmed, the irrigation card says the stop cannot be sent
+  or confirmed right now and to close the water valve on site.
+
 ## [web 5.81.2] — 2026-12-12
 
 ### Fixed

@@ -25,8 +25,12 @@ on:
 permissions:
   contents: read
 
+# One queue per tag. A single shared group keeps only ONE pending run: when a release pushes several
+# tags at once, GitHub cancels the older pending runs and those tags get no release (12/12/2026:
+# web-v5.81.2 and ack-v5.36.0). Runs for the same tag still wait for each other, and publish skips a
+# release that already exists, so a backfill that overlaps a tag push is harmless.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

@@ -70,6 +70,7 @@ import { startRealtimeProbe } from '../../shared/lib/realtimeProbe';
 import { firestoreDb } from '../../shared/config/firebase';
 import { PageErrorBoundary } from './PageErrorBoundary';
 import { MobileMoreSheet } from './MobileMoreSheet';
+import { settingsHref } from '../../features/station-settings/model/settingsTabs';
 import { isMoreRoute, MOBILE_PRIMARY_ROUTES, pageTitle } from '../router/routeMeta';
 
 const NAV_ITEMS = [
@@ -356,7 +357,9 @@ export function AppShell() {
 
             {selectedDevice?.hasUpdateAvailable && (
               <NavLink
-                to="/settings"
+                // web 5.81.3 (WEB-NAV-OTA-01): abre a aba Firmware (antes caía na aba Rega)
+                to={settingsHref('firmware')}
+                data-testid="topbar-ota-update"
                 className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#00E676] hover:bg-[#00C853] text-[#1B5E20] dark:text-[#1B5E20] font-extrabold text-xs shadow-sm transition"
               >
                 <ArrowUpCircle className="w-4 h-4" />

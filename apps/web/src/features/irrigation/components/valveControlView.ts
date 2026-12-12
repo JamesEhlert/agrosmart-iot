@@ -140,6 +140,14 @@ function defaultFormatTime(ms: number): string {
 export function resolveValveStatusLine(i: ValveStatusInput): ValveStatusLine {
   const fmt = i.formatTime ?? defaultFormatTime;
   if (!i.isOnline) {
+    // web 5.81.3 (WEB-STOP-OFFLINE-01, auditoria externa F04): com rega aberta ou em dúvida, dizer o
+    // que fazer. A parada remota offline só será liberada depois do TB-38 parte 2 (sessão persistente).
+    if (i.isValveOpen || i.confirmationUncertain) {
+      return {
+        tone: 'error',
+        text: 'Sem conexão com a estação: a parada não pode ser enviada nem confirmada agora. Se a água estiver correndo, feche o registro no local.',
+      };
+    }
     return { tone: 'error', text: 'Estação offline. O acionamento remoto fica bloqueado por segurança.' };
   }
   if (i.otaActive) {

@@ -5,7 +5,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Recusas 400/403/429 e Teto Demo)
  * DATA DE ATUALIZAÇÃO: 2026-11-23T21:00:00Z (UTC)
- * VERSÃO: v5.81.2 (confirmação atrasada depois do prazo: WEB-LATE-ACK-01); v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
+ * VERSÃO: v5.81.3 (o estado do comando vale para a tela inteira: WEB-NOW-UNCERT-01); v5.81.2 (confirmação atrasada depois do prazo: WEB-LATE-ACK-01); v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
  * PROPÓSITO: Hook que gerencia o acionamento/parada da válvula, o cronômetro regressivo
  *            de 1 segundo e grava as transições de fase em UTC (diagnostics.ts).
  * CHANGELOG:
@@ -55,6 +55,7 @@ import {
   translateValveRejectionReason,
 } from '../model/command.types';
 import { formatManualDuration, resolveManualValveSeconds } from '../model/manualDuration';
+import { readUncertainty, setValveCommandBusy, storeUncertainty } from '../model/valveCommandStatus';
 
 export type ValvePhase = 'idle' | 'sending_http' | 'waiting_ack';
 
@@ -311,20 +312,9 @@ export function classifyValveCommandError(
   };
 }
 
-// Preserve uncertainty during remount/navigation and, when available, tab reloads.
-const uncertainDevices = new Set<string>();
+// A marca "sem confirmação" (memória + sessionStorage) mora em `valveCommandStatus.ts` desde a
+// 5.81.3, para o topo do Monitor ler o mesmo estado (WEB-NOW-UNCERT-01).
 const deviceOperationTokens = new Map<string, symbol>();
-function readUncertainty(deviceId: string): boolean {
-  try { return uncertainDevices.has(deviceId) || globalThis.sessionStorage?.getItem(`agro:valve-unconfirmed:${deviceId}`) === '1'; }
-  catch { return uncertainDevices.has(deviceId); }
-}
-function storeUncertainty(deviceId: string, value: boolean): void {
-  if (value) uncertainDevices.add(deviceId); else uncertainDevices.delete(deviceId);
-  try {
-    if (value) globalThis.sessionStorage?.setItem(`agro:valve-unconfirmed:${deviceId}`, '1');
-    else globalThis.sessionStorage?.removeItem(`agro:valve-unconfirmed:${deviceId}`);
-  } catch { /* Storage unavailable: preserve the conservative in-memory state. */ }
-}
 
 export function useValveControl(
   device: DeviceModel,
@@ -352,6 +342,8 @@ export function useValveControl(
   };
 
   const isBusyRef = useRef<boolean>(false);
+  // web 5.81.3 (WEB-NOW-UNCERT-01): ação do comando em curso, publicada para a tela inteira.
+  const busyActionRef = useRef<'on' | 'off' | null>(null);
   const opGenerationRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   // web 5.81.2 (WEB-LATE-ACK-01): escuta do comando depois do prazo (cancelada por novo clique,
@@ -484,6 +476,15 @@ export function useValveControl(
     };
   }, [device.id]);
 
+  // web 5.81.3 (WEB-NOW-UNCERT-01): o topo do Monitor sabe que há um comando a caminho.
+  useEffect(() => {
+    setValveCommandBusy(device.id, phase !== 'idle' ? busyActionRef.current ?? 'on' : null);
+  }, [phase, device.id]);
+  useEffect(() => {
+    const id = device.id;
+    return () => setValveCommandBusy(id, null);
+  }, [device.id]);
+
   useEffect(() => {
     if (cooldownSec <= 0) return;
     const timer = globalThis.setInterval(() => {
@@ -547,6 +548,7 @@ export function useValveControl(
     const operationToken = Symbol(stableCmdId);
     deviceOperationTokens.set(targetDeviceId, operationToken);
     const intendedAction = shouldStop ? 'off' : 'on';
+    busyActionRef.current = intendedAction;
     const t0Total = performance.now();
 
     logWebDiagnostic('INFO', 'ui.valve.toggle_click', {

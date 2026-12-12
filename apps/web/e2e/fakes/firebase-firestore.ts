@@ -6,7 +6,16 @@
  * `devices/{id}/commands/{command_id}`), todo `onSnapshot` daquele documento ou coleção recebe a
  * foto nova, como no Firestore de verdade. Datas no formato `{ "__ts": "<ISO>" }` viram `Timestamp`.
  * Gravações do site (`setDoc`, `updateDoc`, `addDoc`...) ficam em `window.__E2E__.writes`.
+ *
+ * web 5.81.3 (E2E-FAKE-SNAP-01, auditoria externa F03): `onSnapshot` aceita as mesmas formas do
+ * Firebase de verdade, inclusive `onSnapshot(ref, { includeMetadataChanges }, next, error)`, que é a
+ * usada pela confirmação do comando (`commandApi.ts`). Antes o falso lia as opções como `{ next }`,
+ * o ouvinte nunca recebia nada e o erro sumia no console: o teste passava pela consulta de reserva.
+ * Agora todo erro do falso fica em `window.__E2E__.fakeErrors` (o teste exige lista vazia) e cada
+ * leitura direta ao "servidor" (`getDocFromServer`) é contada em `window.__E2E__.serverReads`.
  */
+import { parseSnapshotArgs } from './snapshotArgs';
+
 type Data = Record<string, unknown>;
 type Path = string[];
 type Constraint = { t: string; f?: string; op?: string; v?: unknown; dir?: string; n?: number; d?: { id: string } };
@@ -18,7 +27,17 @@ type E2EState = {
   writes?: Array<{ op: string; path: string; data?: unknown }>;
   deny?: string[];
   write?: (path: string, data: Data, merge?: boolean) => void;
+  /** web 5.81.3: erros dentro do falso (antes engolidos pelo console). */
+  fakeErrors?: string[];
+  /** web 5.81.3: leituras diretas ao "servidor" por caminho (getDocFromServer). */
+  serverReads?: Record<string, number>;
 };
+
+function fakeError(where: string, e: unknown) {
+  const msg = `${where}: ${e instanceof Error ? e.message : String(e)}`;
+  (state().fakeErrors ||= []).push(msg);
+  console.error('[e2e-fake]', msg);
+}
 
 const state = (): E2EState => ((window as unknown as { __E2E__?: E2EState }).__E2E__ ||= {});
 const store = () => (state().store ||= {});
@@ -135,7 +154,7 @@ function emit(l: Listener) {
       if ('__doc' in l.ref) l.next(snapDoc(l.ref.path));
       else l.next(runQuery(l.ref));
     } catch (e) {
-      console.error(e);
+      fakeError(`ouvinte de ${key(l.ref.path)}`, e);
     }
   }, 5);
 }
@@ -181,7 +200,11 @@ export async function getDoc(ref: DocRef) {
   if (denied(ref.path)) throw permErr();
   return snapDoc(ref.path);
 }
-export const getDocFromServer = getDoc;
+export async function getDocFromServer(ref: DocRef) {
+  const reads = (state().serverReads ||= {});
+  reads[key(ref.path)] = (reads[key(ref.path)] || 0) + 1;
+  return getDoc(ref);
+}
 export async function getDocs(q: ColRef) {
   return runQuery(q);
 }
@@ -189,9 +212,13 @@ export async function getCountFromServer(q: ColRef) {
   const r = runQuery({ ...q, constraints: (q.constraints || []).filter((c) => c.t === 'where') });
   return { data: () => ({ count: r.size }) };
 }
-export function onSnapshot(ref: DocRef | ColRef, a: unknown, b?: unknown) {
-  const next = typeof a === 'function' ? (a as (s: unknown) => void) : (a as { next: (s: unknown) => void }).next;
-  const err = typeof a === 'function' ? (b as ((e: unknown) => void) | undefined) : (a as { error?: (e: unknown) => void }).error;
+export function onSnapshot(ref: DocRef | ColRef, a: unknown, b?: unknown, c?: unknown) {
+  const parsed = parseSnapshotArgs(a, b, c);
+  if (!parsed) {
+    fakeError(`onSnapshot(${key(ref.path)})`, new Error('forma de chamada desconhecida'));
+    return () => {};
+  }
+  const { next, error: err } = parsed;
   if ('__doc' in ref && denied(ref.path)) {
     setTimeout(() => err?.(permErr()), 5);
     return () => {};

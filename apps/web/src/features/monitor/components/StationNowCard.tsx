@@ -2,7 +2,8 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/components/StationNowCard.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
- * VERSÃO: v5.56.0 (compacto: no celular, título + uma linha de chips com "Detalhes" para abrir
+ * VERSÃO: v5.81.3 (WEB-NOW-UNCERT-01: lê o estado do comando do card da irrigação; na dúvida
+ *          mostra "não confirmado" e o atalho para a parada); v5.56.0 (compacto: no celular, título + uma linha de chips com "Detalhes" para abrir
  *          os quadros; no computador, os 4 quadros numa linha mais baixa); v5.51.0
  * PROPÓSITO: Cartão "Agora na estação" no topo do Monitor: responde "está tudo bem?"
  *            em uma linha (ok / atenção / problema) e resume válvula, solo, próxima rega
@@ -22,6 +23,7 @@ import { formatNextRunDay, formatRelative, nextRunOf } from '../../schedules/mod
 import type { TelemetryFreshnessInfo } from '../../../shared/lib/formatters';
 import { assessStationNow, NowLevel } from '../model/stationNow';
 import { isOtaEffectivelyActive } from '../../firmware-update/model/otaLiveness';
+import { useValveCommandStatus } from '../../irrigation/model/valveCommandStatus';
 
 interface StationNowCardProps {
   device: DeviceModel;
@@ -54,6 +56,8 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
   const [schedules, setSchedules] = useState<ScheduleModel[] | null>(null);
   const [schedulesError, setSchedulesError] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // web 5.81.3 (WEB-NOW-UNCERT-01): o mesmo estado do comando que o card da irrigação mostra.
+  const command = useValveCommandStatus(device.id);
 
   useEffect(() => {
     setSchedules(null);
@@ -107,7 +111,9 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
     nextRun,
     nowMs,
     tzOffset: tz,
+    command,
   });
+  const commandInDoubt = command.uncertain && !command.busyAction;
 
   const style = LEVEL_STYLE[view.level];
   const nextTile = schedulesError
@@ -147,7 +153,16 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
               {view.headline}
             </h2>
             {/* v5.72.0: a frase de apoio só aparece quando há algo a explicar (no "tudo certo" repetia o título) */}
-            {view.level !== 'ok' && <p className="text-sm text-ink-muted mt-0.5">{view.detail}</p>}
+            {view.level !== 'ok' && <p className="text-sm text-ink-muted mt-0.5" data-testid="station-now-detail">{view.detail}</p>}
+            {commandInDoubt && (
+              <a
+                href="#controle-irrigacao"
+                data-testid="station-now-stop-link"
+                className="mt-1 inline-flex items-center gap-1 text-sm font-extrabold text-warning underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
+              >
+                Ir para a parada de segurança
+              </a>
+            )}
           </div>
         </div>
 

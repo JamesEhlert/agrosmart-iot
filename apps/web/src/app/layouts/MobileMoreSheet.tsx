@@ -16,6 +16,7 @@ import { THEME_LABEL, type ThemeMode } from '../../shared/theme/theme';
 import { openCommandPalette } from '../../shared/command/CommandCenter';
 import { preloadHandlers } from '../router/lazyPages';
 import { diagnosticsAvailable, openDiagnostics } from './DiagnosticsLauncher';
+import { settingsHref } from '../../features/station-settings/model/settingsTabs';
 
 const MORE_LINKS = [
   { to: '/logs', label: 'Logs & Auditoria', hint: 'Comandos e confirmações', icon: ScrollText },
@@ -44,7 +45,8 @@ export function MobileMoreSheet({ open, onClose, isDemoUser, displayName, roleLa
     <Dialog open={open} onClose={onClose} title="Mais opções" description="Outras telas, aparência e conta">
       <nav aria-label="Outras telas" className="-mx-1">
         {MORE_LINKS.map(({ to, label, hint, icon: Icon }) => (
-          <NavLink key={to} to={to} onClick={onClose} {...preloadHandlers(to)} data-testid={`more-${to.slice(1)}`}
+          // web 5.81.3 (WEB-NAV-OTA-01): com o selo de atualização, Configurações abre na aba Firmware
+          <NavLink key={to} to={to === '/settings' && otaBadge ? settingsHref('firmware') : to} onClick={onClose} {...preloadHandlers(to)} data-testid={`more-${to.slice(1)}`}
             className={({ isActive }) => `flex items-center gap-3 px-3 min-h-[52px] rounded-xl transition ${
               isActive ? 'bg-brand-tint text-brand-strong' : 'text-ink hover:bg-sunken'}`}>
             <Icon className="w-5 h-5 shrink-0 text-ink-muted" aria-hidden="true" />
