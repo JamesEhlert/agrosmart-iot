@@ -389,6 +389,9 @@ export function translateEventReason(reason?: string | null): string {
     case 'cancelled_by_off':
     case 'superseded_by_off':
       return 'Encerrado por um comando de desligar (OFF)';
+    // v5.81.1 (fw 5.33.0, FW-OFF-STALE-01): OFF atrasado recusado para não fechar uma rega mais nova
+    case 'stale_off_newer_irrigation':
+      return 'Desligar atrasado ignorado: já havia uma irrigação mais nova em andamento';
     case 'valve_already_open':
       return 'A válvula já se encontrava aberta';
     case 'no_ack_timeout':

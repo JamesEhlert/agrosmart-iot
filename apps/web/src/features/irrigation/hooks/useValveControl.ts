@@ -5,7 +5,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Recusas 400/403/429 e Teto Demo)
  * DATA DE ATUALIZAÇÃO: 2026-11-23T21:00:00Z (UTC)
- * VERSÃO: v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
+ * VERSÃO: v5.81.2 (confirmação atrasada depois do prazo: WEB-LATE-ACK-01); v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
  * PROPÓSITO: Hook que gerencia o acionamento/parada da válvula, o cronômetro regressivo
  *            de 1 segundo e grava as transições de fase em UTC (diagnostics.ts).
  * CHANGELOG:
@@ -41,9 +41,13 @@ import { useAuth } from '../../auth/hooks/useAuth';
 import { DeviceModel } from '../../devices/model/device.types';
 import {
   generateClientCommandId,
+  LATE_ACK_SERVER_CHECK_MS,
+  LATE_ACK_WATCH_MS,
   sendValveCommand,
   waitForCommandAck,
 } from '../api/commandApi';
+import type { CommandAckEvent } from '../model/command.types';
+import type { LastConfirmation } from '../components/valveControlView';
 import {
   isProtectiveRejection,
   isUnknownCommandOutcome,
@@ -62,8 +66,8 @@ export const ACK_TIMEOUT_MS = 20_000;
 export const POST_CONFIRM_GUARD_SECONDS = 1;
 /** Por quanto tempo o resultado do ACK prevalece na tela enquanto o Firestore nao reflete. */
 export const ACK_STATE_OVERRIDE_MS = 10_000;
-/** v5.56.2: quanto tempo segurar "desligada" quando a confirmação veio pela leitura da estação. */
-export const TELEMETRY_OVERRIDE_MS = 5 * 60_000;
+// web 5.81.1: TELEMETRY_OVERRIDE_MS (5 min) removido. A parada confirmada pela leitura da
+// estação segura a tela só por ACK_STATE_OVERRIDE_MS; o ON segue até o fim do ciclo (lado seguro).
 /** v5.56.2: aviso honesto quando o tempo real do navegador não entregou a confirmação. */
 export const SLOW_REALTIME_NOTE = 'As atualizações em tempo real do seu navegador estão lentas ou bloqueadas; algumas telas podem demorar a atualizar.';
 
@@ -91,6 +95,77 @@ export function resolveEffectiveValveOpen(
 /** O aviso "estado nao confirmado" so aparece com o botao livre (nunca durante a espera do ACK). */
 export function shouldShowUnconfirmedBanner(confirmationUncertain: boolean, phase: ValvePhase): boolean {
   return confirmationUncertain && phase === 'idle';
+}
+
+export interface LateAckOutcome {
+  /** A confirmação real chegou e encerra a dúvida (some o aviso "Estado não confirmado"). */
+  clearUncertain: boolean;
+  feedback: { type: 'success' | 'warning'; message: string };
+}
+
+function defaultLateTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+/**
+ * web 5.81.2 (WEB-LATE-ACK-01): o que a tela faz quando a confirmação REAL da estação chega
+ * depois do prazo de 20 s (o comando ficou guardado na AWS e foi entregue quando a estação
+ * reconectou). Só limpa a dúvida com o resultado certo da estação; resultado incompleto ou
+ * desconhecido mantém o aviso e a parada de segurança (lição de 12/12: na dúvida, não confirmado).
+ */
+export function resolveLateAck(
+  ack: CommandAckEvent,
+  action: 'on' | 'off',
+  nowMs: number = Date.now(),
+  fmt: (ms: number) => string = defaultLateTime,
+): LateAckOutcome {
+  const atMs = ack.updatedAt instanceof Date && !Number.isNaN(ack.updatedAt.getTime()) ? ack.updatedAt.getTime() : nowMs;
+  const quando = `às ${fmt(atMs)}, depois que a conexão voltou`;
+  const unknown = isUnknownCommandOutcome(ack);
+  if (action === 'off') {
+    if (ack.status === 'done' && ack.result === 'success' && ack.action === 'off' && !unknown) {
+      return {
+        clearUncertain: true,
+        feedback: {
+          type: 'success',
+          message: ack.reason === 'already_off'
+            ? `A estação confirmou ${quando}: a válvula já estava desligada.`
+            : `Parada confirmada pela estação ${quando}.`,
+        },
+      };
+    }
+    return {
+      clearUncertain: false,
+      feedback: {
+        type: 'warning',
+        message: unknown
+          ? translateValveRejectionReason(ack.reason)
+          : `A estação respondeu ${quando}, mas sem confirmar o desligamento (${ack.reason || ack.error || 'resultado incompleto'}). Envie a parada novamente.`,
+      },
+    };
+  }
+  if (ack.status === 'started' && !unknown) {
+    return {
+      clearUncertain: true,
+      feedback: { type: 'warning', message: `Atenção: a estação recebeu o pedido de irrigar só ${quando} e ligou a válvula.` },
+    };
+  }
+  if ((ack.status === 'failed' || ack.status === 'error' || ack.status === 'publish_failed') && !unknown) {
+    return {
+      clearUncertain: true,
+      feedback: { type: 'warning', message: `A estação respondeu ${quando}: ${translateValveRejectionReason(ack.reason || ack.error)}` },
+    };
+  }
+  if (ack.status === 'done' && ack.result === 'success' && !unknown) {
+    return {
+      clearUncertain: true,
+      feedback: { type: 'warning', message: `A estação registrou ${quando} o encerramento deste comando.` },
+    };
+  }
+  return {
+    clearUncertain: false,
+    feedback: { type: 'warning', message: 'A estação devolveu um resultado incompleto para este comando. Por segurança, envie uma parada antes de um novo início.' },
+  };
 }
 
 export interface ValveCommandErrorOutcome {
@@ -152,13 +227,18 @@ export function classifyValveCommandError(
   if (!httpAccepted) {
     if (err instanceof ConflictException) {
       const scheduleOwnsReservation = /irrigação ou reserva \(schedule\)/i.test(err.message);
+      // web 5.81.1 (WEB-ACK-FALSO-03): o servidor ainda guarda uma rega MANUAL (em 12/12 a tela
+      // achava a válvula fechada e só oferecia "Irrigar"). Vira "Enviar parada de segurança".
+      const manualOwnsReservation = /irrigação ou reserva \(manual\)/i.test(err.message);
       return {
-        shouldMarkUncertain: uncertaintyBeforeRequest,
+        shouldMarkUncertain: uncertaintyBeforeRequest || manualOwnsReservation,
         feedback: {
           type: 'warning',
           message: scheduleOwnsReservation
             ? 'Uma irrigação agendada reservou a estação. O pedido manual foi recusado.'
-            : 'A estação recusou este pedido por conflito de estado. Confira o estado atual e tente novamente.',
+            : manualOwnsReservation
+              ? 'O servidor ainda registra uma irrigação manual nesta estação. Use "Enviar parada de segurança" antes de iniciar outra.'
+              : 'A estação recusou este pedido por conflito de estado. Confira o estado atual e tente novamente.',
         },
         cooldownSec: POST_CONFIRM_GUARD_SECONDS,
       };
@@ -262,6 +342,8 @@ export function useValveControl(
   const [busyElapsedSec, setBusyElapsedSec] = useState<number>(0);
   const [activeCommandId, setActiveCommandId] = useState<string | null>(null);
   const [ackOverride, setAckOverride] = useState<AckStateOverride | null>(null);
+  // web 5.81.2: parada confirmada depois do prazo (a linha de status mostra o horário).
+  const [lateConfirmation, setLateConfirmation] = useState<LastConfirmation | null>(null);
 
   const [confirmationUncertain, setConfirmationUncertain] = useState(() => readUncertainty(device.id));
   const markUncertain = (value: boolean) => {
@@ -272,6 +354,58 @@ export function useValveControl(
   const isBusyRef = useRef<boolean>(false);
   const opGenerationRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  // web 5.81.2 (WEB-LATE-ACK-01): escuta do comando depois do prazo (cancelada por novo clique,
+  // troca de estação ou saída da tela).
+  const lateAbortRef = useRef<AbortController | null>(null);
+  const refreshRef = useRef(onTelemetryRefreshRequested);
+  refreshRef.current = onTelemetryRefreshRequested;
+
+  const startLateAckWatch = (targetDeviceId: string, commandId: string, action: 'on' | 'off') => {
+    lateAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    lateAbortRef.current = ctrl;
+    waitForCommandAck({
+      deviceId: targetDeviceId,
+      commandId,
+      expectedAction: action,
+      targetStatuses: action === 'off' ? ['done', 'failed', 'error', 'publish_failed'] : ['started', 'done', 'failed', 'error', 'publish_failed'],
+      timeoutMs: LATE_ACK_WATCH_MS,
+      serverCheckFirstMs: LATE_ACK_SERVER_CHECK_MS,
+      serverCheckEveryMs: LATE_ACK_SERVER_CHECK_MS,
+      logScope: 'ack.late',
+      signal: ctrl.signal,
+    })
+      .then((ack) => {
+        if (ctrl.signal.aborted || lateAbortRef.current !== ctrl || isBusyRef.current) return;
+        lateAbortRef.current = null;
+        const out = resolveLateAck(ack, action);
+        logWebDiagnostic('INFO', 'ui.valve.late_ack_applied', {
+          device_id: targetDeviceId,
+          command_id: commandId,
+          intended_action: action,
+          ack_status: ack.status,
+          ack_result: ack.result,
+          ack_reason: ack.reason,
+          ack_evidence: ack.evidence ?? null,
+          terminal_event_id: ack.terminalEventId ?? null,
+          clears_uncertainty: out.clearUncertain,
+        });
+        if (out.clearUncertain) {
+          storeUncertainty(targetDeviceId, false);
+          setConfirmationUncertain(false);
+        }
+        setFeedback(out.feedback);
+        if (action === 'off' && out.clearUncertain && out.feedback.type === 'success') {
+          const atMs = ack.updatedAt instanceof Date && !Number.isNaN(ack.updatedAt.getTime()) ? ack.updatedAt.getTime() : Date.now();
+          setLateConfirmation({ action: 'parar', atMs, late: true });
+        }
+        refreshRef.current();
+      })
+      .catch(() => {
+        // Prazo de 65 min ou escuta cancelada: a tela continua em "Estado não confirmado".
+        if (lateAbortRef.current === ctrl) lateAbortRef.current = null;
+      });
+  };
 
   const deviceValveOpen = device.state.valveOpen;
   const { open: isValveOpen, overrideActive } = resolveEffectiveValveOpen(deviceValveOpen, ackOverride, Date.now());
@@ -329,6 +463,8 @@ export function useValveControl(
   useEffect(() => {
     opGenerationRef.current += 1;
     abortControllerRef.current?.abort();
+    lateAbortRef.current?.abort();
+    lateAbortRef.current = null;
     isBusyRef.current = false;
     setPhase('idle');
     setBusySinceMs(null);
@@ -336,11 +472,14 @@ export function useValveControl(
     setAckOverride(null);
     setCooldownSec(0);
     setFeedback(null);
+    setLateConfirmation(null);
     setConfirmationUncertain(readUncertainty(device.id));
 
     return () => {
       opGenerationRef.current += 1;
       abortControllerRef.current?.abort();
+      lateAbortRef.current?.abort();
+      lateAbortRef.current = null;
       isBusyRef.current = false;
     };
   }, [device.id]);
@@ -393,6 +532,10 @@ export function useValveControl(
     }
     isBusyRef.current = true;
     setFeedback(null);
+    // web 5.81.2: um comando novo encerra a escuta do comando anterior.
+    lateAbortRef.current?.abort();
+    lateAbortRef.current = null;
+    setLateConfirmation(null);
 
     abortControllerRef.current?.abort();
     const controller = new AbortController();
@@ -417,6 +560,7 @@ export function useValveControl(
 
     const uncertaintyBeforeRequest = readUncertainty(targetDeviceId);
     let httpAccepted = false;
+    let serverCommandId: string | null = null;
     // Registro antecipado (write-ahead): se a aba fechar no meio, o estado fica "sem
     // confirmacao". A tela so mostra o aviso quando a espera termina sem ACK.
     markUncertain(true);
@@ -444,6 +588,7 @@ export function useValveControl(
           signal: controller.signal,
         });
         httpAccepted = true;
+        serverCommandId = res.commandId;
 
         if (currentGen !== opGenerationRef.current) return;
 
@@ -481,9 +626,10 @@ export function useValveControl(
           markUncertain(false);
           const nowMs = Date.now();
           const byTelemetry = ack.resolvedBy === 'telemetry';
-          // v5.56.2: confirmado pela leitura da estação = o tempo real do Firestore não chegou;
-          // segura o estado mostrado por mais tempo até o banco alcançar.
-          setAckOverride({ open: false, untilMs: nowMs + (byTelemetry ? TELEMETRY_OVERRIDE_MS : ACK_STATE_OVERRIDE_MS), setAtMs: nowMs, endsAtMs: null, commandId: res.commandId });
+          // web 5.81.1 (WEB-ACK-FALSO-02): "fechada" nunca esconde por muito tempo um Firestore que
+          // diz "aberta" (em 12/12 a tela escondeu a válvula aberta e o botão Parar por 5 min).
+          // Mostrar "aberta" a mais é o lado seguro: o botão de parada continua à mão.
+          setAckOverride({ open: false, untilMs: nowMs + ACK_STATE_OVERRIDE_MS, setAtMs: nowMs, endsAtMs: null, commandId: res.commandId });
           setFeedback({
             type: 'success',
             message: byTelemetry
@@ -521,6 +667,7 @@ export function useValveControl(
           signal: controller.signal,
         });
         httpAccepted = true;
+        serverCommandId = res.commandId;
 
         if (currentGen !== opGenerationRef.current) return;
 
@@ -641,6 +788,11 @@ export function useValveControl(
       if (outcome.cooldownSec !== undefined) {
         setCooldownSec(outcome.cooldownSec);
       }
+      // web 5.81.2 (WEB-LATE-ACK-01): sem resposta em 20 s, mas o servidor aceitou o comando:
+      // continua escutando; a confirmação real pode chegar quando a estação reconectar.
+      if ((err as Error)?.message === 'TIMEOUT_ACK' && httpAccepted && serverCommandId && outcome.shouldMarkUncertain) {
+        startLateAckWatch(targetDeviceId, serverCommandId, intendedAction);
+      }
     } finally {
       if (deviceOperationTokens.get(targetDeviceId) === operationToken) deviceOperationTokens.delete(targetDeviceId);
       if (currentGen === opGenerationRef.current) {
@@ -667,6 +819,7 @@ export function useValveControl(
     cooldownSec,
     confirmationUncertain,
     isValvePending,
+    lateConfirmation,
     requestValveStop: () => triggerValveToggle(undefined, 'off'),
     feedback,
     clearFeedback: () => setFeedback(null),

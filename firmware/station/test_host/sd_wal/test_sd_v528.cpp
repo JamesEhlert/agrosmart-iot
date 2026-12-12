@@ -34,6 +34,8 @@ extern std::atomic<uint32_t> g_sdCorruptLines, g_telemetryDropped, g_sdWriteErro
 extern PubSubClient client;
 extern bool g_logVerbose;
 extern uint32_t g_fakeMillis;
+extern bool g_fakeCrashSafe;
+extern uint32_t g_sdLastReinitMs;
 extern std::atomic<uint32_t> g_mqttSessionSeq;
 
 static int g_fail = 0, g_ok = 0;
@@ -445,6 +447,32 @@ TEST(auto_recuperacao_migra_a_raiz_uma_vez) {
   CHECK(g_fs.exists("/telemetry_2026-03-07.csv"));
 }
 
+// ================= v5.33.0: versão de campo =================
+TEST(sobrevivencia_nao_monta_o_cartao_no_modo_seguro) {  // FW-SURVIVAL-01
+  resetAll();
+  g_sdOk = false;
+  g_fakeMillis = 300000;
+  g_fakeCrashSafe = true;
+  sdTryReinit();
+  CHECK(!g_sdOk);                         // modo seguro: cartão fica de fora
+  g_fakeMillis += 60000;
+  sdTryReinit();
+  CHECK(!g_sdOk);
+  g_fakeCrashSafe = false;                // modo seguro acabou
+  g_fakeMillis += 60000;
+  sdTryReinit();
+  CHECK(g_sdOk);                          // monta de novo
+}
+
+TEST(cartao_remonta_depois_de_25_dias_ligada) {  // FW-WRAP-01
+  resetAll();
+  g_sdOk = false;
+  g_sdLastReinitMs = 0;                   // o cartão nunca tinha falhado neste boot
+  g_fakeMillis = 25u * 86400000u;         // 25 dias de uptime (> 2^31 ms)
+  sdTryReinit();
+  CHECK(g_sdOk);                          // antes da 5.33.0 esperava até ~49,7 dias
+}
+
 // ================= v5.28.2: confirmação adiada da telemetria (FW-TEL-1) =================
 static const uint32_t JANELA = 135000;
 static void passaTempo(uint32_t ms) { g_fakeMillis += ms; }
@@ -829,6 +857,46 @@ TEST(tempo_desde_o_ultimo_erro_do_cartao) {
   sdMarkErrorAndTriggerReinit("teste2");   // erro novo: a contagem recomeça
   CHECK(sdSecondsSinceLastError() <= 1);
   g_sdOk = true;
+}
+
+// v5.33.0 (FW-SD-SKIP-01): 12/12, o cartão arrancado no meio da leitura de uma linha virou "linha
+// corrompida descartada". Pedaço lido até o cartão falhar é erro de leitura (rodada para), nunca descarte.
+TEST(cartao_morre_no_meio_da_linha_nao_descarta) {
+  resetAll();
+  putSeg(0, 1, 4);
+  g_pendingSegRead = 0; g_pendingSegWrite = 0;
+  sdReconcilePendingState("boot");
+  const size_t umaLinha = line(1).size() + 1;
+  g_fs.readBudget = static_cast<int>(umaLinha + 40);   // lê a 1a linha inteira e 40 B da 2a, depois falha
+  pendingFlushTick(true);
+  CHECK(g_sdCorruptLines.load() == 0);
+  CHECK(g_published.size() == 1 && seqOf(g_published[0]) == 1);
+  g_fs.readBudget = -1;                                // cartão voltou
+  drainAll();
+  CHECK(publishedExactly(1, 4));
+  CHECK(g_sdCorruptLines.load() == 0);
+}
+
+TEST(linha_estragada_so_na_primeira_leitura_e_enviada) {
+  resetAll();
+  putSeg(0, 1, 3);
+  g_pendingSegRead = 0; g_pendingSegWrite = 0;
+  sdReconcilePendingState("boot");
+  g_fs.garbleBytes = 5;   // a 1a leitura da linha 1 sai com lixo no começo; a releitura vem certa
+  drainAll();
+  CHECK(publishedExactly(1, 3));
+  CHECK(g_sdCorruptLines.load() == 0);
+}
+
+TEST(linha_estragada_de_verdade_ainda_e_descartada) {
+  resetAll();
+  std::string d = line(1) + "\n" + std::string("##lixo-gravado-no-cartao##") + "\n" + line(3) + "\n";
+  g_fs.nodes[segPath(0)].data = d;
+  g_pendingSegRead = 0; g_pendingSegWrite = 0;
+  sdReconcilePendingState("boot");
+  drainAll();
+  CHECK(publishedExactly(1, 1) || (g_published.size() == 2 && seqOf(g_published[0]) == 1 && seqOf(g_published[1]) == 3));
+  CHECK(g_sdCorruptLines.load() == 1);   // igual nas duas leituras = estragada de verdade
 }
 
 int main() {

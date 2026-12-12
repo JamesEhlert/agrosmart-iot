@@ -45,6 +45,16 @@ bool localConfigPresent(JsonDocument& doc);
  */
 bool localControlsApplyConfig(JsonDocument& doc, const char** reasonOut, const char** errorOut);
 
+/**
+ * v5.33.0 (FW-OFFLINE-SCHED-01): rega de emergência sem internet.
+ * - offlineIrrigationNoteCloud: chamar a cada volta com o MQTT conectado; grava na NVS o epoch da
+ *   última conversa com a nuvem (na reconexão e depois a cada 1 h).
+ * - offlineIrrigationTick: chamar a cada volta SEM MQTT, com o tempo sem MQTT deste boot. Decide
+ *   (core/offline_irrigation.h) e, se for o caso, liga pelas mesmas travas do botão.
+ */
+void offlineIrrigationNoteCloud(uint32_t nowMs);
+void offlineIrrigationTick(uint32_t nowMs, uint32_t bootOfflineMs);
+
 /** Campos `disp`, `disp_def`, `disp_left_s`, `btn_min`, `btn_fault`, `disp_tap_ign` e `disp_pause`. */
 void localControlsFillSys(JsonObject sys);
 

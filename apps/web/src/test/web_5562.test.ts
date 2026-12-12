@@ -26,7 +26,8 @@ import { ACK_TELEMETRY_EVERY_MS, ACK_TELEMETRY_FIRST_MS, telemetryAckEvent, tele
 import { parseValveReading } from '../features/telemetry/api/telemetryApi';
 
 const src = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8');
-const R = (valveState: number | null, seq: number | null) => ({ valveState, seq, deviceTs: 1 });
+// web 5.81.1: a leitura precisa ter horário da placa depois do comando; por padrão, "agora".
+const R = (valveState: number | null, seq: number | null, deviceTs: number = Math.floor(Date.now() / 1000)) => ({ valveState, seq, deviceTs });
 
 describe('WEB-5562 leitura da válvula pela API da AWS', () => {
   it('WEB-5562-01 lê valve_state de sys (ou da raiz), seq e horário; resposta vazia = null', () => {
@@ -36,15 +37,19 @@ describe('WEB-5562 leitura da válvula pela API da AWS', () => {
     expect(parseValveReading({ data: [{ sys: {} }] })).toEqual({ valveState: null, seq: null, deviceTs: null });
   });
 
-  it('WEB-5562-02 regra: estado pedido + leitura nova (ou já estava assim no início)', () => {
-    expect(telemetryConfirms('on', R(0, 10), R(1, 11))).toBe(true);
-    expect(telemetryConfirms('on', R(0, 10), R(0, 11))).toBe(false); // recusada (ex.: chuva)
-    expect(telemetryConfirms('on', R(1, 10), R(1, 10))).toBe(true); // já estava ligada
-    expect(telemetryConfirms('off', R(1, 10), R(1, 10))).toBe(false);
-    expect(telemetryConfirms('off', R(1, 10), R(0, 12))).toBe(true);
-    expect(telemetryConfirms('off', R(0, 10), R(0, 10))).toBe(true); // já estava desligada
-    expect(telemetryConfirms('config', R(0, 1), R(1, 2))).toBe(false);
-    expect(telemetryConfirms('on', null, R(null, 2))).toBe(false);
+  it('WEB-5562-02 regra (web 5.81.1): estado pedido + leitura NOVA (seq maior) + tirada depois do comando', () => {
+    const N = 1_797_044_233; // início da espera (já com a folga do relógio)
+    expect(telemetryConfirms('on', R(0, 10, N), R(1, 11, N), N)).toBe(true);
+    expect(telemetryConfirms('on', R(0, 10, N), R(0, 11, N), N)).toBe(false); // recusada (ex.: chuva)
+    expect(telemetryConfirms('on', R(1, 10, N), R(1, 10, N), N)).toBe(false); // mesma leitura: não prova nada
+    expect(telemetryConfirms('off', R(1, 10, N), R(1, 10, N), N)).toBe(false);
+    expect(telemetryConfirms('off', R(1, 10, N), R(0, 12, N), N)).toBe(true);
+    expect(telemetryConfirms('off', R(0, 10, N), R(0, 10, N), N)).toBe(false); // antes: "já estava desligada" (incidente 12/12)
+    expect(telemetryConfirms('off', R(1, 10, N), R(0, 12, N - 1), N)).toBe(false); // tirada antes do comando
+    expect(telemetryConfirms('off', R(1, 10, N), R(0, 9, N), N)).toBe(false); // seq menor (fila do cartão)
+    expect(telemetryConfirms('off', R(1, 10, N), R(0, 12, N), null)).toBe(false); // sem marco de tempo: nunca confirma
+    expect(telemetryConfirms('config', R(0, 1, N), R(1, 2, N), N)).toBe(false);
+    expect(telemetryConfirms('on', null, R(null, 2, N), N)).toBe(false);
   });
 
   it('WEB-5562-03 evento montado: ON = started, OFF = done, sempre marcado como "telemetry"', () => {
@@ -68,11 +73,12 @@ describe('WEB-5562 espera do ACK com tempo real mudo (cenário do convidado em 0
     expect(readValve).toHaveBeenCalledTimes(2); // linha de base + 1 leitura
   });
 
-  it('WEB-5562-05 OFF quando já estava desligada: confirma na primeira leitura', async () => {
+  it('WEB-5562-05 (web 5.81.1) OFF com a leitura de sempre (0, mesmo seq): NÃO confirma; prazo esgota', async () => {
     const readValve = vi.fn(async () => R(0, 50));
     const p = waitForCommandAck({ deviceId: 'D1', commandId: 'C1', expectedAction: 'off', targetStatuses: ['done', 'failed'], timeoutMs: 20_000, readValve });
-    await vi.advanceTimersByTimeAsync(ACK_TELEMETRY_FIRST_MS);
-    expect((await p).resolvedBy).toBe('telemetry');
+    const erro = p.catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await erro).toBe('TIMEOUT_ACK'); // "já estava desligada" só pelo ACK already_off da estação
   });
 
   it('WEB-5562-06 recusa da estação (válvula continua 0): não inventa sucesso; prazo esgota', async () => {
@@ -108,7 +114,7 @@ describe('WEB-5562 espera do ACK com tempo real mudo (cenário do convidado em 0
     expect((await p).resolvedBy).toBe('telemetry'); // base 0 -> leitura nova 1
   });
 
-  it('WEB-5562-11 base falhou: a primeira leitura vira a base (ON só confirma se já estava ligada)', async () => {
+  it('WEB-5562-11 base falhou: a primeira leitura vira a base e só uma leitura seguinte, nova, confirma', async () => {
     const readValve = vi.fn()
       .mockImplementationOnce(async () => { throw new Error('rede'); })
       .mockImplementationOnce(async () => R(0, 10))

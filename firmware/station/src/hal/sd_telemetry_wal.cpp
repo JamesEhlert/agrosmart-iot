@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/hal/sd_telemetry_wal.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Organização e robustez do cartão SD (v5.28.0)
- * REVISÃO: 2026-12-06 UTC
+ * REVISÃO: 2026-12-12 UTC (v5.33.0 FW-SD-SKIP-01: falha no meio da linha = erro de leitura; linha inválida
+ *          é relida antes do descarte)
+ * REVISÃO ANTERIOR: 2026-12-06 UTC
  * PROPÓSITO: Implementação da fila persistente WAL no MicroSD (/queue) protegida por
  *            sdMutex, envio Store-and-Forward e esvaziamento seguro antes de reboot.
  * CHANGELOG 2026-12-10 (v5.32.2) - cartão tirado e recolocado na bancada:
@@ -743,8 +745,21 @@ uint32_t sdMigrateLegacyCsvOnce(uint32_t budgetMs) {
 void sdTryReinit() {
   uint32_t now = msNow();
   if (g_sdOk) return;
+  // v5.33.0 (FW-SURVIVAL-01): no modo seguro por travamentos o cartão fica de fora até ele acabar.
+  static bool s_survivalLogged = false;
+  if (crashSafeModeActive()) {
+    if (!s_survivalLogged) {
+      s_survivalLogged = true;
+      LOGW("[SURVIVAL] Cartão fora enquanto durar o modo seguro; leituras vão direto para a nuvem.");
+    }
+    return;
+  }
+  if (s_survivalLogged) {
+    s_survivalLogged = false;
+    LOGI("[SURVIVAL] Modo seguro acabou: tentando montar o cartão de novo.");
+  }
   uint32_t cooldown = (now < SD_EARLY_WINDOW_MS) ? SD_REINIT_COOLDOWN_EARLY_MS : SD_REINIT_COOLDOWN_MS;
-  if (!timeReached(now, g_sdLastReinitMs + cooldown)) return;
+  if (!elapsedAtLeast(now, g_sdLastReinitMs, cooldown)) return;  // v5.33.0 (FW-WRAP-01)
 
   LOGW("[SD] Tentando auto-recuperação (reinit)...");
   g_sdLastReinitMs = now;
@@ -939,10 +954,11 @@ SdReadResult sdQueueReadLineEx(uint32_t segId, uint32_t offset, char* outLine, s
 
   size_t idx = 0;
   bool foundNewline = false;
+  bool readFailed = false;  // v5.33.0 (FW-SD-SKIP-01): o cartão parou de responder no meio da linha
 
   while (f.available()) {
     int rc = f.read();
-    if (rc < 0) break;
+    if (rc < 0) { readFailed = true; break; }  // ainda havia bytes: falha de mídia, não fim de linha
     char c = static_cast<char>(rc);
     if (c == '\n') { foundNewline = true; break; }
     if (c == '\r') continue;
@@ -967,6 +983,10 @@ SdReadResult sdQueueReadLineEx(uint32_t segId, uint32_t offset, char* outLine, s
   nextOffset = static_cast<uint32_t>(f.position());
   f.close();
   unlockSem(sdMutex);
+
+  // v5.33.0 (FW-SD-SKIP-01): pedaço lido até o cartão falhar não é "linha corrompida" (12/12:
+  // o cartão arrancado no meio da leitura virou descarte). Volta como erro e a rodada para.
+  if (readFailed) { nextOffset = offset; outLen = 0; outLine[0] = '\0'; return SD_READ_ERROR; }
 
   // offset < tamanho mas nada foi consumido: leitura falhou (não é fim de arquivo)
   return (nextOffset > offset) ? SD_READ_OK : SD_READ_ERROR;
@@ -1043,7 +1063,7 @@ bool pendingFlushTick(bool force) {
   const uint32_t session = g_mqttSessionSeq.load();
   if (s_telMarkCount > 0 && s_telSession != session) telInflightReset("nova_sessao_mqtt");
 
-  if (!force && !timeReached(now, lastFlushMs + c.pending_flush_every_ms)) return false;
+  if (!force && !elapsedAtLeast(now, lastFlushMs, c.pending_flush_every_ms)) return false;  // FW-WRAP-01
   lastFlushMs = now;
 
   telConfirmDue(now);  // v5.28.2
@@ -1133,6 +1153,31 @@ bool pendingFlushTick(bool force) {
         continue;
       }
       break;
+    }
+
+    if (!truncated && outLen > 0 && !isValidJsonEnvelope(g_netSharedJsonBuf, outLen)) {
+      // v5.33.0 (FW-SD-SKIP-01): antes de descartar, lê a mesma linha de novo. Linha estragada de
+      // verdade volta igual; cartão falhando volta com erro ou com outro conteúdo, e aí a rodada
+      // para sem pular nada (a linha é lida de novo depois).
+      static char s_firstRead[64];
+      const uint32_t firstLen = outLen, firstNext = nextOff;
+      strncpy(s_firstRead, g_netSharedJsonBuf, sizeof(s_firstRead) - 1);
+      s_firstRead[sizeof(s_firstRead) - 1] = '\0';
+      uint32_t seg2 = 0, len2 = 0, next2 = workOff;
+      bool trunc2 = false;
+      SdReadResult rr2 = sdQueueReadLineEx(workSeg, workOff, g_netSharedJsonBuf, sizeof(g_netSharedJsonBuf),
+                                           next2, seg2, len2, trunc2);
+      if (rr2 == SD_READ_OK && isValidJsonEnvelope(g_netSharedJsonBuf, len2)) {
+        LOGW("[SD][FLUSH] Linha (seg=%lu off=%lu) veio estragada e certa na releitura: cartão instável, enviando.",
+             static_cast<unsigned long>(workSeg), static_cast<unsigned long>(workOff));
+        outLen = len2; nextOff = next2; segSize = seg2; truncated = trunc2;
+      } else if (rr2 != SD_READ_OK || len2 != firstLen || next2 != firstNext ||
+                 strncmp(s_firstRead, g_netSharedJsonBuf, sizeof(s_firstRead) - 1) != 0) {
+        readError = true;
+        LOGW("[SD][FLUSH] Linha (seg=%lu off=%lu) mudou na releitura: cartão falhando; rodada interrompida sem descartar.",
+             static_cast<unsigned long>(workSeg), static_cast<unsigned long>(workOff));
+        break;
+      }
     }
 
     if (truncated || outLen == 0 || !isValidJsonEnvelope(g_netSharedJsonBuf, outLen)) {
@@ -1456,12 +1501,13 @@ static bool sdRefreshSpaceLocked() {
 // Pedido urgente (fila no teto ou pouco espaço) só vale depois do intervalo mínimo: sem isso, com a
 // fila cheia e nada para apagar, cada gravação recusada faria uma nova rodada no cartão.
 static bool hkUrgentReady(uint32_t now) {
-  return s_hkUrgent.load() && timeReached(now, s_hkUrgentNotBeforeMs);
+  return s_hkUrgent.load() && deadlineDue(now, s_hkUrgentNotBeforeMs, SD_HK_PERIOD_MS);  // FW-WRAP-01
 }
 bool sdHousekeepingDue() {
   if (!g_sdOk) return false;
   uint32_t now = msNow();
-  return hkUrgentReady(now) || timeReached(now, s_hkNextMs) || timeReached(now, s_spaceNextMs);
+  return hkUrgentReady(now) || deadlineDue(now, s_hkNextMs, SD_HK_PERIOD_MS) ||
+         deadlineDue(now, s_spaceNextMs, SD_HK_PERIOD_MS);  // FW-WRAP-01
 }
 
 struct HistEntry { int key; char name[40]; };
@@ -1559,8 +1605,8 @@ static bool sdHistoryPurgePassLocked(int32_t today, uint32_t& deleted, const cha
 void sdHousekeepingRun(uint32_t nowEpoch, bool allowWork) {
   if (!g_sdOk) return;
   uint32_t now = msNow();
-  bool spaceDue = timeReached(now, s_spaceNextMs);
-  bool hkDue = hkUrgentReady(now) || timeReached(now, s_hkNextMs);
+  bool spaceDue = deadlineDue(now, s_spaceNextMs, SD_HK_PERIOD_MS);  // v5.33.0 (FW-WRAP-01)
+  bool hkDue = hkUrgentReady(now) || deadlineDue(now, s_hkNextMs, SD_HK_PERIOD_MS);
   if (!spaceDue && !hkDue) return;
   if (!lockSem(sdMutex, 500)) return;  // cartão ocupado: fica para a próxima volta
   if (spaceDue || hkDue) {

@@ -521,7 +521,7 @@ e [modos de falha](../operacao/modos-de-falha.md#7-onde-investir-o-que-a-anális
 |---|---|---|
 | **Malha aberta:** a estação não mede se a água saiu (relé colado, válvula que não abre, sensor de solo errado) | Alta | Sensor de vazão e conferência de plausibilidade para a V6; conferência manual no RB-03 |
 | Acesso físico à estação revela certificado e Wi-Fi | Aceito | Sem Secure Boot (ADR 0004); troca de certificado documentada (RB-07) |
-| Estação offline: as agendas param até ela voltar | Média | E-mail em 15 min (alarme `AgroSmart-V5-Estacao-Offline`); RB-01 |
+| Estação offline: as agendas param até ela voltar | Média | E-mail em 15 min (alarme `AgroSmart-V5-Estacao-Offline`); RB-01; depois de 24 h sem a nuvem, rega de emergência local 1 vez por dia (firmware 5.33.0, FM-09) |
 | Sem WAF e sem GuardDuty | Aceito | Custo; limites e alarmes cobrem o porte |
 | Contas de serviço antigas do Google | Em andamento | Leitura retirada das permissões e chaves já desativadas; apagar a partir de 12/12 |
 

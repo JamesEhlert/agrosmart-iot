@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-11T07:10:00Z (UTC)
- * VERSÃO: v5.80.1 (site 580+); v5.79.0 (site 560+); v5.78.0 (regras 60/60); v5.76.0 (números de 11/12: site 540+); v5.68.0
+ * VERSÃO: v5.81.2 (site 600+); v5.80.1 (site 580+); v5.79.0 (site 560+); v5.78.0 (regras 60/60); v5.76.0 (números de 11/12: site 540+); v5.68.0
  * PROPÓSITO: Explorador interativo da arquitetura (substitui as "4 camadas" estáticas).
  *            Cada peça do sistema é um botão; ao escolher uma, o painel mostra o que ela
  *            faz, a tecnologia, as proteções, uma prova medida, a documentação e com quem
@@ -169,7 +169,7 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     tech: 'React · TypeScript · Vite',
     role: 'Painel em tempo real, comandos com confirmação, agendas, histórico com CSV e esta apresentação.',
     safeguards: ['Política de conteúdo (CSP) e cabeçalhos de segurança', 'Nenhum segredo no código', 'Segundo caminho de confirmação se a rede bloquear o tempo real'],
-    proof: 'Mais de 580 testes automáticos e orçamento de peso conferido a cada versão.',
+    proof: 'Mais de 600 testes automáticos e orçamento de peso conferido a cada versão.',
     doc: { label: 'Arquitetura (arc42)', path: 'docs/arquitetura/README.md' },
     talksTo: ['api', 'firestore', 'auth'],
   },

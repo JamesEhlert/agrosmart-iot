@@ -35,7 +35,7 @@ void inspectFlashPartitionsOnBoot();
 /**
  * Confirma a partição atual no Bootloader do ESP-IDF após estabilidade local comprovada.
  */
-void approveHardwarePartitionIfStable();
+bool approveHardwarePartitionIfStable();  // v5.33.0 (F02): false = o bootloader recusou; segue pendente
 
 /**
  * Conclui o Self-Test pós-OTA assim que a sessão mTLS com o AWS IoT Core é estabelecida.
@@ -84,3 +84,13 @@ void otaLoadBootJobIfAny();
 
 /** v5.28.1: true enquanto o job do boot deve rodar antes de abrir o MQTT (até 90 s do boot). */
 bool otaBootJobHoldsMqtt();
+
+/**
+ * v5.33.0 (FW-OTA-PROB-01): no boot, logo depois do contador de travamentos. Se esta versão está nas
+ * 24 h de experiência e este é o 3º travamento (pânico/watchdog) desde a aprovação, bloqueia a versão,
+ * deixa o recibo `ota_rollback` para a versão anterior mandar e reinicia nela.
+ */
+void otaProbationOnBoot();
+
+/** v5.33.0 (FW-OTA-PROB-01): na tarefa de rede; encerra o período de experiência depois de 24 h. */
+void otaProbationTick(uint32_t nowMs);

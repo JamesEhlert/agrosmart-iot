@@ -4,7 +4,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/time_math.h
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-08 UTC (v5.30.5: backoffOnFailQuiet)
+ * REVISÃO: 2026-12-12 UTC (v5.33.0 FW-WRAP-01: elapsedAtLeast para intervalos "desde X")
+ * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.5: backoffOnFailQuiet)
  * REVISÃO ANTERIOR: 2026-11-14 UTC
  * PROPÓSITO: Funções puras de tempo (comparação anti-rollover de millis(), validação
  *            de epoch Unix, teto de segurança da válvula e Backoff com Jitter).
@@ -19,6 +20,28 @@
  */
 inline bool timeReached(uint32_t now, uint32_t deadline) {
   return static_cast<int32_t>(now - deadline) >= 0;
+}
+
+/**
+ * v5.33.0 (FW-WRAP-01): "já se passaram `periodMs` desde `sinceMs`?" com subtração SEM sinal.
+ * Use no lugar de `timeReached(now, since + period)` quando `since` pode ficar parado por muito tempo
+ * (ex.: "última vez que o cartão foi remontado"). Com sinal, uma referência com mais de 24,8 dias
+ * parecia estar no futuro e o intervalo só "vencia" depois de mais 24,8 dias. Sem sinal a resposta é
+ * certa para qualquer idade até 49,7 dias; depois disso, no pior caso, atrasa um período.
+ * `timeReached` continua certo para prazos curtos e sempre renovados (válvula, OTA, backoff).
+ */
+inline bool elapsedAtLeast(uint32_t nowMs, uint32_t sinceMs, uint32_t periodMs) {
+  return static_cast<uint32_t>(nowMs - sinceMs) >= periodMs;
+}
+
+/**
+ * v5.33.0 (FW-WRAP-01): prazo agendado (`deadline = agora + período`) que pode ficar sem ser renovado
+ * por semanas (ex.: limpeza do cartão enquanto o cartão está fora). Vence quando chega OU quando está
+ * mais à frente do que qualquer agendamento legítimo (`maxAheadMs`), o que só acontece com um prazo
+ * velho que "deu a volta". Com `timeReached` puro, um prazo vencido há mais de 24,8 dias parecia futuro.
+ */
+inline bool deadlineDue(uint32_t nowMs, uint32_t deadlineMs, uint32_t maxAheadMs) {
+  return timeReached(nowMs, deadlineMs) || static_cast<uint32_t>(deadlineMs - nowMs) > maxAheadMs;
 }
 
 /**

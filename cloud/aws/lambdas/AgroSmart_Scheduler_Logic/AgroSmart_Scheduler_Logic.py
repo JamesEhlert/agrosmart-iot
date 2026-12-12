@@ -4,9 +4,19 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logi
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Limites das Agendas Demo)
 DATA DE CRIACAO: 2026-02-18 07:00
-ULTIMA ATUALIZACAO: 2026-12-11T08:10:00Z (UTC)
-VERSAO: v5.32.0 — Duração da agenda em segundos (`duration_s`), compatível com as agendas em minutos
+ULTIMA ATUALIZACAO: 2026-12-12T02:00:00Z (UTC)
+VERSAO: v5.33.0 — Motivo do pulo em código estável e água não usada (WATER-04)
 =====================================================================================
+CHANGELOG v5.33.0 (2026-12-12, WATER-04, roadmap docs/roadmap/consumo-de-agua.md, fase 2):
+- Todo registro `skipped` ganha `extra.skip_code` (código estável para BI; a mensagem em português
+  continua igual): rain_forecast, rain_sensor, soil_wet, soil_fault, telemetry_stale, valve_busy,
+  ota_in_progress, demo_expired, demo_limit (ou `other`).
+- Só os pulos "inteligentes" (rain_forecast, rain_sensor, soil_wet) com calibração de vazão em
+  `devices/{id}.water_config` gravam `extra.water_avoided_l` (vazão x duração da agenda, com o teto do
+  convidado) e somam em `devices/{id}/water_daily/{AAAA-MM-DD}.avoided_l.<código>` na MESMA transação
+  do registro, uma vez por ocorrência (marca `water_avoided_counted`). Falha, conflito, OTA e limite do
+  convidado NÃO contam como água evitada.
+- Nada muda nas regras de disparo, bloqueios, idempotência, convidado ou previsão.
 CHANGELOG v5.32.0 (2026-12-11, SCH-DUR-S-01; a 5.31.0 foi revertida em 08/12 e não é base desta):
 - A agenda pode trazer `duration_s` (int, 1..MAX_VALVE_DURATION_S; o site grava 10..900), igual à rega
   manual. Quando existe e é válido, vale ele; senão, vale `duration_minutes` * 60 como antes. Agendas
@@ -101,6 +111,7 @@ import json
 import math
 import os
 import random
+import re
 import time
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
@@ -277,7 +288,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SchedulerLogic",
-        "fw_backend": "v5.30.0",
+        "fw_backend": "v5.33.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -974,6 +985,50 @@ def _occurrence_schedule_label(history: dict, fallback: Optional[str]) -> Option
     return _normalize_schedule_label(history.get("schedule_label", fallback))
 
 
+# v5.33.0 (WATER-04): motivo do pulo em código estável e água não usada
+WATER_FLOW_MIN_LPM = 0.1
+WATER_FLOW_MAX_LPM = 60.0
+WATER_AVOIDED_CODES = ("rain_forecast", "rain_sensor", "soil_wet")
+_WATER_CAL_ID_RE = re.compile(r"^cal-[0-9]{8}T[0-9]{4}Z$")
+
+
+def _infer_skip_code(extra: Optional[Dict[str, Any]], final_valve_conflict: bool) -> str:
+    """Código do pulo para os registros que ainda não o informam (o texto em português não muda)."""
+    e = extra or {}
+    reason = str(e.get("reason") or "")
+    if reason == "demo_pass_expired":
+        return "demo_expired"
+    if reason.startswith("demo_"):
+        return "demo_limit"
+    if reason == "ota_in_progress":
+        return "ota_in_progress"
+    if final_valve_conflict or "locked_origin" in e:
+        return "valve_busy"
+    if "telemetry_max_age_sec" in e:
+        return "telemetry_stale"
+    if "soil_moisture" in e:
+        return "soil_wet"
+    return "other"
+
+
+def _water_avoided(device_data: Dict[str, Any], duration_s: Any) -> Optional[Dict[str, Any]]:
+    """Litros que a agenda teria usado, com a calibração em vigor; None sem calibração válida."""
+    cfg = (device_data or {}).get("water_config")
+    if not isinstance(cfg, dict):
+        return None
+    flow = cfg.get("flow_lpm")
+    if isinstance(flow, bool) or not isinstance(flow, (int, float)):
+        return None
+    if not (WATER_FLOW_MIN_LPM <= float(flow) <= WATER_FLOW_MAX_LPM):
+        return None
+    cal_id = str(cfg.get("calibration_id") or "")
+    if not _WATER_CAL_ID_RE.match(cal_id):
+        return None
+    if isinstance(duration_s, bool) or not isinstance(duration_s, int) or not (0 < duration_s <= MAX_VALVE_DURATION_S):
+        return None
+    return {"liters": round(float(flow) * duration_s / 60.0, 1), "calibration_id": cal_id}
+
+
 def _schedule_skip_record(
     device_id, log_type, source, message, command_id, schedule_id, schedule_label,
     history, extra=None, *, final_valve_conflict=False,
@@ -983,8 +1038,10 @@ def _schedule_skip_record(
         "command_id": command_id, "schedule_id": schedule_id,
         "schedule_label": _occurrence_schedule_label(history, schedule_label),
         "message": message, "timestamp": firestore.SERVER_TIMESTAMP,
-        "updated_at": firestore.SERVER_TIMESTAMP, "extra": extra or {},
+        "updated_at": firestore.SERVER_TIMESTAMP, "extra": dict(extra or {}),
     }
+    if "skip_code" not in record["extra"]:
+        record["extra"]["skip_code"] = _infer_skip_code(extra, final_valve_conflict)
     # v5.29.0: fuso da estação no momento da decisão (o site mostra o evento nesse fuso)
     tzo = _current_tz_offset.get()
     if tzo is not None:
@@ -1348,6 +1405,7 @@ def _rollback_scheduled_lock_on_publish_error(
 def save_history_log(
     db, device_id, log_type, source, message, command_id, schedule_id, *,
     schedule_label, extra=None, final_valve_conflict=False,
+    skip_code=None, water=None, water_day=None,
 ) -> bool:
     """
     Registra o bloqueio na mesma entrada que receberá a confirmação do comando.
@@ -1370,6 +1428,16 @@ def save_history_log(
 
         actual_extra = dict(extra or {})
         actual_message = message
+        if skip_code:
+            actual_extra["skip_code"] = skip_code
+        # v5.33.0 (WATER-04): água não usada, contada UMA vez por ocorrência (mesma transação).
+        count_water = bool(
+            water and water_day and skip_code in WATER_AVOIDED_CODES
+            and history.get("water_avoided_counted") is not True
+        )
+        if water and skip_code in WATER_AVOIDED_CODES:
+            actual_extra["water_avoided_l"] = water["liters"]
+            actual_extra["calibration_id"] = water["calibration_id"]
 
         if final_valve_conflict:
             dev_snap = device_ref.get(transaction=transaction)
@@ -1385,10 +1453,25 @@ def save_history_log(
             actual_extra["locked_origin"] = locked_origin
             actual_message = f"Ignorado: Válvula já se encontra aberta noutra operação ({locked_origin})."
 
-        transaction.set(history_ref, _schedule_skip_record(
+        record = _schedule_skip_record(
             device_id, log_type, source, actual_message, command_id, schedule_id,
             schedule_label, history, actual_extra, final_valve_conflict=final_valve_conflict,
-        ))
+        )
+        if water and skip_code in WATER_AVOIDED_CODES:
+            record["water_avoided_counted"] = True
+        transaction.set(history_ref, record)
+        if count_water:
+            transaction.set(
+                device_ref.collection("water_daily").document(water_day),
+                {
+                    "schema": 1,
+                    "avoided_l": {skip_code: firestore.Increment(water["liters"])},
+                    "avoided_count": firestore.Increment(1),
+                    "calibration_ids": firestore.ArrayUnion([water["calibration_id"]]),
+                    "updated_at": firestore.SERVER_TIMESTAMP,
+                },
+                merge=True,
+            )
         return True
 
     return bool(write_skip(db.transaction()))
@@ -1944,6 +2027,15 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                 state = device_data.get("state") or {}
                 ota_status = device_data.get("ota_status") or {}
 
+                # v5.33.0 (WATER-04): litros que esta ocorrência usaria (com o teto do convidado).
+                water_duration_s = (
+                    min(duration_s, DEMO_MAX_ON_DURATION_SEC)
+                    if schedule.get("created_by_demo") is True and isinstance(duration_s, int)
+                    else duration_s
+                )
+                water_avoided = _water_avoided(device_data, water_duration_s)
+                water_day = now_local.strftime("%Y-%m-%d")
+
                 # 0) GUARDA ZERO-TRUST POR SESSÃO PARA AGENDAMENTOS DEMO (F1.1 + F1.3)
                 if schedule.get("created_by_demo") is True:
                     if device_id not in demo_auth_cache:
@@ -2059,6 +2151,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                         schedule_id=schedule_id,
                         schedule_label=label,
                         command_id=command_id,
+                        skip_code="soil_fault",
                     )
                     skipped += 1
                     continue
@@ -2074,6 +2167,9 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                         schedule_id=schedule_id,
                         schedule_label=label,
                         command_id=command_id,
+                        skip_code="rain_sensor",
+                        water=water_avoided,
+                        water_day=water_day,
                     )
                     skipped += 1
                     continue
@@ -2094,6 +2190,9 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                             "soil_moisture": current_moisture,
                             "target_moisture": target_moisture,
                         },
+                        skip_code="soil_wet",
+                        water=water_avoided,
+                        water_day=water_day,
                     )
                     skipped += 1
                     continue
@@ -2111,6 +2210,9 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                             schedule_id=schedule_id,
                             schedule_label=label,
                             command_id=command_id,
+                            skip_code="rain_forecast",
+                            water=water_avoided,
+                            water_day=water_day,
                         )
                         skipped += 1
                         continue
@@ -2297,6 +2399,6 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:  # noqa: F811
             estado = "ok" if get_firestore_client() is not None else "sem_cliente"
         except Exception as e:  # nunca falha o aquecimento
             estado = "erro:" + type(e).__name__
-        return {"warmup": "ok", "firestore": estado, "version": "5.32.0",
+        return {"warmup": "ok", "firestore": estado, "version": "5.33.0",
                 "ms": int((time.perf_counter() - t0) * 1000)}
     return _agrosmart_handler_original(event, context)

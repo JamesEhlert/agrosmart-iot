@@ -120,7 +120,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.32.2"
+  #define FW_VERSION "5.33.0"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -156,6 +156,20 @@
 // mais abaixo (razão do divisor e tensões da química usada). Pino: PIN_BATTERY (board_pins.h).
 #ifndef ENABLE_BATTERY_MONITOR
   #define ENABLE_BATTERY_MONITOR 0
+#endif
+
+// v5.33.0 (FW-WIFI-PS-01): 0 = economia de energia do Wi-Fi desligada (estação na tomada, sinal fraco
+// no jardim: o rádio não perde os avisos do roteador e o LIGAR chega sem o atraso do cochilo).
+// 1 = como era até a 5.32.2 (padrão do núcleo, WIFI_PS_MIN_MODEM). Rever com a bateria (FW-PWR-MAINS-01).
+#ifndef WIFI_POWER_SAVE
+  #define WIFI_POWER_SAVE 0
+#endif
+
+// v5.33.0 (TB-32/TB-33): SÓ para build de teste da bancada. > 0 = a placa trava de propósito (pânico)
+// depois de N segundos ligada, para provar o período de experiência e o modo de sobrevivência.
+// Nunca usar num firmware do jardim (o boot avisa em vermelho quando está ligado).
+#ifndef FIELD_TEST_CRASH_AFTER_S
+  #define FIELD_TEST_CRASH_AFTER_S 0
 #endif
 
 #ifndef TELEMETRY_SCHEMA_VERSION
@@ -250,6 +264,8 @@ static constexpr uint32_t NET_LOG_SUMMARY_EVERY_MS          = 300000UL;
 static constexpr uint32_t PRESENCE_HEARTBEAT_EVERY_MS   = 300000UL;              // Reenvia presença online a cada 5 min (cura perda de Birth)
 static constexpr uint8_t  PRESENCE_QOS                  = 1;
 static constexpr bool     PRESENCE_RETAIN               = true;
+// v5.33.0 (CMD-OFF-LOST-01): false = sessão MQTT persistente (o broker reentrega o DESLIGAR perdido na queda).
+static constexpr bool     MQTT_CLEAN_SESSION            = false;
 
 // ===================================================================================
 // LIMITES DE SANIDADE DOS SENSORES ANALÓGICOS (ADC 12-bit: 0..4095) E CONFIGURAÇÃO
@@ -327,6 +343,19 @@ static constexpr uint32_t BTN_STUCK_MS                 = 10000UL;   // >10 s ape
 static constexpr uint32_t BTN_REARM_MS                 = 1000UL;    // travado volta após 1 s solto
 static constexpr uint32_t BTN_IRRIG_DEFAULT_MIN        = 5UL;       // duração padrão (1..15 min)
 static constexpr uint32_t DISPLAY_TAP_ON_MS            = 5UL * 60UL * 1000UL;  // toque acende 5 min
+// v5.33.0 (FW-OFFLINE-SCHED-01): rega de emergência sem internet (escolha do titular, 12/12).
+// Duração = a do botão (`btn_irrig_min`). Regras completas em core/offline_irrigation.h.
+#ifndef OFFLINE_IRRIG_OFFLINE_S
+  #define OFFLINE_IRRIG_OFFLINE_S (24UL * 3600UL)            // 24 h sem a nuvem (build de teste pode encurtar)
+#endif
+static constexpr uint32_t OFFLINE_IRRIG_SPACING_S      = 24UL * 3600UL;          // no máximo 1 por dia
+static constexpr uint32_t OFFLINE_IRRIG_BOOT_MIN_MS    = 5UL * 60UL * 1000UL;    // sem MQTT há >= 5 min neste boot
+static constexpr uint32_t OFFLINE_IRRIG_BOOT_MAX_MS    = 5UL * 3600UL * 1000UL;  // ... e <= 5 h (antes do reinício das 6 h)
+static constexpr int      OFFLINE_IRRIG_SOIL_MAX_PCT   = 35;                     // rega só abaixo desta umidade
+static constexpr uint32_t OFFLINE_IRRIG_SOIL_MAX_AGE_S = 600UL;                  // leitura do solo com no máximo 10 min
+static constexpr uint32_t OFFLINE_IRRIG_TICK_MS        = 60000UL;                // confere a cada 1 min
+static constexpr uint32_t OFFLINE_IRRIG_RETRY_MS       = 30UL * 60UL * 1000UL;   // recusada pelas travas: tenta de novo em 30 min
+static constexpr uint32_t OFFLINE_IRRIG_CLOUD_MARK_MS  = 3600UL * 1000UL;        // grava "falei com a nuvem" a cada 1 h
 static constexpr uint32_t DISPLAY_BOOT_SHOW_MS         = 60UL * 1000UL;        // boot aceso 60 s
 static constexpr uint32_t VALVE_CMD_SECTION_WAIT_MS    = 500UL;     // seção crítica LIGAR/DESLIGAR
 static constexpr uint32_t DISP_EVT_RETRY_MS            = 250UL;     // nova tentativa de gravar o registro do display
@@ -339,6 +368,9 @@ static constexpr uint32_t DISP_TAP_PAUSE_MS            = 30000UL;   // ... = bot
 static constexpr uint32_t DISP_BURST_QUIET_MS          = 3000UL;    // 1 registro na nuvem 3 s depois do último aperto
 static constexpr uint32_t DISP_BURST_MAX_MS            = 30000UL;   // ... ou 30 s depois do primeiro
 static constexpr const char* NTP_SERVER       = "pool.ntp.org";
+// v5.33.0 (FW-NTP-02): servidores de reserva (sem hora válida o LIGAR remoto é recusado)
+static constexpr const char* NTP_SERVER_2     = "time.google.com";
+static constexpr const char* NTP_SERVER_3     = "a.st1.ntp.br";
 static constexpr uint32_t NTP_RESYNC_EVERY_MS = 6UL * 3600UL * 1000UL; // Ressincroniza RTC via NTP a cada 6 horas
 
 // ===================================================================================
@@ -392,6 +424,11 @@ static constexpr uint32_t PENDING_FLUSH_MAX_MS_DEFAULT    = 8000UL;
 static constexpr uint32_t MQTT_KEEPALIVE_S             = 60UL;
 static constexpr uint32_t TEL_CONFIRM_MS               = (2UL * MQTT_KEEPALIVE_S + 15UL) * 1000UL;  // 135 s
 static constexpr uint32_t TEL_INFLIGHT_MARKS           = 16UL;    // rodadas de envio aguardando confirmação
+// v5.33.0 (FW-TEL-RAM-01): leituras enviadas DIRETO (cartão fora ou falhando) ficam na RAM até a
+// mesma confirmação (TEL_CONFIRM_MS de sessão viva); queda antes disso = voltam para a fila de RAM.
+// 12 vagas x ~110 B (~1,3 KB): com 1 leitura a cada 30 s cobre 6 min (> 135 s da janela), com folga
+// para as leituras extras depois de cada liga/desliga da válvula.
+static constexpr size_t   TEL_LIVE_RING_LEN            = 12;
 // v5.29.0 (FW-MEM-1 / FW-06 / FW-03): reinício controlado, só com a válvula fechada e sem OTA,
 // no máximo RB_GUARD_MAX_PER_24H vezes em 24 h (depois disso vale só a regra antiga de 6 h).
 static constexpr uint32_t MEM_GUARD_BLOCK_MIN          = 16384UL;    // maior bloco livre mínimo
@@ -456,6 +493,9 @@ static constexpr uint32_t OTA_SELF_TEST_DEADLINE_MS          = 90000UL;  // Praz
 static constexpr uint32_t OTA_SELF_TEST_ABSOLUTE_DEADLINE_MS = 600000UL; // Prazo absoluto (10 min desde o boot, com ou sem Wi-Fi)
 static constexpr uint32_t OTA_OBSERVATION_STABLE_MS      = 90000UL; // 90s CONTÍNUOS de MQTT antes de aprovar a partição (reinicia se cair)
 static constexpr uint32_t OTA_OBSERVATION_MIN_HEAP_BYTES = 25000UL; // Heap livre mínimo exigido ao final da observação
+static constexpr uint32_t OTA_PROBATION_PERIOD_S         = 24UL * 3600UL; // v5.33.0 (FW-OTA-PROB-01): 24 h de experiência
+static constexpr uint8_t  OTA_PROBATION_CRASH_LIMIT      = 3;       // travamentos nesse período = volta à versão anterior
+static constexpr uint32_t OTA_PROBATION_TICK_MS          = 60000UL; // confere o fim do período a cada 1 min
 
 // ===================================================================================
 // WATCHDOG, POLLING DE SENSORES E DIMENSIONAMENTO DE FILAS FREERTOS
@@ -491,3 +531,8 @@ static constexpr const char* K_RB_WHY       = "rb_why";       // v5.29.0: motivo
 static constexpr const char* K_RB_HIST      = "rb_hist";      // v5.29.0: horários (epoch) dos últimos reinícios controlados
 static constexpr const char* K_BO_STREAK    = "bo_streak";
 static constexpr const char* K_CRASH_STREAK = "crash_streak";  // v5.29.1 (FW-04)
+// v5.33.0 (FW-OTA-PROB-01): período de experiência depois do OTA aprovado
+static constexpr const char* K_OTA_PROB_VER = "ota_prob_ver";  // versão em experiência
+static constexpr const char* K_OTA_PROB_CMD = "ota_prob_cmd";  // command_id do OTA (para o recibo da volta)
+static constexpr const char* K_OTA_PROB_T   = "ota_prob_t";    // epoch da aprovação (0 = sem hora)
+static constexpr const char* K_OTA_PROB_N   = "ota_prob_n";    // travamentos contados

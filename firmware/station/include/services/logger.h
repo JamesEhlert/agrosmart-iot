@@ -10,12 +10,21 @@
  * ===================================================================================
  */
 #include <Arduino.h>
+#include <esp_timer.h>
 #include <stdint.h>
 #include <stddef.h>
 #include "config/app_config.h"
 
 inline uint32_t msNow() {
   return static_cast<uint32_t>(millis());
+}
+
+/**
+ * v5.33.0 (FW-WRAP-01): tempo desde o boot em 64 bits (não dá a volta). Para regras do tipo
+ * "depois de X minutos ligada", que com `msNow()` voltariam a ser falsas depois de 24,8 dias.
+ */
+inline uint64_t uptimeMs64() {
+  return static_cast<uint64_t>(esp_timer_get_time()) / 1000ULL;
 }
 
 /**

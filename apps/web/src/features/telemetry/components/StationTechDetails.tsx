@@ -74,7 +74,7 @@ export function StationTechDetails({ telemetry, timezoneOffset }: StationTechDet
   ];
 
   const buses = [
-    { label: 'Cartão SD', ok: telemetry.sdOk },
+    { label: 'Cartão SD', ok: telemetry.sdOk, paused: !telemetry.sdOk && telemetry.sdPausedBySafeMode === true },
     { label: 'Relógio', ok: telemetry.rtcOk },
     { label: 'Sensor do ar', ok: telemetry.ahtOk },
     { label: 'Sensor do solo', ok: !telemetry.soilFault },
@@ -94,11 +94,11 @@ export function StationTechDetails({ telemetry, timezoneOffset }: StationTechDet
           <div
             key={bus.label}
             className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 ${
-              bus.ok ? 'bg-emerald-50 border-emerald-200 text-brand' : 'bg-red-50 border-red-200 text-danger'
+              bus.ok ? 'bg-emerald-50 border-emerald-200 text-brand' : 'paused' in bus && bus.paused ? 'bg-amber-50 border-amber-200 text-warning' : 'bg-red-50 border-red-200 text-danger'
             }`}
           >
             {bus.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> : <AlertOctagon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
-            <span className="truncate">{bus.label}{bus.ok ? '' : ': falha'}</span>
+            <span className="truncate">{bus.label}{bus.ok ? '' : 'paused' in bus && bus.paused ? ': pausado' : ': falha'}</span>
           </div>
         ))}
       </div>

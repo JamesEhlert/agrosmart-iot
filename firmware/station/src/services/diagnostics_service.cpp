@@ -145,7 +145,8 @@ static void crashLoopTick(uint32_t nowMs) {
     LOGW("[CRASH-LOOP][SAFE-MODE] Modo seguro expirou (30 min estável); LIGAR liberado.");
   }
   if (s_crashStreakCleared || g_crashStreak == 0) return;
-  if (!timeReached(nowMs, CRASH_STREAK_CLEAR_MS)) return;
+  (void)nowMs;
+  if (uptimeMs64() < CRASH_STREAK_CLEAR_MS) return;  // v5.33.0 (FW-WRAP-01): uptime em 64 bits
   Preferences p;
   if (!p.begin(NVS_NS, false)) return;
   if (p.isKey(K_CRASH_STREAK)) p.remove(K_CRASH_STREAK);
@@ -201,7 +202,7 @@ void powerStabilityTick(uint32_t nowMs) {
     return;
   }
   bool byCycle = g_brownoutStreakClearRequested.exchange(false);
-  bool byUptime = timeReached(nowMs, POWER_BROWNOUT_STREAK_CLEAR_MS);
+  bool byUptime = uptimeMs64() >= POWER_BROWNOUT_STREAK_CLEAR_MS;  // v5.33.0 (FW-WRAP-01)
   if (!byCycle && !byUptime) return;
   Preferences p;
   if (!p.begin(NVS_NS, false)) return;

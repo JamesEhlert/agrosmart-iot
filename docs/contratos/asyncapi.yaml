@@ -219,6 +219,7 @@ components:
         taps: { type: integer, description: Rajada do botão da tela (quantas trocas). }
         taps_span_s: { type: integer }
         taps_ignored: { type: integer }
+        valve_open_s: { type: integer, minimum: 0, maximum: 960, description: 'Opcional (firmware futuro, FW-WATER-01). Segundos que a válvula ficou aberta, medidos pelo relógio da placa, no terminal de um LIGAR. Sem ele, a nuvem usa o `ts` do `started` e do terminal.' }
         evidence: { type: string, enum: [controller_report, unknown_after_reset] }
 
     Recibo:

@@ -50,6 +50,9 @@ bool otaVerifyManifestSignature(const char* version,
  */
 bool otaSignatureSelfTest();
 
+/** v5.33.0 (FW-OTA-APPROVE-01, F01): true se o auto-teste deste boot REPROVOU (0 = ainda não rodou). */
+bool otaSignatureSelfTestFailed();
+
 #ifdef AGROSMART_HOST_TEST
 bool otaVerifyManifestSignatureWithKeyForTest(const char* pubPem, const char* version,
                                               const char* sha256HexLower, uint32_t fileSize,

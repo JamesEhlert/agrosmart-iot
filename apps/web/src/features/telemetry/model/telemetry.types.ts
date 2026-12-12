@@ -69,6 +69,8 @@ export interface TelemetryModel {
   // 3. Flags de Integridade de Hardware e Detecção de Falhas Físicas
   healthStatus: string | null;
   sdOk: boolean;
+  /** web 5.81.2: cartão desligado de propósito pelo modo seguro por travamentos (fw 5.33.0+). */
+  sdPausedBySafeMode?: boolean;
   rtcOk: boolean;
   ahtOk: boolean;
   soilFault: boolean;

@@ -81,7 +81,7 @@ def test_aquecimento_do_deploy_nao_roda_ciclo_nem_publica(monkeypatch: pytest.Mo
     monkeypatch.setattr(sched, "_agrosmart_handler_original", _espiao)
     monkeypatch.setattr(sched, "get_firestore_client", lambda: amb.db)
     r = sched.lambda_handler({"agrosmart_warmup": True}, None)
-    assert r["warmup"] == "ok" and r["firestore"] == "ok" and r["version"] == "5.32.0"
+    assert r["warmup"] == "ok" and r["firestore"] == "ok" and r["version"] == "5.33.0"  # versão no ar (sobe a cada release)
     assert chamado["ciclo"] == 0
     assert amb.published == []
     # chave aninhada ou com valor que não é True não é aquecimento: segue para o ciclo normal

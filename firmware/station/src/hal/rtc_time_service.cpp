@@ -126,8 +126,8 @@ uint32_t epochNow() {
 }
 
 void requestAsyncNTP() {
-  LOGI("[TIME] Solicitando sincronização NTP em background (%s)...", NTP_SERVER);
-  configTime(0, 0, NTP_SERVER);
+  LOGI("[TIME] Solicitando sincronização NTP em background (%s + 2 reservas)...", NTP_SERVER);
+  configTime(0, 0, NTP_SERVER, NTP_SERVER_2, NTP_SERVER_3);  // v5.33.0 (FW-NTP-02)
 }
 
 bool checkAsyncNTP() {

@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T="${TMPDIR:-/tmp}"
-for nome in local_input_host_test durable_ack_host_test display_tap_host_test net_log_host_test ota_mem_host_test soil_reading_host_test; do
+for nome in local_input_host_test durable_ack_host_test display_tap_host_test net_log_host_test ota_mem_host_test soil_reading_host_test campo_host_test tel_live_ring_host_test off_stale_host_test ota_approval_host_test; do
   g++ -std=c++17 -Wall -Wextra -Werror -Iinclude "test_host/$nome.cpp" -o "$T/$nome.bin"
   printf '%-24s ' "$nome:"; "$T/$nome.bin" | tail -1
 done

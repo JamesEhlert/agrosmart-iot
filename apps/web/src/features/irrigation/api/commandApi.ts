@@ -5,7 +5,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 — F1.4)
  * DATA DE ATUALIZAÇÃO: 2026-11-21T02:30:00Z (UTC)
- * VERSÃO: v5.56.2 (ACK também pela leitura da estação na API da AWS); v5.55.0 (ACK: consulta
+ * VERSÃO: v5.81.2 (escuta o comando depois do prazo: WEB-LATE-ACK-01); v5.56.2 (ACK também pela leitura da estação na API da AWS); v5.55.0 (ACK: consulta
  *         direta ao servidor se o tempo real congelar); v5.29.0 (ACK Web v1
  *         + Geracao/Revogacao de Passe Demo via Backend AWS)
  * PROPÓSITO: Serviço unificado de envio de comandos (`POST /command`), administração
@@ -391,6 +391,16 @@ export const ACK_SERVER_CHECK_EVERY_MS = 4_000;
 /** v5.56.2: confirmação pela leitura da estação na API da AWS (independe do Firestore). */
 export const ACK_TELEMETRY_FIRST_MS = 3_000;
 export const ACK_TELEMETRY_EVERY_MS = 2_500;
+/**
+ * web 5.81.2 (WEB-LATE-ACK-01): depois do prazo de 20 s sem resposta, o site continua escutando
+ * o MESMO comando por até 65 min. Desde a fw 5.33.0 (CMD-OFF-LOST-01, sessão MQTT persistente) a
+ * AWS guarda por até 1 h o comando que chegou com a estação fora e entrega quando ela volta; a
+ * confirmação real chega atrasada (TB-38 de 12/12: 61 s depois do clique) e a tela ficava em
+ * "Estado não confirmado" até o titular clicar de novo. Só o documento do comando confirmado
+ * pelo servidor resolve (nada de cache nem de leitura da AWS); consulta direta a cada 30 s.
+ */
+export const LATE_ACK_WATCH_MS = 65 * 60_000;
+export const LATE_ACK_SERVER_CHECK_MS = 30_000;
 
 export interface ValveReadingLike {
   valveState: number | null;
@@ -399,23 +409,36 @@ export interface ValveReadingLike {
 }
 
 /**
- * v5.56.2 — a leitura da estação confirma o comando? Regras:
+ * web 5.81.1 (WEB-ACK-FALSO-01): folga para a diferença entre o relógio do navegador e o da
+ * estação (NTP). Leitura com horário da placa anterior a (início da espera − folga) é velha.
+ */
+export const ACK_TELEMETRY_CLOCK_SKEW_S = 5;
+
+/**
+ * A leitura da estação confirma o comando? Regras (web 5.81.1, WEB-ACK-FALSO-01):
  * - só ON/OFF; a válvula lida precisa ser a esperada (on=1, off=0);
- * - a leitura precisa ser NOVA em relação à do início da espera (outro `seq`), ou a válvula
- *   já estava no estado pedido no início (ex.: "já estava desligada").
+ * - a leitura precisa ser NOVA: `seq` MAIOR que o da linha de base (não basta ser diferente);
+ * - e precisa ter sido TIRADA DEPOIS do comando: horário da placa >= `notBeforeEpochS`.
+ *
+ * Incidente de 12/12/2026 02:57Z: com a fila do cartão sendo enviada, a leitura "mais nova" da
+ * AWS era de 9 h antes (seq 256841, válvula 0). A regra antiga ("já estava no estado pedido no
+ * início") confirmou a PARADA com essa leitura velha, com a estação sem internet e a válvula
+ * ABERTA. "Já estava desligada" agora só vale pelo ACK real da estação (`already_off`).
  */
 export function telemetryConfirms(
   expectedAction: AckWaitParams['expectedAction'],
   baseline: ValveReadingLike | null,
   current: ValveReadingLike | null,
+  notBeforeEpochS: number | null = null,
 ): boolean {
   if (expectedAction !== 'on' && expectedAction !== 'off') return false;
   if (!current || current.valveState === null) return false;
   const want = expectedAction === 'on' ? 1 : 0;
   if (current.valveState !== want) return false;
-  if (!baseline) return true;
-  if (baseline.valveState === want) return true;
-  return current.seq !== null && current.seq !== baseline.seq;
+  if (notBeforeEpochS === null || current.deviceTs === null || current.deviceTs < notBeforeEpochS) return false;
+  if (current.seq === null) return false;
+  if (baseline && baseline.seq !== null && current.seq <= baseline.seq) return false;
+  return true;
 }
 
 /** Evento de confirmação montado a partir da leitura da estação. */
@@ -499,19 +522,29 @@ export function evaluateCommandAck(
 export function waitForCommandAck(params: AckWaitParams & {
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** web 5.81.2: intervalo da consulta direta ao servidor (padrão 5 s e depois 4 s). */
+  serverCheckFirstMs?: number;
+  serverCheckEveryMs?: number;
+  /** web 5.81.2: prefixo dos eventos do registro ('ack.late' na escuta depois do prazo). */
+  logScope?: 'ack.wait' | 'ack.late';
   /** v5.56.2: lê a válvula pela API da AWS (reserva independente do Firestore). */
   readValve?: () => Promise<ValveReadingLike | null>;
 }): Promise<CommandAckEvent> {
   const timeoutMs = params.timeoutMs ?? 20_000;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return Promise.reject(new Error('INVALID_ACK_TIMEOUT'));
   const waitStartPerf = performance.now();
+  const scope = params.logScope ?? 'ack.wait';
+  const serverFirstMs = params.serverCheckFirstMs ?? ACK_SERVER_CHECK_FIRST_MS;
+  const serverEveryMs = params.serverCheckEveryMs ?? ACK_SERVER_CHECK_EVERY_MS;
+  // web 5.81.1: a leitura da AWS só vale se a placa a tirou depois deste ponto (menos a folga do relógio).
+  const telemetryNotBeforeS = Math.floor(Date.now() / 1000) - ACK_TELEMETRY_CLOCK_SKEW_S;
   const cmdRef = doc(firestoreDb, 'devices', params.deviceId, 'commands', params.commandId);
 
-  logWebDiagnostic('DEBUG', 'ack.wait.start', {
+  logWebDiagnostic('DEBUG', `${scope}.start`, {
     device_id: params.deviceId, command_id: params.commandId,
     expected_action: params.expectedAction, target_statuses: params.targetStatuses,
     timeout_ms: timeoutMs, confirmation_policy: 'server_command_document',
-    server_check_first_ms: ACK_SERVER_CHECK_FIRST_MS,
+    server_check_first_ms: serverFirstMs,
   });
 
   return new Promise<CommandAckEvent>((resolve, reject) => {
@@ -541,7 +574,7 @@ export function waitForCommandAck(params: AckWaitParams & {
     const succeed = (ackEvent: CommandAckEvent) => {
       if (settled) return;
       settled = true; cleanup();
-      logWebDiagnostic('INFO', 'ack.wait.resolved', {
+      logWebDiagnostic('INFO', `${scope}.resolved`, {
         device_id: params.deviceId, command_id: params.commandId, resolved_by: ackEvent.resolvedBy,
         status: ackEvent.status, result: ackEvent.result, reason: ackEvent.reason,
         interrupted_cmd_id: ackEvent.interruptedCommandId,
@@ -563,7 +596,7 @@ export function waitForCommandAck(params: AckWaitParams & {
       if (ev.kind === 'ack') succeed(ev.event);
     };
     const onAbort = () => {
-      logWebDiagnostic('WARN', 'ack.wait.aborted', {
+      logWebDiagnostic(scope === 'ack.late' ? 'DEBUG' : 'WARN', `${scope}.aborted`, {
         device_id: params.deviceId, command_id: params.commandId, elapsed_ms: elapsed(),
       });
       fail(new DOMException('Espera de ACK cancelada; isso não cancela um comando já enviado.', 'AbortError'));
@@ -572,7 +605,7 @@ export function waitForCommandAck(params: AckWaitParams & {
     params.signal?.addEventListener('abort', onAbort, { once: true });
     if (params.signal?.aborted) { onAbort(); return; }
     timerId = globalThis.setTimeout(() => {
-      logWebDiagnostic('WARN', 'ack.wait.timeout', {
+      logWebDiagnostic('WARN', `${scope}.timeout`, {
         device_id: params.deviceId, command_id: params.commandId,
         expected_action: params.expectedAction, outcome: 'unconfirmed', elapsed_ms: elapsed(),
         listener_server_snapshots: serverSnapshots, listener_cache_snapshots: cacheSnapshots, server_reads: serverReads,
@@ -610,10 +643,10 @@ export function waitForCommandAck(params: AckWaitParams & {
           });
         })
         .finally(() => {
-          if (!settled) serverTimerId = globalThis.setTimeout(checkServer, ACK_SERVER_CHECK_EVERY_MS);
+          if (!settled) serverTimerId = globalThis.setTimeout(checkServer, serverEveryMs);
         });
     };
-    serverTimerId = globalThis.setTimeout(checkServer, Math.min(ACK_SERVER_CHECK_FIRST_MS, timeoutMs));
+    serverTimerId = globalThis.setTimeout(checkServer, Math.min(serverFirstMs, timeoutMs));
 
     // v5.56.2: reserva pela leitura da estação na API da AWS (outra porta, outro servidor).
     const readValve = params.readValve;
@@ -621,7 +654,7 @@ export function waitForCommandAck(params: AckWaitParams & {
     if (readValve && (action === 'on' || action === 'off')) {
       // A linha de base precisa terminar ANTES de qualquer comparação (rede lenta não pode
       // transformar "base ainda desconhecida" em confirmação). Se falhar, a primeira leitura
-      // boa vira a base (só confirma se a válvula já estava no estado pedido).
+      // boa vira a base (e não confirma sozinha: precisa de uma leitura seguinte, nova e pós-comando).
       let baselineFailed = false;
       const baselineDone = readValve()
         .then((r) => { baseline = r; })
@@ -637,10 +670,11 @@ export function waitForCommandAck(params: AckWaitParams & {
             if (settled) return;
             logWebDiagnostic('DEBUG', 'ack.telemetry_read', {
               device_id: params.deviceId, command_id: params.commandId, read_no: telemetryReads,
-              valve_state: r?.valveState ?? null, seq: r?.seq ?? null,
+              valve_state: r?.valveState ?? null, telemetry_seq: r?.seq ?? null, device_ts: r?.deviceTs ?? null,
+              not_before_s: telemetryNotBeforeS,
               baseline_valve_state: baseline?.valveState ?? null, baseline_seq: baseline?.seq ?? null, elapsed_ms: elapsed(),
             });
-            if (telemetryConfirms(action, baseline, r)) {
+            if (telemetryConfirms(action, baseline, r, telemetryNotBeforeS)) {
               logWebDiagnostic('WARN', 'ack.confirmed_by_telemetry', {
                 device_id: params.deviceId, command_id: params.commandId, expected_action: action,
                 listener_server_snapshots: serverSnapshots, listener_cache_snapshots: cacheSnapshots, elapsed_ms: elapsed(),

@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/ota_manager.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
- * REVISÃO: 2026-12-08 UTC (v5.30.6 FW-MEM-3: OTA em boot limpo)
+ * REVISÃO: 2026-12-12 UTC (v5.33.0 FW-OTA-PROB-01: 24 h de experiência depois do OTA aprovado;
+ *          FW-OTA-APPROVE-01: verificador reprovado nunca aprova, erro do bootloader segue pendente)
+ * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.6 FW-MEM-3: OTA em boot limpo)
  * CHANGELOG 2026-12-08 (v5.30.6):
  * - FW-MEM-3: por padrão o OTA reinicia a placa antes de baixar (job na NVS, download logo depois
  *   do Wi-Fi e antes do MQTT, com ~200 KB livres em vez de ~80 KB). Mais 1 reinício limpo se a RAM
@@ -56,12 +58,14 @@
 #include "services/ota_manager.h"
 #include "config/ota_ca_bundle.h"
 #include "config/ota_signing_pubkey.h"
+#include "core/ota_approval.h"
 #include "core/ack_outbox.h"
 #include "services/ota_signature.h"
 #include "core/time_math.h"
 #include "core/url_parts.h"
 #include "core/ota_wifi_policy.h"
 #include "core/ota_clean_boot.h"
+#include "core/ota_probation.h"
 #include "hal/rtc_time_service.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
@@ -191,18 +195,151 @@ void inspectFlashPartitionsOnBoot() {
   }
 }
 
-void approveHardwarePartitionIfStable() {
-  if (!g_partitionNeedsVerify) return;
+bool approveHardwarePartitionIfStable() {
+  if (!g_partitionNeedsVerify) return true;
   esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
   if (err == ESP_OK) {
     LOGI("[OTA][SELF-TEST] Estabilidade local comprovada! Partição '%s' (FW v%s) marcada como válida no Bootloader.",
          g_runningPartition, FW_VERSION);
+  } else {
+    // v5.33.0 (FW-OTA-APPROVE-01, F02): antes a pendência era apagada mesmo com erro (a placa dizia
+    // "aprovada" e o bootloader não). Agora segue pendente: nova janela de MQTT ou o prazo de 10 min.
+    LOGE("[OTA][SELF-TEST] Bootloader recusou a aprovação da partição '%s' (err=0x%x): segue pendente.",
+         g_runningPartition, static_cast<unsigned>(err));
   }
-  g_partitionNeedsVerify = false;
+  g_partitionNeedsVerify = otaapprove::stillPendingAfterMark(g_partitionNeedsVerify, err == ESP_OK);
+  return !g_partitionNeedsVerify;
+}
+
+// ---------------------------------------------------------------------------------
+// v5.33.0 (FW-OTA-PROB-01): período de experiência de 24 h depois da aprovação
+// ---------------------------------------------------------------------------------
+static bool     s_probActive        = false;
+static uint32_t s_probApprovedEpoch = 0;
+static uint32_t s_probLastTickMs    = 0;
+
+static void otaProbationClearKeys(Preferences& p) {
+  if (p.isKey(K_OTA_PROB_VER)) p.remove(K_OTA_PROB_VER);
+  if (p.isKey(K_OTA_PROB_CMD)) p.remove(K_OTA_PROB_CMD);
+  if (p.isKey(K_OTA_PROB_T))   p.remove(K_OTA_PROB_T);
+  if (p.isKey(K_OTA_PROB_N))   p.remove(K_OTA_PROB_N);
+}
+
+static otaprob::ResetKind otaProbResetKind(esp_reset_reason_t rr) {
+  if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT) {
+    return otaprob::ResetCrash;
+  }
+  if (rr == ESP_RST_POWERON || rr == ESP_RST_BROWNOUT) return otaprob::ResetPower;
+  return otaprob::ResetNormal;
+}
+
+static void otaProbationStart(const char* otaCmd) {
+  uint32_t nowEp = g_timeSynced ? epochNow() : 0;
+  if (!isValidEpoch(nowEp)) nowEp = 0;
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;
+  p.putString(K_OTA_PROB_VER, FW_VERSION);
+  p.putString(K_OTA_PROB_CMD, (otaCmd && otaCmd[0]) ? otaCmd : "");
+  p.putUInt(K_OTA_PROB_T, nowEp);
+  p.putUChar(K_OTA_PROB_N, 0);
+  p.end();
+  s_probActive = true;
+  s_probApprovedEpoch = nowEp;
+  LOGI("[OTA][PROBATION] v%s em experiência por %lu h: %u travamentos nesse período = volta para a versão anterior.",
+       FW_VERSION, static_cast<unsigned long>(OTA_PROBATION_PERIOD_S / 3600UL),
+       static_cast<unsigned>(OTA_PROBATION_CRASH_LIMIT));
+}
+
+void otaProbationOnBoot() {
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;
+  if (!p.isKey(K_OTA_PROB_VER)) { p.end(); return; }
+  String ver = p.getString(K_OTA_PROB_VER, "");
+  otaprob::State st;
+  st.active = true;
+  st.crashes = p.getUChar(K_OTA_PROB_N, 0);
+  const esp_reset_reason_t rr = esp_reset_reason();
+  const otaprob::Action act = otaprob::onBoot(st, ver.equalsIgnoreCase(FW_VERSION), otaProbResetKind(rr),
+                                              OTA_PROBATION_CRASH_LIMIT);
+  if (!st.active) {  // outra versão foi instalada depois da aprovação: o período não vale mais
+    otaProbationClearKeys(p);
+    p.end();
+    return;
+  }
+  s_probActive = true;
+  s_probApprovedEpoch = p.getUInt(K_OTA_PROB_T, 0);
+  if (act == otaprob::None) {
+    p.end();
+    LOGI("[OTA][PROBATION] v%s em experiência (travamentos desde a aprovação: %u de %u).",
+         FW_VERSION, static_cast<unsigned>(st.crashes), static_cast<unsigned>(OTA_PROBATION_CRASH_LIMIT));
+    return;
+  }
+  p.putUChar(K_OTA_PROB_N, st.crashes);
+  if (act == otaprob::Count) {
+    p.end();
+    LOGW("[OTA][PROBATION] Travamento %u de %u nas 24 h de experiência da v%s.",
+         static_cast<unsigned>(st.crashes), static_cast<unsigned>(OTA_PROBATION_CRASH_LIMIT), FW_VERSION);
+    return;
+  }
+
+  // Rollback: a outra partição precisa ter uma imagem válida, de outra versão, não marcada como ruim.
+  String cmd = p.getString(K_OTA_PROB_CMD, "");
+  const esp_partition_t* other = esp_ota_get_next_update_partition(NULL);
+  esp_app_desc_t desc{};
+  const bool valid = (other != nullptr) && (esp_ota_get_partition_description(other, &desc) == ESP_OK);
+  bool markedBad = false;
+  esp_ota_img_states_t otherState;
+  if (valid && esp_ota_get_state_partition(other, &otherState) == ESP_OK) {
+    markedBad = (otherState == ESP_OTA_IMG_INVALID || otherState == ESP_OTA_IMG_ABORTED);
+  }
+  if (!otaprob::canRollbackTo(valid, markedBad, valid ? desc.version : "", FW_VERSION)) {
+    otaProbationClearKeys(p);  // sem volta possível: não tenta de novo a cada boot
+    p.end();
+    s_probActive = false;
+    LOGE("[OTA][PROBATION] v%s travou %u vezes, mas a outra partição não tem versão anterior válida; fica nesta "
+         "(o modo seguro continua protegendo a válvula).", FW_VERSION, static_cast<unsigned>(st.crashes));
+    return;
+  }
+  // Recibo para a nuvem: a versão anterior (inclusive a 5.32.2) manda `ota_rollback` ao conectar,
+  // porque encontra o OTA pendente com outra versão-alvo (confirmOtaSelfTestAfterMqttConnected).
+  if (cmd.length() > 0) {
+    p.putString(K_OTA_CMD, cmd.c_str());
+    p.putString(K_OTA_TARGET, FW_VERSION);
+  }
+  p.putString(K_OTA_RBWHY, "probation_crash");
+  otaProbationClearKeys(p);
+  p.end();
+  persistOtaBlockedVersionNVS(FW_VERSION);
+  valveApplyCommand(false, 0);  // a válvula já nasce fechada; reforço antes de trocar de versão
+  const esp_err_t err = esp_ota_set_boot_partition(other);
+  LOGE("====================================================================");
+  LOGE("[OTA][PROBATION] v%s travou %u vezes nas 24 h de experiência: voltando para v%s ('%s', err=%d).",
+       FW_VERSION, static_cast<unsigned>(st.crashes), desc.version, other->label, static_cast<int>(err));
+  LOGE("====================================================================");
+  if (err != ESP_OK) return;  // não deu para trocar: segue nesta versão (modo seguro ativo)
+  delay(300);
+  ESP.restart();
+}
+
+void otaProbationTick(uint32_t nowMs) {
+  if (!s_probActive) return;
+  if (s_probLastTickMs != 0 && !elapsedAtLeast(nowMs, s_probLastTickMs, OTA_PROBATION_TICK_MS)) return;
+  s_probLastTickMs = nowMs ? nowMs : 1;
+  const uint32_t nowEp = g_timeSynced ? epochNow() : 0;
+  if (!otaprob::finished(s_probApprovedEpoch, nowEp, isValidEpoch(nowEp), uptimeMs64(), OTA_PROBATION_PERIOD_S)) {
+    return;
+  }
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;
+  otaProbationClearKeys(p);
+  p.end();
+  s_probActive = false;
+  LOGI("[OTA][PROBATION] v%s passou pelas %lu h de experiência: versão definitiva.", FW_VERSION,
+       static_cast<unsigned long>(OTA_PROBATION_PERIOD_S / 3600UL));
 }
 
 void confirmOtaSelfTestAfterMqttConnected() {
-  approveHardwarePartitionIfStable();
+  if (!approveHardwarePartitionIfStable()) return;  // v5.33.0 (F02): marca da NVS e ACK esperam a aprovação real
 
   if (g_appSelfTestPending) {
     g_appSelfTestPending = false;
@@ -232,6 +369,7 @@ void confirmOtaSelfTestAfterMqttConnected() {
     if (otaTarget.equalsIgnoreCase(FW_VERSION)) {
       LOGI("[OTA][VERIFY] Boot pós-OTA confirmado na versão alvo v%s (cmd=%s)!",
            FW_VERSION, otaCmd.c_str());
+      otaProbationStart(otaCmd.c_str());  // v5.33.0 (FW-OTA-PROB-01)
     } else {
       esp_reset_reason_t rr = esp_reset_reason();
       bool powerCaused = (rr == ESP_RST_POWERON || rr == ESP_RST_BROWNOUT);
@@ -286,7 +424,15 @@ void otaObservationTick(bool mqttConnectedNow) {
     LOGW("[OTA][OBSERVE] MQTT caiu durante a observacao; contagem reinicia na proxima conexao.");
     return;
   }
-  if (!timeReached(msNow(), s_otaObsStartMs + OTA_OBSERVATION_STABLE_MS)) return;
+  if (otaSignatureSelfTestFailed()) {
+    // v5.33.0 (FW-OTA-APPROVE-01, F01): versão com o verificador do OTA quebrado nunca é aprovada
+    // (aprovada, recusaria todo OTA seguinte). O prazo absoluto de 10 min devolve a versão anterior.
+    s_otaObsActive = false;
+    LOGE("[OTA][OBSERVE] Verificador do OTA reprovado neste boot: v%s NAO sera aprovada; a volta vem no prazo de 10 min.",
+         FW_VERSION);
+    return;
+  }
+  if (!elapsedAtLeast(msNow(), s_otaObsStartMs, OTA_OBSERVATION_STABLE_MS)) return;
   uint32_t freeHeap = esp_get_free_heap_size();
   if (freeHeap < OTA_OBSERVATION_MIN_HEAP_BYTES) {
     if (!s_otaObsHeapWarned) {
@@ -302,6 +448,13 @@ void otaObservationTick(bool mqttConnectedNow) {
        static_cast<unsigned long>(OTA_OBSERVATION_STABLE_MS / 1000UL),
        static_cast<unsigned long>(freeHeap));
   confirmOtaSelfTestAfterMqttConnected();
+  if (g_partitionNeedsVerify) {
+    // v5.33.0 (F02): o bootloader recusou; tenta de novo depois de outra janela contínua de MQTT
+    // (o prazo absoluto de 10 min continua valendo).
+    s_otaObsActive = true;
+    s_otaObsStartMs = msNow();
+    return;
+  }
   // v5.25.1 (Fase 3B): avisa a nuvem imediatamente que a particao foi aprovada
   // (presenca com ota_pending_verify=false), sem esperar o heartbeat de 5 min.
   publishPresenceOnline("heartbeat");

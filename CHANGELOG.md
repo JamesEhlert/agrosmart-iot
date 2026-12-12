@@ -19,6 +19,95 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.81.2] — 2026-12-12
+
+### Fixed
+- A command that gets no confirmation within 20 s is still watched for up to 65 minutes (the MQTT broker keeps it
+  for up to 1 hour with the station's persistent session, firmware 5.33.0). When the station's real confirmation
+  arrives late, the "state not confirmed" warning clears by itself and the status line says when the station
+  confirmed. Only the server-confirmed command document can resolve it (no cache, no telemetry fallback); an
+  incomplete or unknown result keeps the warning and the safety stop button.
+- In crash safe mode the station (firmware 5.33.0+) deliberately leaves the SD card unmounted; the health card now
+  says "paused by safe mode" (amber) instead of "SD card SPI failure" (red).
+
+## [web 5.81.1] — 2026-12-12
+
+Safety fix: a valve STOP could be shown as confirmed while the station was offline and the valve was still open.
+
+### Fixed
+- The fallback confirmation from the station's telemetry (used when the browser's real-time channel is slow) now
+  requires a reading that is **newer** than the baseline (`telemetry_seq` greater) and **taken after the command**
+  (device time ≥ wait start − 5 s). The old "valve already in the requested state" rule accepted a stale reading
+  from the offline SD-card queue, which was hours old.
+- A STOP confirmed by telemetry no longer hides an "open" valve reported by Firestore for 5 minutes (now 10 s);
+  showing "open" is the safe side because the stop button stays available.
+- A 409 "manual reservation" conflict now turns the button into "Send safety stop".
+- Diagnostics log the reading as `telemetry_seq`/`device_ts` instead of overwriting the record's own `seq`.
+
+## [ack 5.36.0 + sched 5.33.0] — 2026-12-12
+
+Estimated water use without a flow sensor: litres = calibrated flow rate × how long the valve was open.
+Version 5.35.0 of the acknowledgement function was skipped (that tag marks a version reverted on 2026-12-08).
+
+### Added
+- Acknowledgement function: the first terminal acknowledgement of an "on" command stores a `water` block on the
+  command and in the history (seconds open, where the duration came from, origin, estimated litres and the
+  calibration id) and adds it once to a per-day total (`water_daily`, day in the station's time zone). The duration
+  comes from the station's clock, never from server receive times, so acknowledgements delayed by the offline queue
+  do not inflate it. Without a calibration the litres stay empty. A failure in this calculation is logged and never
+  blocks the acknowledgement.
+- Acknowledgement contract: optional `valve_open_s` (seconds the valve was open, measured on the station's
+  monotonic clock) for a future firmware.
+- Scheduler: every skipped schedule carries a machine-readable `skip_code`. Skips caused by forecast rain, the rain
+  sensor or wet soil record the water not used and add it once to the per-day total.
+
+## [fw 5.33.0] — 2026-12-12
+
+Field build: the last firmware flashed before the station is installed in the garden; after that, updates arrive
+only by signed OTA.
+
+### Added
+- **24-hour probation after an OTA update.** Once a new version is approved (90 s with MQTT up), it stays on
+  probation for 24 hours. If it crashes three times in that period (panic or watchdog; power loss and brownout do not
+  count), the station closes the valve, boots back into the previous version, blocks the new one from being offered
+  again, and reports the rollback with the reason `probation_crash`. It only rolls back to a valid image of a
+  different version that was not marked as bad.
+- **Survival mode.** While the crash-loop safe mode is active the microSD card is neither mounted nor remounted, so a
+  failing card cannot keep the board in a reboot loop; Wi-Fi, MQTT, live telemetry and OTA keep working.
+- **Emergency watering without internet.** Schedules still run in the cloud. If the station has not reached the
+  cloud for 24 hours (by its clock), the soil sensor is healthy with a reading under 10 minutes old and below 35 %,
+  and it is not raining, the station waters once a day for the button duration, through the same safety checks as
+  the physical button. It is reported as a local event with the reason `offline_emergency` when the link returns.
+- Bench-only build flag `FIELD_TEST_CRASH_AFTER_S` (default 0) to crash on purpose and test both features.
+
+### Fixed
+- **A STOP sent while the station is offline is no longer lost.** The MQTT connection now uses a persistent
+  session (`cleanSession=false`), so AWS IoT keeps unacknowledged QoS 1 commands for up to one hour and delivers
+  them on reconnect. Before, a STOP published while the router was down was dropped and the valve ran until its
+  requested duration ended. Expired ON commands, ON commands older than the last STOP and repeated `command_id`s
+  were already rejected, so a late delivery cannot open the valve.
+- **A late STOP cannot close a newer watering.** A STOP issued more than 5 s before the active watering started,
+  and not aimed at it, is rejected with the reason `stale_off_newer_irrigation` without touching the valve. When
+  in doubt (no valid clock or no `issued_at`) the station still closes the valve.
+- **No lost reading when the microSD card fails and the link drops.** With the card out, a reading was published
+  straight to the cloud and treated as delivered on "publish OK" (MQTT QoS 0 only means it reached the socket). If
+  Wi-Fi dropped seconds later the reading was gone. It now waits in a small RAM ring until the MQTT session has
+  stayed alive for the same 135 s confirmation window the card queue uses, and goes back to the queue otherwise.
+- **Stricter approval after an OTA update.** A new version whose signature verifier failed its boot self-test is
+  never approved (it would otherwise refuse every later update); the 10-minute deadline rolls it back. A bootloader
+  error while approving keeps the partition pending and retries, instead of being reported as approved. The
+  10-minute rollback deadline now also applies when only the bootloader marks the image as pending (power lost
+  right after the switch, before the app wrote its own marker).
+- A card pulled out in the middle of a read no longer turns the partial line into a "corrupted record" that gets
+  discarded: a mid-line read failure stops the round, and an invalid line is read again before it is dropped.
+- Timers that compared against an old `millis()` reference (card remount, card housekeeping, network supervisor,
+  NTP, memory guard, presence) could stall for weeks after about 24.8 days of uptime. They now use unsigned elapsed
+  time, and the safe-mode, brownout and OTA self-test deadlines use the 64-bit uptime.
+
+### Changed
+- Wi-Fi power saving is off (the station runs on mains power), for a steadier link with a weak signal.
+- Three NTP servers instead of one.
+
 ## [web 5.81.0] — 2026-12-11
 
 ### Added

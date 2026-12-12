@@ -114,6 +114,8 @@ export interface ValveStatusLine {
 export interface LastConfirmation {
   action: 'ligar' | 'parar';
   atMs: number;
+  /** web 5.81.2 (WEB-LATE-ACK-01): a confirmação chegou depois do prazo, quando a estação reconectou. */
+  late?: boolean;
 }
 
 export interface ValveStatusInput {
@@ -167,7 +169,9 @@ export function resolveValveStatusLine(i: ValveStatusInput): ValveStatusLine {
       text:
         c.action === 'ligar'
           ? `Rega confirmada pela estação às ${fmt(c.atMs)}.`
-          : `Válvula fechada, confirmado pela estação às ${fmt(c.atMs)}.`,
+          : c.late
+            ? `Válvula fechada, confirmado pela estação às ${fmt(c.atMs)}, depois que a conexão voltou.`
+            : `Válvula fechada, confirmado pela estação às ${fmt(c.atMs)}.`,
     };
   }
   return { tone: 'neutral', text: 'Cada comando é confirmado pela própria estação.' };

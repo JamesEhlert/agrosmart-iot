@@ -4,9 +4,26 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFire
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3C — Itens 1 e 4)
 DATA DE CRIACAO: 2026-02-18 06:15
-ULTIMA ATUALIZACAO: 2026-12-08T00:00:00Z (UTC)
-VERSAO: v5.34.0 — Resumo da rajada do botão do display (firmware 5.30.4)
+ULTIMA ATUALIZACAO: 2026-12-12T02:00:00Z (UTC)
+VERSAO: v5.36.0 — Consumo de água estimado por rega e total do dia (WATER-02/03/05)
 =====================================================================================
+CHANGELOG v5.36.0 (2026-12-12; a tag ack-v5.35.0 marca uma versão revertida em 08/12 e não é base desta; roadmap docs/roadmap/consumo-de-agua.md, fase 2):
+- `started` de um LIGAR grava `commands/{id}.water_start` = {station_ts, boot_id, reason} (o
+  `device_ts` do comando é sobrescrito pelo terminal; sem isto a duração real se perdia).
+- Terminal (1ª vez) de um LIGAR grava o bloco `water` no comando e no histórico: `valve_open_s`,
+  `duration_source` (station_monotonic | station_clock | requested | not_opened | unknown),
+  `origin_class` (schedule | manual | button | emergency | guest | other), `flow_lpm`,
+  `calibration_id`, `liters_est`, `uncertainty_pct`, `liters_measured` (None até o sensor).
+  Sem duração confiável ou sem calibração, `liters_est` = None (nunca um chute).
+- Duração pela estação: `ts` do `started` e do terminal no MESMO `boot_id` (ACK atrasado pela fila
+  offline não vira horas); campo opcional `valve_open_s` do firmware futuro (FW-WATER-01), fora do
+  fingerprint do event_id (a ordem de implantação não importa).
+- Total do dia `devices/{id}/water_daily/{AAAA-MM-DD}` (fuso `settings.timezone_offset`, dia do
+  COMEÇO da rega) com incrementos atômicos na MESMA transação do terminal: ACK repetido não soma 2x.
+- Calibração lida de `devices/{id}.water_config` (gravada só pelo script do titular,
+  `tools/cloud/google/calibracao_vazao.py`). Sem ela, a rega segue igual e só fica sem litros.
+- Erro no cálculo: log WARN `water_compute_failed` e o ACK segue normal.
+- Nada muda para OTA, ajustes, display, DESLIGAR, recibos, estado da válvula e convidado.
 CHANGELOG v5.34.0 (2026-12-08, firmware 5.30.4, backlog ACK-04 / FW-BTN-2):
 - O firmware 5.30.4 grava UM evento `loc-...-disp` por rajada de apertos do botão do
   display, com `taps` (trocas aceitas, 1..65535), `taps_span_s` (segundos do 1º ao último
@@ -206,7 +223,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "AckToFirestore",
-        "fw_backend": "v5.34.0",
+        "fw_backend": "v5.36.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -799,6 +816,196 @@ def _compute_expected_ends_at(duration_seconds: Optional[int]) -> Optional[datet
     )
 
 
+# =====================================================================================
+# v5.36.0 (WATER-02/03/05): consumo de água estimado (vazão calibrada x duração real)
+# Funções puras: nada aqui lê ou grava o Firestore. Um erro no cálculo nunca derruba o ACK.
+# =====================================================================================
+WATER_SCHEMA = 1
+WATER_MAX_OPEN_S = 960            # teto físico da válvula (900 s) + folga de relógio
+WATER_FLOW_MIN_LPM = 0.1
+WATER_FLOW_MAX_LPM = 60.0
+WATER_DEFAULT_UNCERTAINTY_PCT = 10
+WATER_DEFAULT_TZ_OFFSET = -3      # mesmo padrão do agendador quando a estação não tem fuso
+_WATER_MIN_EPOCH = 1_600_000_000  # relógio da estação antes disso = não sincronizado
+_WATER_CAL_ID_RE = re.compile(r"^cal-[0-9]{8}T[0-9]{4}Z$")
+# Recusas da estação ANTES de abrir a válvula (local_controls.cpp / command_parser.cpp): 0 litro.
+_WATER_NOT_OPENED_ERRORS = {
+    "ota_busy", "brownout_safe_mode", "crash_loop_safe_mode", "valve_busy", "raining_now",
+    "durable_reservation_failed", "raining_before_activation", "valve_failed_to_start",
+}
+_WATER_ORIGIN_CLASSES = ("schedule", "manual", "button", "emergency", "guest", "other")
+
+
+def _water_epoch(value: Any) -> Optional[int]:
+    """Horário da estação (época Unix) só se for inteiro e de relógio sincronizado."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        v = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if v >= _WATER_MIN_EPOCH else None
+
+
+def _water_config(current_dev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Calibração em vigor (`devices/{id}.water_config`, gravada só pelo script do titular)."""
+    cfg = (current_dev or {}).get("water_config")
+    if not isinstance(cfg, dict):
+        return None
+    flow = cfg.get("flow_lpm")
+    if isinstance(flow, bool) or not isinstance(flow, (int, float)):
+        return None
+    flow = float(flow)
+    if not (WATER_FLOW_MIN_LPM <= flow <= WATER_FLOW_MAX_LPM):
+        return None
+    cal_id = str(cfg.get("calibration_id") or "")
+    if not _WATER_CAL_ID_RE.match(cal_id):
+        return None
+    unc = cfg.get("uncertainty_pct")
+    if isinstance(unc, bool) or not isinstance(unc, (int, float)) or not (0 <= unc <= 100):
+        unc = WATER_DEFAULT_UNCERTAINTY_PCT
+    return {"flow_lpm": round(flow, 2), "calibration_id": cal_id, "uncertainty_pct": int(round(unc)),
+            "provisional": cfg.get("provisional") is True}
+
+
+def _water_tz_offset(current_dev: Dict[str, Any]) -> int:
+    settings = (current_dev or {}).get("settings") or {}
+    raw = settings.get("timezone_offset") if isinstance(settings, dict) else None
+    if isinstance(raw, bool):
+        return WATER_DEFAULT_TZ_OFFSET
+    if isinstance(raw, float) and raw.is_integer():
+        raw = int(raw)
+    if isinstance(raw, int) and -12 <= raw <= 14:
+        return raw
+    return WATER_DEFAULT_TZ_OFFSET
+
+
+def _water_day_key(epoch: int, tz_offset_hours: int) -> str:
+    tz = datetime.timezone(datetime.timedelta(hours=tz_offset_hours))
+    return datetime.datetime.fromtimestamp(int(epoch), tz).strftime("%Y-%m-%d")
+
+
+def _water_origin_class(cmd_origin: str, existing_cmd: Dict[str, Any], start_reason: Optional[str]) -> str:
+    if cmd_origin == "local_button":
+        return "emergency" if str(start_reason or "") == "offline_emergency" else "button"
+    requested_by = existing_cmd.get("requested_by") if isinstance(existing_cmd, dict) else None
+    if isinstance(requested_by, dict) and requested_by.get("kind") == "demo":
+        return "guest"
+    if cmd_origin == "schedule":
+        sched = existing_cmd.get("schedule") if isinstance(existing_cmd, dict) else None
+        if isinstance(sched, dict) and sched.get("created_by_demo") is True:
+            return "guest"
+        return "schedule"
+    if cmd_origin == "manual":
+        return "manual"
+    return "other"
+
+
+def _water_compute(
+    *,
+    status: str,
+    final_reason: Optional[str],
+    error_value: Any,
+    water_start: Optional[Dict[str, Any]],
+    terminal_ts: Any,
+    terminal_boot: str,
+    station_open_s: Any,
+    requested_duration: Optional[int],
+    water_cfg: Optional[Dict[str, Any]],
+    origin_class: str,
+) -> Dict[str, Any]:
+    """Bloco `water` de UMA rega terminada. Nunca inventa: sem duração confiável, litros = None.
+
+    Ordem da duração (`duration_source`):
+      station_monotonic  campo `valve_open_s` do ACK terminal (firmware FW-WATER-01, relógio da placa)
+      station_clock      horário da estação no ACK `started` e no terminal, mesmo `boot_id`
+      requested          terminou pelo prazo (`duration_elapsed`) e não há horários: vale o pedido
+      not_opened         a estação recusou antes de abrir a válvula (0 s, 0 L)
+      unknown            reset no meio, relógio sem sincronia, ACK started perdido etc.
+    """
+    start = water_start if isinstance(water_start, dict) else {}
+    start_ts = _water_epoch(start.get("station_ts"))
+    start_boot = str(start.get("boot_id") or "")
+    end_ts = _water_epoch(terminal_ts)
+    open_s: Optional[int] = None
+    source = "unknown"
+
+    if (
+        not isinstance(station_open_s, bool)
+        and isinstance(station_open_s, int)
+        and 0 <= station_open_s <= WATER_MAX_OPEN_S
+    ):
+        open_s, source = int(station_open_s), "station_monotonic"
+    elif (
+        not start
+        and status == "failed"
+        and str(error_value or "") in _WATER_NOT_OPENED_ERRORS
+    ):
+        open_s, source = 0, "not_opened"
+    elif (
+        start_ts is not None
+        and end_ts is not None
+        and start_boot
+        and start_boot == str(terminal_boot or "")
+        and 0 <= end_ts - start_ts <= WATER_MAX_OPEN_S
+    ):
+        open_s, source = end_ts - start_ts, "station_clock"
+    elif (
+        final_reason == "duration_elapsed"
+        and isinstance(requested_duration, int)
+        and 0 < requested_duration <= WATER_MAX_OPEN_S
+    ):
+        open_s, source = int(requested_duration), "requested"
+
+    block: Dict[str, Any] = {
+        "schema": WATER_SCHEMA,
+        "valve_open_s": open_s,
+        "duration_source": source,
+        "origin_class": origin_class if origin_class in _WATER_ORIGIN_CLASSES else "other",
+        "flow_lpm": None,
+        "calibration_id": None,
+        "liters_est": None,
+        "uncertainty_pct": None,
+        "liters_measured": None,
+    }
+    if water_cfg:
+        block["flow_lpm"] = water_cfg["flow_lpm"]
+        block["calibration_id"] = water_cfg["calibration_id"]
+        block["uncertainty_pct"] = water_cfg["uncertainty_pct"]
+        if water_cfg.get("provisional"):
+            block["calibration_provisional"] = True
+        if open_s is not None:
+            block["liters_est"] = round(water_cfg["flow_lpm"] * open_s / 60.0, 1)
+    # Dia da rega: começo pelo relógio da estação; sem ele, fim - duração; sem nada, None (= agora).
+    if start_ts is not None:
+        block["_start_epoch"] = start_ts
+    elif end_ts is not None and open_s is not None:
+        block["_start_epoch"] = end_ts - open_s
+    return block
+
+
+def _water_daily_increment(block: Dict[str, Any], gcf: Any) -> Optional[Dict[str, Any]]:
+    """Incrementos do total diário para uma rega; None quando a válvula não abriu."""
+    if block.get("duration_source") == "not_opened":
+        return None
+    inc: Dict[str, Any] = {
+        "schema": WATER_SCHEMA,
+        "irrigations": gcf.Increment(1),
+    }
+    open_s = block.get("valve_open_s")
+    liters = block.get("liters_est")
+    if isinstance(open_s, int):
+        inc["open_seconds"] = gcf.Increment(open_s)
+    if isinstance(liters, (int, float)):
+        inc["liters_est_total"] = gcf.Increment(liters)
+        inc["by_origin"] = {block["origin_class"]: gcf.Increment(liters)}
+    else:
+        inc["irrigations_without_liters"] = gcf.Increment(1)
+    if block.get("calibration_id"):
+        inc["calibration_ids"] = gcf.ArrayUnion([block["calibration_id"]])
+    return inc
+
+
 def _receipt(device_id: str, command_id: str, event_id: str, disposition: str) -> None:
     """
     Publica o recibo `ack_receipt` no tópico DEDICADO `{IOT_TOPIC_PREFIX}/{device_id}/ack_receipt`
@@ -1023,6 +1230,7 @@ def _process_ack_unified_transaction(
     evidence: Optional[str] = None,
     local_kind: Optional[str] = None,
     local_burst: Optional[Dict[str, int]] = None,
+    station_open_s: Optional[int] = None,
 ) -> Tuple[bool, bool, str, Optional[str]]:
     now_server = firestore.SERVER_TIMESTAMP
     device_ref = db.collection("devices").document(device_id)
@@ -1443,6 +1651,15 @@ def _process_ack_unified_transaction(
             if duration is not None and existing_cmd.get("requested_duration") is None:
                 cmd_update["requested_duration"] = duration
 
+        # v5.36.0 (WATER-02): guarda o começo da rega pelo relógio da estação (o `device_ts` do
+        # comando é sobrescrito pelo terminal; sem isto a duração real se perderia).
+        if status == "started" and req_action == "on" and not existing_cmd.get("water_start"):
+            cmd_update["water_start"] = {
+                "station_ts": _water_epoch(ts_unix),
+                "boot_id": str(sys_obj.get("boot_id") or "")[:32] or None,
+                "reason": (str(reason_in)[:40] if reason_in else None),
+            }
+
         state_data = cur_state_check
         current_active_cmd_id = state_data.get("current_command_id")
         lock_reserved_epoch = int(state_data.get("reserved_epoch") or 0)
@@ -1460,6 +1677,50 @@ def _process_ack_unified_transaction(
                 or ("schedule" if command_id.startswith("sched-") else "manual")
             )
         ota_target_ver = (existing_cmd.get("ota") or {}).get("target_version") or sys_obj.get("fw")
+
+        # v5.36.0 (WATER-03/05): litros estimados da rega e total do dia, na MESMA transação em que o
+        # comando vira terminal pela 1ª vez (ACK repetido já voltou acima como `regressive`: não soma 2x).
+        water_block: Optional[Dict[str, Any]] = None
+        if (
+            status in _TERMINAL_STATES
+            and req_action == "on"
+            and not is_out_of_order_regression
+            and not writes_limited
+            and "water" not in existing_cmd
+        ):
+            try:
+                ws = cmd_update.get("water_start") or existing_cmd.get("water_start")
+                water_block = _water_compute(
+                    status=status,
+                    final_reason=final_reason,
+                    error_value=error_value,
+                    water_start=ws if isinstance(ws, dict) else None,
+                    terminal_ts=ts_unix,
+                    terminal_boot=str(sys_obj.get("boot_id") or ""),
+                    station_open_s=station_open_s,
+                    requested_duration=req_duration,
+                    water_cfg=_water_config(current_dev),
+                    origin_class=_water_origin_class(
+                        cmd_origin, existing_cmd, (ws or {}).get("reason") if isinstance(ws, dict) else None
+                    ),
+                )
+                start_epoch = water_block.pop("_start_epoch", None)
+                cmd_update["water"] = water_block
+                inc = _water_daily_increment(water_block, gcf_firestore)
+                if inc is not None:
+                    day = _water_day_key(
+                        start_epoch if start_epoch is not None else now_tx_epoch,
+                        _water_tz_offset(current_dev),
+                    )
+                    inc["updated_at"] = now_server
+                    inc["tz_offset"] = _water_tz_offset(current_dev)
+                    transaction.set(
+                        device_ref.collection("water_daily").document(day), inc, merge=True
+                    )
+            except Exception as water_err:  # o cálculo nunca derruba a confirmação
+                water_block = None
+                cmd_update.pop("water", None)
+                _log("WARN", "water_compute_failed", error=str(water_err)[:200])
 
         dev_updates: Dict[str, Any] = {"updated_at": now_server}
         demo_view_updates: Dict[str, Any] = {}
@@ -1844,6 +2105,8 @@ def _process_ack_unified_transaction(
                 history_doc["schedule_confirmation_late"] = schedule_confirmation == "timeout"
             if error_value:
                 history_doc["error"] = error_value
+            if water_block is not None:
+                history_doc["water"] = dict(water_block)
 
             transaction.set(history_ref, history_doc, merge=True)
 
@@ -1990,6 +2253,9 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         _log("WARN", "local_burst_fields_invalid", local_kind=local_kind, action=action,
              taps_type=type(ack.get("taps")).__name__, span_type=type(ack.get("taps_span_s")).__name__)
     ts_unix = _safe_get(ack, "ts")
+    # v5.36.0 (FW-WATER-01, firmware futuro): segundos que a válvula ficou aberta, pelo relógio da placa.
+    # Fora do fingerprint de propósito (mesma razão dos campos da rajada, v5.34.0).
+    station_open_s = _strict_uint(ack.get("valve_open_s"), 0, WATER_MAX_OPEN_S) if "valve_open_s" in ack else None
     ok_value = _safe_get(ack, "ok")
     reason_in = _safe_get(ack, "reason")
     error_value = _safe_get(ack, "error")
@@ -2028,6 +2294,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         evidence=evidence,
         local_kind=local_kind,
         local_burst=local_burst,
+        station_open_s=station_open_s,
     )
     if event_id:
         _receipt(

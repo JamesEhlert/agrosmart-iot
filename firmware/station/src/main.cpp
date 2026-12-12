@@ -5,6 +5,11 @@
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
  * ÚLTIMA ATUALIZAÇÃO: 2026-11-22 UTC
  * VERSÃO DO FIRMWARE: 5.24.0 (OTA Assinado ECDSA P-256 + Anti-Downgrade + Self-Test Robusto)
+ * CHANGELOG 2026-12-12 (v5.33.0 "de campo"):
+ * - FW-OTA-PROB-01: otaProbationOnBoot() logo depois do contador de travamentos (volta para a versão
+ *   anterior se a nova travar 3 vezes nas 24 h depois de aprovada).
+ * - FW-SURVIVAL-01: no modo seguro por travamentos o cartão não é montado no boot.
+ * - FW-WIFI-PS-01: Wi-Fi sem economia de energia (WIFI_POWER_SAVE=0).
  * CHANGELOG 2026-12-10 (v5.32.1, FW-CORE-01 — bancada):
  * - Compilada no núcleo 2.0.17 (o 3.3.12 deixou ~25 KB a menos de RAM e reiniciou por mem_frag).
  *   O código continua igual nos dois núcleos; o 3.3.12 segue compilando no CI (env -core3).
@@ -144,6 +149,7 @@ void setup() {
   initRtosSyncPrimitives();
   valveGuardInit();
   initCrashLoopGuard();  // v5.29.1 (FW-04): antes de qualquer periférico
+  otaProbationOnBoot();  // v5.33.0 (FW-OTA-PROB-01): pode voltar para a versão anterior e reiniciar
 
   Serial.println();
   Serial.printf("=== AGROSMART V%s (AUTO-HEALING SUPERVISOR + FAST VALVE ACK + WAL SD) INICIANDO ===\n", FW_VERSION);
@@ -159,6 +165,10 @@ void setup() {
     LOGE("[WDT] Falha ao configurar o watchdog de tarefas (err=0x%x): o guarda da válvula continua ativo.",
          static_cast<unsigned>(wdtErr));
   }
+#endif
+#if FIELD_TEST_CRASH_AFTER_S > 0
+  LOGE("[TESTE] BUILD DE BANCADA: trava sozinha depois de %lu s ligada. NAO instalar no jardim.",
+       static_cast<unsigned long>(FIELD_TEST_CRASH_AFTER_S));
 #endif
   otaSignatureSelfTest();  // v5.32.0 (FW-CORE-01): verificador do OTA conferido no núcleo em uso
 
@@ -219,14 +229,24 @@ void setup() {
   rbGuardLoad(g_rtcOk ? rtc.now().unixtime() : 0);  // v5.29.0: motivo do último reinício controlado
   localControlsInit();  // v5.27.0: depois do boot_id (eventos loc-) e antes das tasks
 
-  LOGI("[SD] Iniciando cartão...");
-  if (sdInitBoot()) {  // v5.28.1: com novas tentativas (antes falhava em todo boot)
-    sdReconcilePendingState("boot");
-    if (!crashSafeModeActive()) {  // v5.29.1: em modo seguro, o boot faz o mínimo
+  // v5.33.0 (FW-SURVIVAL-01): no modo seguro por travamentos o cartão fica de fora (se o travamento
+  // vier dele, a placa não entra em laço e o MQTT/OTA de conserto consegue chegar). As leituras vão
+  // direto para a nuvem; sem internet, esperam na fila de RAM. Ele volta quando o modo seguro acabar.
+  if (crashSafeModeActive()) {
+    LOGE("[SURVIVAL] Modo seguro por reinícios anormais: cartão NÃO montado por %lu min (Wi-Fi, MQTT e OTA seguem).",
+         static_cast<unsigned long>(CRASH_SAFE_MODE_DURATION_MS / 60000UL));
+  } else {
+    LOGI("[SD] Iniciando cartão...");
+    if (sdInitBoot()) {  // v5.28.1: com novas tentativas (antes falhava em todo boot)
+      sdReconcilePendingState("boot");
       sdMigrateLegacyCsvOnce(20000UL);  // CSV antigos da raiz -> /historico (só move)
     }
   }
 
+#if !WIFI_POWER_SAVE
+  WiFi.setSleep(false);  // v5.33.0 (FW-WIFI-PS-01): vale para todas as reconexões (o núcleo reaplica)
+  LOGI("[NET] Economia de energia do Wi-Fi: desligada (estação na tomada).");
+#endif
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 

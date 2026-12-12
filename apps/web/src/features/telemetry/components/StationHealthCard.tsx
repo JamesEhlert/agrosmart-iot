@@ -113,7 +113,10 @@ export function StationHealthCard({
           ? 'bg-red-100 text-danger'
           : 'bg-slate-200 text-ink-muted';
 
-  const walBadgeClass = !telemetry.sdOk
+  const sdPaused = !telemetry.sdOk && telemetry.sdPausedBySafeMode === true;
+  const walBadgeClass = sdPaused
+    ? 'bg-amber-100 text-warning'
+    : !telemetry.sdOk
     ? 'bg-red-100 text-danger'
     : telemetry.pendingBytes === null
       ? 'bg-slate-200 text-ink-muted'
@@ -142,14 +145,18 @@ export function StationHealthCard({
   if (recoveryInfo && recoveryInfo.tone !== 'ok') attention.push(recoveryInfo.items[0]);
   if (rssiInfo.tone === 'error') attention.push(`Wi-Fi ${rssiInfo.label.toLowerCase()}`);
   const allGood = attention.length === 0;
-  const queueText = !telemetry.sdOk
+  const queueText = sdPaused
+    ? 'pausada'
+    : !telemetry.sdOk
     ? 'erro'
     : telemetry.pendingBytes === null
       ? '--'
       : telemetry.pendingBytes === 0
         ? 'em dia'
         : formatPendingBytes(telemetry.pendingBytes);
-  const sdText = !telemetry.sdOk
+  const sdText = sdPaused
+    ? 'pausado'
+    : !telemetry.sdOk
     ? 'erro'
     : storageInfo?.usedPct != null
       ? `${storageInfo.usedPct}% usado`
@@ -178,8 +185,8 @@ export function StationHealthCard({
           <div className="grid grid-cols-2 gap-2" data-testid="health-tiles">
             {[
               { icon: <Wifi className="w-4 h-4" />, k: 'Wi-Fi', v: rssiInfo.label, sub: telemetry.rssi !== null ? `${telemetry.rssi} dBm` : 'sem sinal', cls: rssiBadgeClass, tip: 'rssi' as const },
-              { icon: <HardDrive className="w-4 h-4" />, k: 'Cartão', v: sdText, sub: telemetry.sdOk ? 'gravando leituras' : 'sem gravação local', cls: walBadgeClass, tip: 'cartaoMemoria' as const },
-              { icon: <UploadCloud className="w-4 h-4" />, k: 'Fila de envio', v: queueText, sub: 'à espera da nuvem', cls: walBadgeClass, tip: 'wal' as const },
+              { icon: <HardDrive className="w-4 h-4" />, k: 'Cartão', v: sdText, sub: telemetry.sdOk ? 'gravando leituras' : sdPaused ? 'modo seguro: direto para a nuvem' : 'sem gravação local', cls: walBadgeClass, tip: 'cartaoMemoria' as const },
+              { icon: <UploadCloud className="w-4 h-4" />, k: 'Fila de envio', v: queueText, sub: sdPaused ? 'volta quando o modo seguro acabar' : 'à espera da nuvem', cls: walBadgeClass, tip: 'wal' as const },
               { icon: <Cpu className="w-4 h-4" />, k: 'Firmware', v: telemetry.fw ? `v${telemetry.fw}` : '--', sub: telemetry.part ? `partição ${telemetry.part}` : 'instalado', cls: 'bg-brand/10 text-brand', tip: 'firmware' as const },
             ].map((t) => (
               <div key={t.k} className="p-2.5 rounded-xl bg-sunken/60 border border-line flex items-center gap-2.5 min-w-0">

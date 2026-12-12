@@ -130,6 +130,7 @@ export function ValveControlCard({
     cooldownSec,
     confirmationUncertain,
     isValvePending,
+    lateConfirmation,
     feedback,
     remainingText,
     triggerValveToggle,
@@ -155,6 +156,11 @@ export function ValveControlCard({
     setLastConfirmation(null);
     clickRef.current = null;
   }, [device.id]);
+
+  // web 5.81.2 (WEB-LATE-ACK-01): a parada confirmada depois do prazo aparece na linha de status.
+  useEffect(() => {
+    if (lateConfirmation) setLastConfirmation(lateConfirmation);
+  }, [lateConfirmation]);
 
   // Guarda o valor inicial de cada pausa (1 s = silenciosa; 60 s = mostra contagem).
   if (cooldownSec <= 0) cooldownStartRef.current = 0;

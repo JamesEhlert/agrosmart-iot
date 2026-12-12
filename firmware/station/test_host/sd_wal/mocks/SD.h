@@ -25,6 +25,8 @@ struct MockFs {
   int failSeekCount = 0;
   int failBeginCount = 0;  // v5.28.1: próximas N montagens falham (cartão "não pronto")
   int dropWrites = 0;      // v5.28.1: próximas N escritas "dão certo" mas não gravam nada
+  int readBudget = -1;     // v5.33.0 (FW-SD-SKIP-01): bytes que ainda saem antes de o cartão "morrer" na leitura (-1 = sem limite)
+  int garbleBytes = 0;     // v5.33.0 (FW-SD-SKIP-01): próximos N bytes lidos saem trocados (leitura instável)
   uint64_t totalBytes = 0; // v5.30.0: tamanho do cartão (0 = medida falha, como antes)
   uint64_t extraUsed = 0;  // v5.30.0: espaço ocupado fora dos arquivos simulados
   // v5.32.2 (FW-SD-RAM-01): como o FATFS real, só `maxFiles` arquivos comuns abertos ao mesmo tempo
@@ -65,7 +67,14 @@ class File {
     pos_ = pos; return true;
   }
   int available() { return static_cast<int>(size() - pos_); }
-  int read() { if (pos_ >= size()) return -1; return static_cast<unsigned char>(g_fs.nodes[path_].data[pos_++]); }
+  int read() {
+    if (pos_ >= size()) return -1;
+    if (g_fs.readBudget == 0) return -1;
+    if (g_fs.readBudget > 0) g_fs.readBudget--;
+    unsigned char c = static_cast<unsigned char>(g_fs.nodes[path_].data[pos_++]);
+    if (g_fs.garbleBytes > 0 && c != '\n') { g_fs.garbleBytes--; return '#'; }
+    return c;
+  }
   size_t position() const { return pos_; }
   size_t write(const uint8_t* b, size_t n) {
     if (mode_ == "r") return 0;

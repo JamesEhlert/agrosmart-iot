@@ -11,6 +11,7 @@
 #include "config/board_pins.h"
 #include "config/app_config.h"
 #include "core/time_math.h"
+#include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
 #include "services/logger.h"
 #include <esp_timer.h>
@@ -29,6 +30,7 @@ std::atomic<uint32_t> g_valveGuardCapDeadlineMs{0};
 std::atomic<uint8_t>  g_valveGuardTripReason{0};
 std::atomic<uint32_t> g_valveGuardTrips{0};
 std::atomic<uint32_t> g_valveLastClosedMs{0};  // v5.26.0 (Fase 4.0-E)
+std::atomic<uint32_t> g_activeStartEpoch{0};   // v5.33.0 (FW-OFF-STALE-01)
 static esp_timer_handle_t s_valveGuardTimer = nullptr;
 
 void valveSetOffLocked() {
@@ -70,6 +72,10 @@ void valveSetOnForLocked(uint32_t durationS, const char* cmdId) {
   g_valveLastDebugMs = now;
   if (cmdId && cmdId[0] != '\0') {
     safeCopy(g_activeCommandId, sizeof(g_activeCommandId), cmdId);
+    // v5.33.0 (FW-OFF-STALE-01): quando esta rega começou (para recusar um DESLIGAR reentregue
+    // que foi emitido antes dela). Sem hora válida fica 0 e o DESLIGAR sempre fecha.
+    const uint32_t startEp = epochNow();
+    g_activeStartEpoch.store(isValidEpoch(startEp) ? startEp : 0);
     // Durable reservation already committed before activation.
   }
   LOGI("[VALVULA] ON por %lus (cmd=%s)", static_cast<unsigned long>(durationS), cmdId ? cmdId : "-");

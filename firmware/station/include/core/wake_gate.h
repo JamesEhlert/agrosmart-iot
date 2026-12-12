@@ -39,7 +39,11 @@ struct Decision {
 inline Decision decide(State& s, uint32_t nowMs, uint32_t gapMs, uint32_t pendingDeferAtMs) {
   Decision d;
   if (pendingDeferAtMs != 0) return d;  // a coleta já marcada acontece depois desta mudança
-  if (!s.hasLast || static_cast<int32_t>(nowMs - s.lastMs) >= static_cast<int32_t>(gapMs)) {
+  // v5.33.0 (FW-WRAP-01): `lastMs` legítimo fica no máximo `gapMs` no futuro; mais que isso é uma
+  // referência velha (> 24,8 dias) que "deu a volta" e conta como intervalo vencido.
+  const bool stale = static_cast<uint32_t>(s.lastMs - nowMs) > gapMs &&
+                     static_cast<int32_t>(nowMs - s.lastMs) < 0;
+  if (!s.hasLast || stale || static_cast<int32_t>(nowMs - s.lastMs) >= static_cast<int32_t>(gapMs)) {
     s.hasLast = true;
     s.lastMs = nowMs;
     d.immediate = true;

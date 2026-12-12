@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/local_controls.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-08 UTC (v5.30.4 FW-BTN-2 + FW-ACK-8: proteção do botão do display — troca no
+ * REVISÃO: 2026-12-12 UTC (v5.33.0 FW-OFFLINE-SCHED-01: rega de emergência sem internet, pelas
+ *          mesmas travas do botão; decisão em core/offline_irrigation.h)
+ * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.4 FW-BTN-2 + FW-ACK-8: proteção do botão do display — troca no
  *          máximo a cada 0,4 s; mais de 10 trocas em 60 s = pausa de 30 s; UM registro na nuvem por
  *          rajada (3 s sem apertos ou 30 s), que espera a vaga do outbox em vez de ser descartado)
  * REVISÃO ANTERIOR: 2026-12-07 UTC (v5.30.3 FW-ACK-6: evento do display não é mais descartado como "velho"
@@ -23,6 +25,7 @@
 #include "config/board_pins.h"
 #include "core/ack_outbox.h"
 #include "core/local_input.h"
+#include "core/offline_irrigation.h"
 #include "core/display_tap_policy.h"
 #include "core/telemetry_json.h"
 #include "core/time_math.h"
@@ -40,6 +43,8 @@
 static const char* LOCAL_NVS_NS = "agrolocal";
 static const char* K_DISP_DEF   = "disp_def";
 static const char* K_BTN_MIN    = "btn_min";
+static const char* K_CLOUD_EP   = "cloud_last_ep";  // v5.33.0 (FW-OFFLINE-SCHED-01): última conversa com a nuvem
+static const char* K_EMG_EP     = "emg_last_ep";    // v5.33.0: última rega de emergência
 
 static SemaphoreHandle_t s_cmdSection = nullptr;
 static portMUX_TYPE      s_dispMux = portMUX_INITIALIZER_UNLOCKED;
@@ -211,6 +216,148 @@ static void localValveOn() {
     LOGI("[LOCAL][IRRIG] Botao: valvula LIGADA por %ld s (evt=%s)", static_cast<long>(duration), id);
   } else {
     enqueueAck(id, "failed", "on", duration, "valve_not_on", "valve_failed_to_start");
+  }
+}
+
+// ---------------------------------------------------------------------------------
+// v5.33.0 (FW-OFFLINE-SCHED-01): rega de emergência sem internet
+// ---------------------------------------------------------------------------------
+static uint32_t s_cloudMarkMs    = 0;   // 0 = gravar na próxima volta conectada (reconexão)
+static uint32_t s_emgTickMs      = 0;
+static uint32_t s_emgRetryAtMs   = 0;   // recusada pelas travas: próxima tentativa
+static bool     s_emgRetryArmed  = false;
+static uint8_t  s_emgLastVerdict = 0xFF;
+static uint32_t s_emgLastLogMs   = 0;
+
+static bool readNvsEpoch(const char* key, uint32_t& out) {
+  out = 0;
+  Preferences p;
+  if (!p.begin(LOCAL_NVS_NS, true)) return false;
+  bool has = p.isKey(key);
+  if (has) out = p.getUInt(key, 0);
+  p.end();
+  return has && out != 0;
+}
+
+static void writeNvsEpoch(const char* key, uint32_t ep) {
+  Preferences p;
+  if (!p.begin(LOCAL_NVS_NS, false)) return;
+  p.putUInt(key, ep);
+  p.end();
+}
+
+void offlineIrrigationNoteCloud(uint32_t nowMs) {
+  if (s_cloudMarkMs != 0 && !elapsedAtLeast(nowMs, s_cloudMarkMs, OFFLINE_IRRIG_CLOUD_MARK_MS)) return;
+  const uint32_t ep = epochNow();
+  if (!g_timeSynced || !isValidEpoch(ep)) return;  // sem hora: tenta na próxima volta
+  s_cloudMarkMs = nowMs;
+  writeNvsEpoch(K_CLOUD_EP, ep);
+  s_emgLastVerdict = 0xFF;  // a próxima queda volta a registrar o motivo
+}
+
+// LIGAR da rega de emergência: as MESMAS travas do botão, mas recusa sem ACK (é a estação que
+// decidiu sozinha; um recibo de falha por minuto só lotaria o outbox). Devolve true se ligou.
+static bool emergencyValveOn() {
+  ValveCommandSection section;
+  bool open = false;
+  uint32_t offAt = 0;
+  valveReadStateAtomic(open, offAt);
+  const char* why = nullptr;
+  if (open) why = "valvula_aberta";
+  else if (g_otaInProgress || g_otaJob.pending) why = "ota";
+  else if (powerSafeModeActive()) why = "modo_seguro_energia";
+  else if (crashSafeModeActive()) why = "modo_seguro_travamentos";
+  else if (g_valveGuardTripReason.load() != 0) why = "guarda_pendente";
+  int rainRaw = 4095, rainPct = 0;
+  if (!why) {
+    bool raining = sampleRainSensorNow(rainRaw, rainPct);
+    storeRainSample(rainRaw, rainPct, raining);
+    if (raining) { g_rainInterlocks++; why = "chuva"; }
+  }
+  if (!why && ackFloodCheck(msNow()).verdict != agroflood::Allowed) why = "anti_rajada";
+  if (why) {
+    LOGW("[OFFLINE-IRRIG] Rega de emergência adiada: %s (nova tentativa em %lu min).", why,
+         static_cast<unsigned long>(OFFLINE_IRRIG_RETRY_MS / 60000UL));
+    return false;
+  }
+  char id[48];
+  nextLocalId(id, sizeof(id), "on");
+  if (id[0] == '\0') return false;
+  const int32_t duration = static_cast<int32_t>(s_btnMin.load()) * 60;
+  const uint32_t nowEp = epochNow();
+  const uint64_t expiresAt = isValidEpoch(nowEp) ? static_cast<uint64_t>(nowEp) + static_cast<uint64_t>(duration) + 60ULL : 0ULL;
+  if (!ackReserveOn(id, clampValveDurationS(duration), expiresAt)) {
+    LOGW("[OFFLINE-IRRIG] Rega de emergência adiada: sem vaga durável no outbox (%s).",
+         ackOutboxDegraded() ? "ack_storage_unavailable" : "ack_outbox_busy");
+    return false;
+  }
+  if (sampleRainSensorNow(rainRaw, rainPct)) {
+    storeRainSample(rainRaw, rainPct, true);
+    g_rainInterlocks++;
+    enqueueAck(id, "failed", "on", duration, "rain_interlock", "raining_before_activation");
+    return false;
+  }
+  valveApplyCommand(true, duration, id);
+  bool nowOn = false;
+  valveReadStateAtomic(nowOn, offAt);
+  if (!nowOn) {
+    enqueueAck(id, "failed", "on", duration, "valve_not_on", "valve_failed_to_start");
+    return false;
+  }
+  ackFloodConsume(msNow());
+  enqueueAck(id, "started", "on", duration, "offline_emergency", nullptr);
+  LOGW("[OFFLINE-IRRIG] Rega de EMERGÊNCIA: válvula LIGADA por %ld s (sem a nuvem há mais de %lu h; evt=%s).",
+       static_cast<long>(duration), static_cast<unsigned long>(OFFLINE_IRRIG_OFFLINE_S / 3600UL), id);
+  return true;
+}
+
+void offlineIrrigationTick(uint32_t nowMs, uint32_t bootOfflineMs) {
+  s_cloudMarkMs = 0;  // ao reconectar, grava a marca da nuvem na hora
+  if (s_emgTickMs != 0 && !elapsedAtLeast(nowMs, s_emgTickMs, OFFLINE_IRRIG_TICK_MS)) return;
+  s_emgTickMs = nowMs;
+  if (s_emgRetryArmed && !timeReached(nowMs, s_emgRetryAtMs)) return;
+  s_emgRetryArmed = false;
+
+  offirr::Inputs in{};
+  in.nowEp = epochNow();
+  in.epochValid = g_timeSynced && isValidEpoch(in.nowEp);
+  in.haveLastCloud = readNvsEpoch(K_CLOUD_EP, in.lastCloudEp);
+  in.haveLastEmg = readNvsEpoch(K_EMG_EP, in.lastEmgEp);
+  in.bootOfflineMs = bootOfflineMs;
+  bool open = false;
+  uint32_t offAt = 0;
+  valveReadStateAtomic(open, offAt);
+  in.valveOpen = open;
+  in.safeMode = powerSafeModeActive() || crashSafeModeActive();
+  in.soilPct = -1;
+  if (lockSem(dataMutex, 50)) {
+    in.soilFault = g_latestData.soil_fault;
+    in.soilPct = g_latestData.soil_moisture;
+    in.soilEp = g_latestData.timestamp;
+    in.raining = g_latestData.rain_detected;
+    unlockSem(dataMutex);
+  } else {
+    return;
+  }
+  const offirr::Params prm{OFFLINE_IRRIG_OFFLINE_S, OFFLINE_IRRIG_BOOT_MIN_MS, OFFLINE_IRRIG_BOOT_MAX_MS,
+                           OFFLINE_IRRIG_SPACING_S, OFFLINE_IRRIG_SOIL_MAX_PCT, OFFLINE_IRRIG_SOIL_MAX_AGE_S};
+  const offirr::Verdict v = offirr::decide(in, prm);
+  // Uma linha quando o motivo muda (e no máximo a cada 1 h se continuar igual), só depois da janela de 5 min.
+  if (bootOfflineMs >= OFFLINE_IRRIG_BOOT_MIN_MS &&
+      (static_cast<uint8_t>(v) != s_emgLastVerdict || elapsedAtLeast(nowMs, s_emgLastLogMs, 3600UL * 1000UL))) {
+    s_emgLastVerdict = static_cast<uint8_t>(v);
+    s_emgLastLogMs = nowMs;
+    const long semNuvemH = (in.haveLastCloud && in.epochValid && in.nowEp >= in.lastCloudEp)
+                               ? static_cast<long>((in.nowEp - in.lastCloudEp) / 3600UL) : -1L;
+    LOGI("[OFFLINE-IRRIG] Rega de emergência: %s (sem a nuvem há %ld h; solo=%d%% falha=%d; meta < %d%%).",
+         offirr::verdictName(v), semNuvemH, in.soilPct, static_cast<int>(in.soilFault), OFFLINE_IRRIG_SOIL_MAX_PCT);
+  }
+  if (v != offirr::Fire) return;
+  if (emergencyValveOn()) {
+    writeNvsEpoch(K_EMG_EP, in.nowEp);
+  } else {
+    s_emgRetryAtMs = nowMs + OFFLINE_IRRIG_RETRY_MS;
+    s_emgRetryArmed = true;
   }
 }
 

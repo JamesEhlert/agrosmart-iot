@@ -47,6 +47,7 @@
 #include "core/config_validator.h"
 #include "core/durable_ack.h"
 #include "core/local_input.h"
+#include "core/off_stale.h"
 #include "core/time_math.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
@@ -627,6 +628,28 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       if (interruptedId[0] != '\0' && strcmp(interruptedId, cmdLocal) != 0) ackDeferFirstSend(interruptedId, ACK_SIBLING_DEFER_MS);
     }
   } else if (strcmp(actionLocal, "off") == 0) {
+    // v5.33.0 (FW-OFF-STALE-01): com a sessão persistente (CMD-OFF-LOST-01) o broker reentrega na
+    // reconexão um DESLIGAR publicado durante a queda. Se ele foi emitido ANTES da rega que está
+    // aberta agora (botão/emergência começou durante a queda) e não mira essa rega, não a fecha.
+    // Em qualquer dúvida (sem issued_at, sem hora, sem rega ativa), segue e FECHA.
+    {
+      char activeNow[48] = {0};
+      bool openNow = false; uint32_t offAtMs = 0;
+      if (lockSem(valveMutex, 50)) {
+        safeCopy(activeNow, sizeof(activeNow), g_activeCommandId);
+        valveReadStateAtomic(openNow, offAtMs);
+        unlockSem(valveMutex);
+      }
+      const char* cancelRawStale = doc["cancel_command_id"] | "";
+      if (openNow && agrooff::offIsStale(issuedAt, g_activeStartEpoch.load(), cancelRawStale, activeNow)) {
+        LOGW("[MQTT][OFF_STALE] OFF %s (issued_at=%lld) anterior a rega ativa %s (inicio=%lu); valvula mantida.",
+             cmdLocal, static_cast<long long>(issuedAt), activeNow,
+             static_cast<unsigned long>(g_activeStartEpoch.load()));
+        // "failed" (nunca "done"): a nuvem e o site não podem ler isto como "válvula fechada".
+        enqueueAck(cmdLocal, "failed", "off", 0, "stale_off_newer_irrigation", "off_older_than_active");
+        return;
+      }
+    }
     if (issuedAt > g_lastOffIssuedAt) {
       g_lastOffIssuedAt = issuedAt;
     }

@@ -26,6 +26,10 @@ uint32_t g_fakeMillis = 1000;
 uint32_t millis() { return g_fakeMillis += 3; }
 int64_t esp_timer_get_time() { return static_cast<int64_t>(g_fakeMillis) * 1000LL; }  // v5.32.2
 
+// v5.33.0 (FW-SURVIVAL-01): modo seguro por travamentos (o cartão fica de fora enquanto ele durar).
+bool g_fakeCrashSafe = false;
+bool crashSafeModeActive() { return g_fakeCrashSafe; }
+
 int g_semBusy = 0;  // próximas N tentativas de pegar o mutex falham (cartão "ocupado")
 bool mockSemTake(SemaphoreHandle_t, uint32_t) {
   if (g_semBusy > 0) { g_semBusy--; return false; }

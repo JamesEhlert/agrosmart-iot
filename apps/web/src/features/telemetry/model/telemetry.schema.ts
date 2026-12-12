@@ -115,9 +115,17 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
       : null;
   const bmpErrors = Math.max(0, parseOptionalInt(sys.bmp_err) ?? 0);
 
+  // web 5.81.2 (WEB-SURVIVAL-01): no modo seguro por travamentos a fw 5.33.0+ NÃO monta o cartão de
+  // propósito (FW-SURVIVAL-01). "Falha de SPI" assustava à toa no TB-33 de 12/12.
+  const safeRaw = typeof sys.safe === 'string' ? sys.safe.trim().toLowerCase() : '';
+  const sdPausedBySafeMode = !sdOk && safeRaw.includes('crash');
   const hardwareAlerts: string[] = [];
   if (!sdOk) {
-    hardwareAlerts.push('Cartão MicroSD indisponível ou com falha de comunicação SPI.');
+    hardwareAlerts.push(
+      sdPausedBySafeMode
+        ? 'Cartão pausado de propósito pelo modo seguro: as leituras vão direto para a nuvem até ele acabar (até 30 min).'
+        : 'Cartão MicroSD indisponível ou com falha de comunicação SPI.',
+    );
   }
   if (!rtcOk) {
     hardwareAlerts.push('Módulo RTC DS3231 (Relógio I2C) não detectado.');
@@ -225,6 +233,7 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     batteryPct: parseOptionalInt(sys.battery_pct ?? sensors.battery_pct),
     healthStatus,
     sdOk,
+    sdPausedBySafeMode,
     rtcOk,
     ahtOk,
     soilFault,

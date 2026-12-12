@@ -8,6 +8,9 @@
  * REVISÃO ANTERIOR: 2026-12-06 UTC (v5.28.0)
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
+ * CHANGELOG 2026-12-12 (v5.33.0):
+ * - FW-TEL-RAM-01: leitura enviada direto (cartão fora/falhando) fica na guarda de RAM (core/tel_live_ring.h)
+ *   até 135 s de sessão viva; queda ou sessão nova = volta para a fila de RAM (log [NET][TEL-RAM]).
  * CHANGELOG 2026-12-08 (v5.31.0):
  * - FW-LOG-6: o reinício da regra de 6 h sem nuvem grava o motivo "net_offline_6h" (sys.rb_why);
  *   em 08/12 os 2 reinícios dessa regra chegaram sem motivo. Não ocupa vaga do limite de 24 h.
@@ -45,12 +48,15 @@
 #include "core/ack_outbox.h"
 #include "core/command_parser.h"
 #include "core/log_gate.h"
+#include "core/ota_approval.h"
+#include "core/tel_live_ring.h"
 #include "core/time_math.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sd_telemetry_wal.h"
 #include "services/diagnostics_service.h"
+#include "services/local_controls.h"
 #include "services/logger.h"
 #include "services/mqtt_link.h"
 #include "services/ota_manager.h"
@@ -125,6 +131,36 @@ static void closeValveIfActiveByNetSupervisor() {
   }
 }
 
+// v5.33.0 (FW-TEL-RAM-01): leituras enviadas direto (cartão fora/falhando) aguardando a confirmação.
+// Só a task de rede mexe aqui (sem mutex).
+static telring::LiveRing<TelemetryData, TEL_LIVE_RING_LEN> s_liveUnconf;
+
+// Devolve para a FRENTE da fila de RAM, a mais antiga na frente: serão gravadas no cartão (se ele
+// voltou) ou enviadas de novo. Reenvio é idempotente na nuvem (mesmo device_id + timestamp).
+static void liveUnconfRequeue(const char* why) {
+  const size_t n = s_liveUnconf.size();
+  if (n == 0) return;
+  uint32_t back = 0, lost = 0;
+  for (size_t i = n; i-- > 0;) {
+    if (xQueueSendToFront(sensorQueue, &s_liveUnconf.at(i), 0) == pdPASS) back++;
+    else { lost++; g_telemetryDropped++; }
+  }
+  s_liveUnconf.clear();
+  LOGW("[NET][TEL-RAM] %lu leitura(s) enviada(s) direto sem confirmacao voltam para a fila de RAM (%s)%s",
+       static_cast<unsigned long>(back), why, lost ? " | fila de RAM cheia: algumas descartadas" : "");
+  if (lost) LOGE("[NET][TEL-RAM] %lu leitura(s) perdida(s): fila de RAM cheia.", static_cast<unsigned long>(lost));
+}
+
+// Chamada a cada volta do laço: confirma as que passaram da janela ou devolve se a sessão caiu/trocou.
+static void liveUnconfTick() {
+  if (s_liveUnconf.size() == 0) return;
+  const bool live = g_mqttConnected && client.connected();
+  const uint32_t sess = g_mqttSessionSeq.load();
+  if (!live) { liveUnconfRequeue("mqtt_caiu"); return; }
+  if (s_liveUnconf.hasOtherSession(sess)) { liveUnconfRequeue("nova_sessao_mqtt"); return; }
+  s_liveUnconf.confirm(msNow(), sess, g_telConfirmMs);
+}
+
 void taskNetworkStorage(void* pvParameters) {
   (void)pvParameters;
 #ifdef ESP32
@@ -175,12 +211,26 @@ void taskNetworkStorage(void* pvParameters) {
     otaObservationTick(g_mqttConnected && client.connected());
     powerStabilityTick(nowLoopMs);
     ackHealthTick(nowLoopMs);  // v5.26.0 (Fase 4.0-E): autocura do outbox + estatística da NVS (a cada 60 s)
+    otaProbationTick(nowLoopMs);  // v5.33.0 (FW-OTA-PROB-01): fim das 24 h de experiência
+#if FIELD_TEST_CRASH_AFTER_S > 0
+    // v5.33.0 (TB-32/TB-33): build de TESTE. Trava de propósito para provar a volta automática.
+    // Só depois de a partição ser aprovada pelo OTA: antes disso quem age é o rollback do bootloader.
+    if (!g_partitionNeedsVerify && !g_appSelfTestPending &&
+        uptimeMs64() >= static_cast<uint64_t>(FIELD_TEST_CRASH_AFTER_S) * 1000ULL) {
+      LOGE("[TESTE] FIELD_TEST_CRASH_AFTER_S=%lu: travando de propósito (build de bancada).",
+           static_cast<unsigned long>(FIELD_TEST_CRASH_AFTER_S));
+      delay(200);
+      abort();
+    }
+#endif
 
     // 2. Watchdog de Self-Test de Rede Pós-OTA (90s com Wi-Fi ativo OU 10 min absolutos desde o boot)
-    if (g_appSelfTestPending) {
+    // v5.33.0 (FW-OTA-APPROVE-01, F03): vale também com só a partição pendente no bootloader (energia caiu
+    // entre ativar a versão nova e gravar a marca na NVS); antes, nesse caso, não havia prazo nenhum.
+    if (otaapprove::deadlineApplies(g_partitionNeedsVerify, g_appSelfTestPending)) {
       bool wifiDeadlineHit = (!otaSelfTestMqttSeen() && g_wifiConnected && g_wifiConnectedSinceMs != 0 &&
-                              timeReached(nowLoopMs, g_wifiConnectedSinceMs + OTA_SELF_TEST_DEADLINE_MS));
-      bool absoluteDeadlineHit = timeReached(nowLoopMs, OTA_SELF_TEST_ABSOLUTE_DEADLINE_MS);
+                              elapsedAtLeast(nowLoopMs, g_wifiConnectedSinceMs, OTA_SELF_TEST_DEADLINE_MS));
+      bool absoluteDeadlineHit = uptimeMs64() >= OTA_SELF_TEST_ABSOLUTE_DEADLINE_MS;  // FW-WRAP-01
       if (wifiDeadlineHit || absoluteDeadlineHit) {
         LOGE("[OTA][SELF-TEST] Prazo de Self-Test expirou sem conexão AWS IoT Core (wifi_90s=%d abs_10m=%d).",
              static_cast<int>(wifiDeadlineHit), static_cast<int>(absoluteDeadlineHit));
@@ -193,6 +243,7 @@ void taskNetworkStorage(void* pvParameters) {
       netDisconnectedSinceMs = 0;
       lastSoftWifiResetMs = 0;
       valveOfflineFailsafeApplied = false;
+      offlineIrrigationNoteCloud(nowLoopMs);  // v5.33.0 (FW-OFFLINE-SCHED-01): "falei com a nuvem" na NVS
     } else if (!g_otaInProgress) {
       if (netDisconnectedSinceMs == 0) {
         netDisconnectedSinceMs = nowLoopMs;
@@ -207,7 +258,7 @@ void taskNetworkStorage(void* pvParameters) {
                                                                NET_SUPERVISOR_LOG_FAST_WINDOW_MS,
                                                                NET_SUPERVISOR_LOG_SLOW_EVERY_MS);
         if (offlineElapsedMs >= NET_SUPERVISOR_FIRST_LOG_MS &&
-            (lastSupervisorLogMs == 0 || timeReached(nowLoopMs, lastSupervisorLogMs + supEveryMs))) {
+            (lastSupervisorLogMs == 0 || elapsedAtLeast(nowLoopMs, lastSupervisorLogMs, supEveryMs))) {
           lastSupervisorLogMs = nowLoopMs;
           LOGW("[NET][SUPERVISOR] Sem sessão MQTT há %lus (softReset=%lus | rebootFinal=%lus) | wifiStatus=%d freeHeap=%lu B maxBlock=%lu B",
                static_cast<unsigned long>(offlineElapsedMs / 1000UL),
@@ -220,14 +271,18 @@ void taskNetworkStorage(void* pvParameters) {
 
         // Camada 1 (180s): Fecha válvula aberta imediatamente por segurança, SEM reiniciar a placa
         if (!valveOfflineFailsafeApplied &&
-            timeReached(nowLoopMs, netDisconnectedSinceMs + VALVE_OFFLINE_FAILSAFE_MS)) {
+            elapsedAtLeast(nowLoopMs, netDisconnectedSinceMs, VALVE_OFFLINE_FAILSAFE_MS)) {
           closeValveIfActiveByNetSupervisor();
           valveOfflineFailsafeApplied = true;
         }
 
+        // v5.33.0 (FW-OFFLINE-SCHED-01): rega de emergência depois de 24 h sem a nuvem (só depois
+        // da Camada 1, para a proteção dos 180 s não fechar a própria rega).
+        if (valveOfflineFailsafeApplied) offlineIrrigationTick(nowLoopMs, offlineElapsedMs);
+
         // Camada 2 (5 min): Reciclagem suave apenas do rádio Wi-Fi e socket TLS (zero desgaste NVS)
         if (lastSoftWifiResetMs != 0 &&
-            timeReached(nowLoopMs, lastSoftWifiResetMs + NET_WIFI_SOFT_RESET_EVERY_MS)) {
+            elapsedAtLeast(nowLoopMs, lastSoftWifiResetMs, NET_WIFI_SOFT_RESET_EVERY_MS)) {
           lastSoftWifiResetMs = nowLoopMs;
           LOGW("[NET][SUPERVISOR] Reciclagem suave do rádio Wi-Fi/TLS (offline=%lus, sem reboot do MCU)...",
                static_cast<unsigned long>(offlineElapsedMs / 1000UL));
@@ -253,9 +308,9 @@ void taskNetworkStorage(void* pvParameters) {
         // v5.31.0 (FW-LOG-5): só depois de NET_DNS_PROBE_GRACE_MS de Wi-Fi conectado (antes o DNS
         // ainda não responde e o log dizia "internet fora" 2 ms antes de "Wi-Fi conectado").
         if (WiFi.status() == WL_CONNECTED &&
-            g_wifiConnectedSinceMs != 0 && timeReached(nowLoopMs, g_wifiConnectedSinceMs + NET_DNS_PROBE_GRACE_MS) &&
-            timeReached(nowLoopMs, netDisconnectedSinceMs + NET_MQTT_STUCK_REBOOT_MS) &&
-            (lastMqttStuckCheckMs == 0 || timeReached(nowLoopMs, lastMqttStuckCheckMs + NET_WIFI_SOFT_RESET_EVERY_MS))) {
+            g_wifiConnectedSinceMs != 0 && elapsedAtLeast(nowLoopMs, g_wifiConnectedSinceMs, NET_DNS_PROBE_GRACE_MS) &&
+            elapsedAtLeast(nowLoopMs, netDisconnectedSinceMs, NET_MQTT_STUCK_REBOOT_MS) &&
+            (lastMqttStuckCheckMs == 0 || elapsedAtLeast(nowLoopMs, lastMqttStuckCheckMs, NET_WIFI_SOFT_RESET_EVERY_MS))) {
           lastMqttStuckCheckMs = nowLoopMs;
           IPAddress probeIp;
           if (WiFi.hostByName(AWS_IOT_ENDPOINT, probeIp) == 1) {
@@ -270,7 +325,7 @@ void taskNetworkStorage(void* pvParameters) {
         }
 
         // Camada 3 (6h): Reboot limpo como último recurso para recuperação profunda
-        if (timeReached(nowLoopMs, netDisconnectedSinceMs + NET_SUPERVISOR_MAX_OFFLINE_MS)) {
+        if (elapsedAtLeast(nowLoopMs, netDisconnectedSinceMs, NET_SUPERVISOR_MAX_OFFLINE_MS)) {
           LOGE("====================================================================");
           LOGE("[NET][SUPERVISOR] Estação sem conectividade MQTT por >%lus! Executando Auto-Recovery (último recurso)...",
                static_cast<unsigned long>(NET_SUPERVISOR_MAX_OFFLINE_MS / 1000UL));
@@ -297,7 +352,7 @@ void taskNetworkStorage(void* pvParameters) {
       birthConfirmed = false;
       g_wifiConnectedSinceMs = 0;
 
-      bool graceElapsed = timeReached(msNow(), lastWifiBeginMs + WIFI_ASSOC_GRACE_MS);
+      bool graceElapsed = elapsedAtLeast(msNow(), lastWifiBeginMs, WIFI_ASSOC_GRACE_MS);
       if (graceElapsed && backoffCanTry(wifiB)) {
         WiFi.disconnect(true);
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -336,7 +391,7 @@ void taskNetworkStorage(void* pvParameters) {
         ntpSyncInFlight = true;
       }
 
-      if (ntpSyncInFlight && timeReached(msNow(), lastNtpCheckMs + 2000)) {
+      if (ntpSyncInFlight && elapsedAtLeast(msNow(), lastNtpCheckMs, 2000)) {
         lastNtpCheckMs = msNow();
         if (checkAsyncNTP()) {
           ntpSyncInFlight = false;
@@ -344,10 +399,10 @@ void taskNetworkStorage(void* pvParameters) {
         }
       }
 
-      if (ntpSyncInFlight && timeReached(msNow(), lastNtpRequestMs + 60000)) {
+      if (ntpSyncInFlight && elapsedAtLeast(msNow(), lastNtpRequestMs, 60000)) {
         requestAsyncNTP();
         lastNtpRequestMs = msNow();
-      } else if (!ntpSyncInFlight && timeReached(msNow(), lastNtpSyncSuccessMs + NTP_RESYNC_EVERY_MS)) {
+      } else if (!ntpSyncInFlight && elapsedAtLeast(msNow(), lastNtpSyncSuccessMs, NTP_RESYNC_EVERY_MS)) {
         requestAsyncNTP();
         lastNtpRequestMs = msNow();
         ntpSyncInFlight = true;
@@ -367,7 +422,7 @@ void taskNetworkStorage(void* pvParameters) {
     // v5.29.0 (FW-MEM-1): memória fragmentada. Maior bloco livre abaixo de 16 KB por 5 min
     // seguidos = reinício controlado (o TLS precisa de blocos contíguos; abaixo disso a próxima
     // reconexão ou OTA pode falhar). Se não puder reiniciar agora, tenta de novo em 5 min.
-    if (timeReached(msNow(), lastMemCheckMs + MEM_GUARD_CHECK_EVERY_MS)) {
+    if (elapsedAtLeast(msNow(), lastMemCheckMs, MEM_GUARD_CHECK_EVERY_MS)) {
       lastMemCheckMs = msNow();
       heapMinWatchTick("net_loop");  // v5.29.1 (FW-MEM-3); logo depois de sdTryReinit
       uint32_t blk = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
@@ -379,7 +434,7 @@ void taskNetworkStorage(void* pvParameters) {
         LOGW("[MEM-GUARD] Maior bloco livre %lu B < %lu B: observando por %lus...",
              static_cast<unsigned long>(blk), static_cast<unsigned long>(MEM_GUARD_BLOCK_MIN),
              static_cast<unsigned long>(MEM_GUARD_HOLD_MS / 1000UL));
-      } else if (timeReached(msNow(), memLowSinceMs + MEM_GUARD_HOLD_MS)) {
+      } else if (elapsedAtLeast(msNow(), memLowSinceMs, MEM_GUARD_HOLD_MS)) {
         if (!controlledRebootIfAllowed("mem_frag")) memLowSinceMs = msNow();
       }
     }
@@ -458,7 +513,14 @@ void taskNetworkStorage(void* pvParameters) {
                static_cast<unsigned long>(esp_get_free_heap_size()),
                static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
 
-          bool ok = client.connect(THINGNAME, g_topicPresence, PRESENCE_QOS, PRESENCE_RETAIN, willPayload);
+          // v5.33.0 (CMD-OFF-LOST-01): sessão PERSISTENTE (cleanSession=false). Com sessão limpa, o
+          // broker apagava o que a estação não confirmou durante uma queda curta: em 12/12 um DESLIGAR
+          // publicado com o roteador fora se perdeu e a válvula seguiu aberta. Persistente, o AWS IoT
+          // reentrega o QoS 1 pendente na reconexão (até o fim da sessão, 1 h por padrão). LIGAR velho
+          // reentregue já é recusado (TTL, "anterior ao último OFF", command_id repetido) e DESLIGAR
+          // velho não fecha rega mais nova (FW-OFF-STALE-01). Usuário/senha nulos: o mTLS autentica.
+          bool ok = client.connect(THINGNAME, nullptr, nullptr, g_topicPresence, PRESENCE_QOS, PRESENCE_RETAIN,
+                                   willPayload, MQTT_CLEAN_SESSION);
           if (ok) {
             bool subCmdOk = client.subscribe(g_topicCommand, 1);
             bool subRecOk = subCmdOk ? client.subscribe(g_topicAckReceipt, 1) : false;
@@ -474,10 +536,11 @@ void taskNetworkStorage(void* pvParameters) {
               netDisconnectedSinceMs = 0;
               lastSoftWifiResetMs = 0;
               valveOfflineFailsafeApplied = false;
-              LOGI("[AWS] MQTT conectado e inscrito em %s e %s! (session_seq=%lu | buffer=%u B | heap=%lu B)",
+              LOGI("[AWS] MQTT conectado e inscrito em %s e %s! (session_seq=%lu | sessao_persistente=%d | buffer=%u B | heap=%lu B)",
                    g_topicCommand,
                    g_topicAckReceipt,
                    static_cast<unsigned long>(nextSess),
+                   MQTT_CLEAN_SESSION ? 0 : 1,
                    static_cast<unsigned>(client.getBufferSize()),
                    static_cast<unsigned long>(esp_get_free_heap_size()));
 
@@ -499,7 +562,7 @@ void taskNetworkStorage(void* pvParameters) {
         client.loop();
         flushAckQueueTick();
 
-        if (!birthConfirmed || timeReached(msNow(), lastPresenceHeartbeatMs + PRESENCE_HEARTBEAT_EVERY_MS)) {
+        if (!birthConfirmed || elapsedAtLeast(msNow(), lastPresenceHeartbeatMs, PRESENCE_HEARTBEAT_EVERY_MS)) {
           birthConfirmed = publishPresenceOnline(birthConfirmed ? "heartbeat" : "birth");
           lastPresenceHeartbeatMs = msNow();
         }
@@ -509,6 +572,7 @@ void taskNetworkStorage(void* pvParameters) {
     executePendingOtaJobIfAny();
 
     pendingFlushTick(false);
+    liveUnconfTick();  // v5.33.0 (FW-TEL-RAM-01)
 
     // Timeout curto de 5ms na fila de sensores para manter o loop MQTT ultra-responsivo.
     // v5.28.1: sem cartão E sem MQTT a amostra espera na fila de RAM (SENSOR_QUEUE_LEN) em vez
@@ -534,6 +598,15 @@ void taskNetworkStorage(void* pvParameters) {
           sentCloud = pendingFlushTick(true);
         } else {
           sentCloud = mqttPublish(g_topicTelemetry, reinterpret_cast<const uint8_t*>(g_netSharedJsonBuf), payloadLen, false);
+          if (sentCloud) {
+            // v5.33.0 (FW-TEL-RAM-01): "publish OK" em QoS 0 só quer dizer que entrou no socket. Sem cópia
+            // no cartão, a leitura fica na RAM até a sessão provar que estava viva (12/12: 2 perdidas).
+            TelemetryData old{};
+            if (s_liveUnconf.push(received, msNow(), g_mqttSessionSeq.load(), &old)) {
+              LOGW("[NET][TEL-RAM] guarda cheia: seq=%lu sai sem esperar a confirmacao.",
+                   static_cast<unsigned long>(old.seq));
+            }
+          }
         }
       }
 

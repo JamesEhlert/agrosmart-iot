@@ -290,6 +290,8 @@ bool otaSignatureSelfTest() {
   return s_selfTestState == 1;
 }
 
+bool otaSignatureSelfTestFailed() { return s_selfTestState < 0; }
+
 bool otaVerifyManifestSignature(const char* version,
                                 const char* sha256HexLower,
                                 uint32_t fileSize,

@@ -40,6 +40,8 @@ extern std::atomic<uint8_t>  g_valveGuardTripReason;
 extern std::atomic<uint32_t> g_valveGuardTrips;
 // v5.26.0 (Fase 4.0-E): instante (msNow) do último FECHAMENTO real; 0 = ainda não fechou neste boot.
 extern std::atomic<uint32_t> g_valveLastClosedMs;
+// v5.33.0 (FW-OFF-STALE-01): epoch (NTP da estação) em que a rega ativa começou; 0 = desconhecido.
+extern std::atomic<uint32_t> g_activeStartEpoch;
 
 /**
  * Escreve o nível físico da válvula (respeitando VALVE_ACTIVE_LOW) e espelha no LED de status.
