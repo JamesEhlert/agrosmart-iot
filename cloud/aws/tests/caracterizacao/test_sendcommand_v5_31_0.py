@@ -326,6 +326,10 @@ def test_t1_t2_demo_claim_wrong_and_locked_return_identical_403_and_delay_and_lo
     delay_t1 = sleeps[0]
 
     # T2: passe bloqueado (via requestContext.resourcePath sem event["resource"])
+    # v5.46.0 (DEMO-LOCK-01): por padrão o código CERTO entra mesmo com o bloqueio (teste em
+    # backend/tests/test_demo_passe_v546.py). Este teste guarda o comportamento antigo, que continua
+    # disponível pela chave DEMO_LOCK_BLOCKS_VALID_CODE=true.
+    monkeypatch.setattr(sc, "DEMO_LOCK_BLOCKS_VALID_CODE", True)
     db_locked = _make_claim_db(
         dev_id=dev_id, valid_code=valid_code, now=now, locked_until_epoch=now + 600
     )

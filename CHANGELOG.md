@@ -45,6 +45,24 @@ Hardening of the OTA path for a station that, once in the garden, is only update
 ### Tests
 - New host test suite for these rules (90 checks, including `millis()` wrap-around).
 
+## [cmd 5.46.0] — 2026-12-12
+
+### Security
+- **A stranger can no longer lock out a guest.** Redeeming a guest pass now checks the code before the brute-force
+  lock. Before, anyone who knew the station ID (it is shown on the site) could send 30 wrong codes and the real
+  guest's correct code was refused for 10 minutes. Now the correct code always gets in; wrong codes are still
+  refused with the same generic answer and delay, and the lock becomes a warning in the log
+  (`demo_pass_bruteforce_signal`). The per-IP limit (6 attempts per minute) and the 32⁸ possible codes are the
+  real defence. Setting `DEMO_LOCK_BLOCKS_VALID_CODE=true` restores the old behaviour without a deploy.
+- **The shared guest account heals itself.** If a guest deletes the shared demo account with their own session
+  token, the next redemption recreates it with the same ID (no e-mail, no password), at most once every 10 minutes,
+  and logs an error that can raise an alarm. A disabled account stays refused (that is the owner's off switch).
+  An e-mail, phone number or linked provider on the account is reported once in the log, by provider name only.
+- **Less personal data in logs.** Log lines carry the first 8 characters of the user ID and a short hash instead
+  of the full ID, also when the ID appears inside an error message.
+- **CORS default without localhost.** If the allowed-origins setting is ever missing, only the two official site
+  addresses are accepted; local development adds `localhost` through the setting.
+
 ## [repo 1.16.1] — 2026-12-12
 
 ### Documentation

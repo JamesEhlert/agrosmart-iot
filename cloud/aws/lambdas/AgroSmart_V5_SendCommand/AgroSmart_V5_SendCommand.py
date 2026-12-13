@@ -4,8 +4,29 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-10T10:30:00Z (UTC)
-VERSAO: v5.45.0 — FLAG-01 (chaves de segurança fail-closed) + ERR-LEAK-01 (erro sem detalhe interno no Firestore)
+ULTIMA ATUALIZACAO: 2026-12-12T20:00:00Z (UTC)
+VERSAO: v5.46.0 — DEMO-LOCK-01 (código certo sempre entra) + DEMO-ACCT-01 (conta Demo se recria) + LOG-MIN-01 + CORS-02
+=====================================================================================
+CHANGELOG v5.46.0 (2026-12-12, auditoria de segurança de 10/12: blindar o passe do convidado):
+- DEMO-LOCK-01: no resgate do passe, o hash do código é comparado ANTES do bloqueio anti-força-bruta.
+  O código CERTO entra mesmo com o passe "travado" (antes, 30 códigos errados de qualquer pessoa, com o
+  `device_id` que está no site, recusavam o código do recrutador por 10 min). Código errado durante o
+  bloqueio continua com o mesmo 403 genérico e não grava nada. O contador e o `locked_until_epoch`
+  viram sinal: WARN `demo_pass_bruteforce_signal` quando o bloqueio começa e quando o código certo passa
+  por cima dele; o painel do titular continua lendo `demo_summary`. A defesa real é o limite por IP (6/min)
+  + 2^40 combinações. `DEMO_LOCK_BLOCKS_VALID_CODE=true` volta ao comportamento antigo sem deploy.
+- DEMO-ACCT-01 (camada 2): se a conta Demo compartilhada SUMIR do Firebase Auth (um convidado pode
+  apagá-la com o próprio token, se a exclusão pelo cliente estiver ligada), o resgate a recria com o mesmo
+  UID (sem e-mail, sem senha) e emite ERROR `demo_account_recreated`. No máximo 1 recriação a cada 10 min
+  por container. Conta desativada (`disabled`) continua recusada: é o interruptor do titular. Conta com
+  e-mail, telefone ou provedor vinculado só gera WARN `demo_account_sign_in_methods` (1 vez por container,
+  só os nomes dos provedores): a limpeza automática espera o DIAGNOSTICO mostrar como a conta é hoje.
+- LOG-MIN-01 (parte da SendCommand): o log não leva mais o UID inteiro. Cada linha traz `uid8` (8 primeiros
+  caracteres) e `uid_hash` (SHA-256 truncado, para correlacionar; o UID do Firebase tem ~165 bits, então o
+  hash não é revertido por força bruta, ao contrário do IP). Campos `demo_uid` viram `demo_uid8`, e um UID
+  inteiro que apareça dentro de um texto de erro é trocado por `<uid8>…`.
+- CORS-02: a lista padrão de origens (usada só se `ALLOWED_ORIGINS` faltar no ambiente) tem só os 2
+  domínios oficiais; `localhost` só entra pela variável.
 =====================================================================================
 CHANGELOG v5.45.0 (2026-12-10, auditoria de segurança de 10/12: FLAG-01 e ERR-LEAK-01):
 - FLAG-01: `REQUIRE_AUTH` e `ENFORCE_DEVICE_OWNERSHIP` só desligam com o valor explícito "false"
@@ -293,6 +314,27 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
 _LOG_RANK = {"DEBUG": 10, "INFO": 20, "WARN": 30, "WARNING": 30, "ERROR": 40}
 
 
+def _uid8(uid: Any) -> str:
+    """Os 8 primeiros caracteres do UID, para o titular reconhecer "sou eu" sem o UID inteiro no log."""
+    return str(uid).strip()[:8]
+
+
+def _uid_hash(uid: Any) -> str:
+    """Pseudônimo estável do UID (SHA-256, 12 hex) para correlacionar linhas e Lambdas sem o UID."""
+    return hashlib.sha256(str(uid).strip().encode("utf-8")).hexdigest()[:12]
+
+
+def _scrub_uid_from_text_fields(fields: dict[str, Any], uid: Optional[str]) -> None:
+    """Texto de erro (ex.: caminho `users/{uid}` do Firestore) nunca leva o UID inteiro para o log."""
+    alvo = str(uid).strip() if uid else ""
+    if len(alvo) < 9:
+        return
+    troca = f"<{_uid8(alvo)}…>"
+    for k, v in list(fields.items()):
+        if isinstance(v, str) and alvo in v:
+            fields[k] = v.replace(alvo, troca)
+
+
 def _log(level: str, event_name: str, **fields: Any) -> None:
     """
     Emite log estruturado em JSON para o CloudWatch com injeção automática de `request_id`,
@@ -306,9 +348,17 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     if rid and "request_id" not in fields:
         fields["request_id"] = rid
 
+    # v5.46.0 (LOG-MIN-01): nunca o UID inteiro; `uid8` + `uid_hash` para correlacionar.
     uid = _current_user_id.get()
-    if uid and "user_id" not in fields:
-        fields["user_id"] = uid
+    if "user_id" in fields:
+        uid = fields.pop("user_id") or uid
+    if uid:
+        fields.setdefault("uid8", _uid8(uid))
+        fields.setdefault("uid_hash", _uid_hash(uid))
+    if fields.get("demo_uid"):
+        demo_uid_val = fields.pop("demo_uid")
+        fields["demo_uid8"] = _uid8(demo_uid_val)
+    _scrub_uid_from_text_fields(fields, uid)
 
     did = _current_device_id.get()
     if did and "device_id" not in fields:
@@ -322,7 +372,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.45.0",
+        "fw_backend": "v5.46.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -417,6 +467,9 @@ DEMO_FAIL_WINDOW_SEC = _env_int("DEMO_FAIL_WINDOW_SEC", 900, min_val=1)
 MAX_DEMO_FAILED_ATTEMPTS = _env_int("MAX_DEMO_FAILED_ATTEMPTS", 30, min_val=1)
 DEMO_LOCK_SEC = _env_int("DEMO_LOCK_SEC", 600, min_val=1)
 CLAIM_REJECTION_DELAY_SEC = 0.35
+# v5.46.0 (DEMO-LOCK-01): o bloqueio anti-força-bruta NÃO recusa mais o código certo. Só "true" volta ao
+# comportamento antigo (o bloqueio recusa até o código certo), sem deploy.
+DEMO_LOCK_BLOCKS_VALID_CODE = os.getenv("DEMO_LOCK_BLOCKS_VALID_CODE", "false").strip().lower() == "true"
 
 MAX_IDEMPOTENCY_KEY_LEN = 256
 MAX_BODY_BYTES = 16384
@@ -469,11 +522,10 @@ for _flag_nome, _flag_valor in (("REQUIRE_AUTH", REQUIRE_AUTH), ("ENFORCE_DEVICE
     if not _flag_valor:
         _log("WARN", "security_flag_disabled", flag=_flag_nome)
 
+# v5.46.0 (CORS-02): só os domínios oficiais; desenvolvimento local liga `localhost` pela variável.
 DEFAULT_ALLOWED_ORIGINS = (
     "https://agrosmart-v5.web.app,"
-    "https://agrosmart-v5.firebaseapp.com,"
-    "http://localhost:5173,"
-    "http://127.0.0.1:5173"
+    "https://agrosmart-v5.firebaseapp.com"
 )
 ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS).strip()
 # v5.44.0 (CORS-01): curinga "*" nunca vale (fail-closed). Se aparecer na configuração, é ignorado;
@@ -566,6 +618,10 @@ ddb_client = boto3.client(
 _firestore_client: Optional[Any] = None
 _cached_demo_account_uid: Optional[str] = None
 _demo_auth_uid_env_warned: bool = False
+# v5.46.0 (DEMO-ACCT-01): recriação da conta Demo apagada (no máximo 1 a cada 10 min por container) e
+# aviso único sobre e-mail/telefone/provedores vinculados.
+DEMO_ACCOUNT_RECREATE_MIN_INTERVAL_SEC = 600
+_demo_account_state: dict[str, Any] = {"ultima_recriacao": None, "aviso_metodos": False}
 
 # Fallback local em RAM (janela deslizante de 60 s do rate limit de IP) usado só se o DynamoDB falhar
 _ip_claim_attempt_tracker: Dict[str, List[float]] = {}
@@ -1062,6 +1118,62 @@ def _verify_app_check_token(event: dict[str, Any]) -> dict[str, Any]:
         return {"status": "invalid", "reason": type(exc).__name__[:60]}
 
 
+def _is_user_not_found(exc: BaseException) -> bool:
+    """`UserNotFoundError` do firebase_admin (pela classe quando existe; pelo nome, para os falsos dos testes)."""
+    cls = getattr(fb_auth, "UserNotFoundError", None) if fb_auth is not None else None
+    if isinstance(cls, type) and isinstance(exc, cls):
+        return True
+    return type(exc).__name__ == "UserNotFoundError"
+
+
+def _recreate_demo_account(configured_uid: str) -> Optional[str]:
+    """
+    v5.46.0 (DEMO-ACCT-01): recria a conta Demo apagada com o MESMO UID, sem e-mail nem senha (o acesso
+    é só por custom token com as claims do passe). No máximo 1 vez a cada 10 min por container, para um
+    laço de exclusão não virar um laço de recriação. Falhou -> None (o resgate responde o 503 genérico).
+    """
+    agora = time.monotonic()
+    ultima = _demo_account_state.get("ultima_recriacao")
+    if ultima is not None and agora - ultima < DEMO_ACCOUNT_RECREATE_MIN_INTERVAL_SEC:
+        _log("ERROR", "demo_account_recreate_throttled", demo_uid8=_uid8(configured_uid))
+        return None
+    _demo_account_state["ultima_recriacao"] = agora
+    try:
+        rec = fb_auth.create_user(uid=configured_uid)
+        novo_uid = str(getattr(rec, "uid", "") or configured_uid).strip()
+    except Exception as create_err:  # noqa: BLE001 — sem detalhe interno; o resgate responde 503
+        _log("ERROR", "demo_account_recreate_failed", demo_uid8=_uid8(configured_uid),
+             error_type=type(create_err).__name__)
+        return None
+    if novo_uid != configured_uid:
+        _log("ERROR", "demo_account_recreate_failed", demo_uid8=_uid8(configured_uid), reason="uid_mismatch")
+        return None
+    _log("ERROR", "demo_account_recreated", demo_uid8=_uid8(configured_uid))
+    return novo_uid
+
+
+def _warn_demo_account_sign_in_methods(user_rec: Any) -> None:
+    """
+    v5.46.0 (DEMO-ACCT-01): a conta Demo só precisa do custom token. E-mail, telefone ou provedor vinculado
+    (Google, senha…) pode ser alteração de um convidado: avisa 1 vez por container, só com os NOMES dos
+    provedores e se há e-mail/telefone (nunca os valores). Não altera a conta.
+    """
+    if _demo_account_state.get("aviso_metodos"):
+        return
+    try:
+        providers = sorted(
+            {str(getattr(p, "provider_id", "") or "")[:30] for p in (getattr(user_rec, "provider_data", None) or [])}
+            - {""}
+        )
+    except Exception:  # noqa: BLE001
+        providers = ["unreadable"]
+    has_email = bool(getattr(user_rec, "email", None))
+    has_phone = bool(getattr(user_rec, "phone_number", None))
+    if providers or has_email or has_phone:
+        _demo_account_state["aviso_metodos"] = True
+        _log("WARN", "demo_account_sign_in_methods", providers=providers, has_email=has_email, has_phone=has_phone)
+
+
 def _resolve_demo_uid_only() -> str:
     """
     Obtém e revalida o UID da conta de Usuário Teste via Firebase Auth sem tocar no
@@ -1092,11 +1204,19 @@ def _resolve_demo_uid_only() -> str:
             if user_rec and getattr(user_rec, "uid", None) and not getattr(user_rec, "disabled", False):
                 resolved_uid = str(user_rec.uid).strip()
                 _cached_demo_account_uid = resolved_uid
+                _warn_demo_account_sign_in_methods(user_rec)
                 return resolved_uid
             _cached_demo_account_uid = None
         except Exception as auth_lookup_err:
             _cached_demo_account_uid = None
-            _log("WARN", "demo_auth_lookup_failed", error_type=type(auth_lookup_err).__name__)
+            if _is_user_not_found(auth_lookup_err):
+                # v5.46.0 (DEMO-ACCT-01): a conta foi apagada (por um convidado?) -> recria com o mesmo UID.
+                recreated = _recreate_demo_account(configured_uid)
+                if recreated:
+                    _cached_demo_account_uid = recreated
+                    return recreated
+            else:
+                _log("WARN", "demo_auth_lookup_failed", error_type=type(auth_lookup_err).__name__)
 
         raise RuntimeError(_GENERIC_DEMO_UNAVAILABLE_MSG)
 
@@ -1566,8 +1686,12 @@ def _handle_claim_demo_pass(
     demo_auth_ref = device_ref.collection("private").document("demo_auth")
     demo_view_ref = device_ref.collection("demo_view").document("current")
 
+    # v5.46.0 (DEMO-LOCK-01): marca, de dentro da transação, que o código certo passou por cima do bloqueio.
+    claim_signal: dict[str, bool] = {"valid_code_during_lock": False}
+
     @gcf_firestore.transactional
     def _tx_claim(transaction: Any) -> Tuple[str, int]:
+        claim_signal["valid_code_during_lock"] = False
         dev_snap = device_ref.get(transaction=transaction)
         auth_snap = demo_auth_ref.get(transaction=transaction)
         if not dev_snap.exists:
@@ -1591,10 +1715,15 @@ def _handle_claim_demo_pass(
         if is_claimed:
             return ("already_claimed", expires_epoch)
 
+        # v5.46.0 (DEMO-LOCK-01): o hash vem ANTES do bloqueio. O código certo entra mesmo com o passe
+        # "travado"; o código errado durante o bloqueio continua recusado, sem gravar nada.
+        code_matches = hmac.compare_digest(stored_hash, candidate_hash)
         if _evaluate_claim_lock(auth_data, now_epoch):
-            return ("temporarily_locked", _safe_nonneg_int(auth_data.get("locked_until_epoch"), 0))
+            if not code_matches or DEMO_LOCK_BLOCKS_VALID_CODE:
+                return ("temporarily_locked", _safe_nonneg_int(auth_data.get("locked_until_epoch"), 0))
+            claim_signal["valid_code_during_lock"] = True
 
-        if not hmac.compare_digest(stored_hash, candidate_hash):
+        if not code_matches:
             next_fail_state = _next_claim_failure_state(auth_data, now_epoch)
             is_now_locked = next_fail_state["locked_until_epoch"] > now_epoch
 
@@ -1672,6 +1801,15 @@ def _handle_claim_demo_pass(
                 locked_until_epoch=aux_val,
                 ip_hash=_hash_ip(source_ip),
             )
+            if status_code_str == "locked_now":
+                # v5.46.0 (DEMO-LOCK-01): o bloqueio virou sinal (alarme), não barreira para o código certo.
+                _log(
+                    "WARN",
+                    "demo_pass_bruteforce_signal",
+                    reason="lock_started",
+                    locked_until_epoch=aux_val,
+                    ip_hash=_hash_ip(source_ip),
+                )
         else:
             _log(
                 "WARN",
@@ -1687,6 +1825,14 @@ def _handle_claim_demo_pass(
             {"message": _GENERIC_CLAIM_DENIED_MSG},
             event,
             extra_headers=_NO_STORE_HEADERS,
+        )
+
+    if claim_signal["valid_code_during_lock"]:
+        _log(
+            "WARN",
+            "demo_pass_bruteforce_signal",
+            reason="valid_code_during_lock",
+            ip_hash=_hash_ip(source_ip),
         )
 
     developer_claims = {

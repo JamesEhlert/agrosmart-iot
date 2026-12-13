@@ -100,6 +100,9 @@ def _evento(origin=None):
 
 class _Casos:
     REL = None
+    # CORS-02 (SendCommand v5.46.0): sem ALLOWED_ORIGINS, o padrão tem só os domínios oficiais.
+    # A GetTelemetry ainda leva localhost no padrão até o próximo deploy dela (API-05 + CORS-02).
+    LOCAL_NO_PADRAO = True
 
     def test_curinga_sozinho_volta_para_lista_oficial(self):
         mod, log = _load(self.REL, "*")
@@ -125,7 +128,10 @@ class _Casos:
             mod, log = _load(self.REL, valor)
             self.assertNotIn("cors_wildcard_ignored", log)
             self.assertEqual(mod._resolve_cors_origin(_evento(OFICIAL)), OFICIAL)
-            self.assertEqual(mod._resolve_cors_origin(_evento(LOCAL)), LOCAL)
+            if valor is None and not self.LOCAL_NO_PADRAO:
+                self.assertIsNone(mod._resolve_cors_origin(_evento(LOCAL)))
+            else:
+                self.assertEqual(mod._resolve_cors_origin(_evento(LOCAL)), LOCAL)
             self.assertEqual(mod._resolve_cors_origin(_evento()), OFICIAL)
             self.assertEqual(mod._resolve_cors_origin(None), OFICIAL)
             self.assertIsNone(mod._resolve_cors_origin(_evento("https://site-malicioso.example")))
@@ -141,6 +147,7 @@ class _Casos:
 
 class TestSendCommand(_Casos, unittest.TestCase):
     REL = SC_REL
+    LOCAL_NO_PADRAO = False
 
 
 class TestGetTelemetry(_Casos, unittest.TestCase):

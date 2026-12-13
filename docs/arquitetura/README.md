@@ -505,7 +505,7 @@ Cada cenário diz o estímulo, a resposta esperada e a medida, e aponta a prova.
 | Q-08 | Confiabilidade | Um firmware novo não sobe → a estação volta sozinha | sem intervenção | RN-082; FM-17 |
 | Q-09 | Segurança | Um convidado tenta ler outra estação ou um campo fora da visão reduzida → recusado no servidor | 100 % dos casos do emulador | 51 testes das regras |
 | Q-10 | Segurança | O titular revoga um convidado → ele perde o acesso | no próximo pedido (≤ 30 s para leituras) | ADR 0006 |
-| Q-11 | Segurança | Alguém tenta adivinhar passes → barrado | 6/min por IP; 30 falhas → 10 min de bloqueio | RN-051 |
+| Q-11 | Segurança | Alguém tenta adivinhar passes → barrado, sem travar o convidado legítimo | 6/min por IP; 30 falhas → 10 min de bloqueio dos códigos errados; o certo sempre entra | RN-051 |
 | Q-12 | Segurança | Imagem de firmware adulterada → recusada | 3/3 em bancada | RN-082 |
 | Q-13 | Custo | Pico de pedidos abusivos → contido sem fatura | limites por rota e por pessoa; alarme de 4XX; orçamento de US$ 1 | D-01, D-05 |
 | Q-14 | Manutenção | Mudar um limite no código sem atualizar o contrato → o CI falha | 25 conferências | ADR 0008 |

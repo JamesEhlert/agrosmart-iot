@@ -13,7 +13,7 @@
 | API Gateway (antes de qualquer função) | 10 pedidos/s no geral, 3/s em `/command` | AWS | D-01 no [modelo de ameaças](../../seguranca/modelo-de-ameacas.md) |
 | Por pessoa, em janela de 60 s | Titular: 30 comandos/min.<br>Convidado: 12/min **por sessão**.<br>Ajustes da estação: 6/min | SendCommand | RN-007 |
 | Proteção do relé, por estação | 6 LIGAR seguidos, depois 1 a cada 30 s; 2 s entre fechar e reabrir | SendCommand **e** firmware | RN-006 |
-| Resgate de passe de convidado | 6 tentativas/min por IP; 30 falhas em 15 min bloqueiam por 10 min | SendCommand | RN-051 |
+| Resgate de passe de convidado | 6 tentativas/min por IP; 30 falhas em 15 min bloqueiam os códigos errados por 10 min (o certo entra, desde a 5.46.0) | SendCommand | RN-051 |
 | Uso do convidado | 5 min por acionamento, 30 min por sessão, intervalo entre LIGAR | SendCommand | RN-052 |
 
 **DESLIGAR nunca é barrado pela proteção do relé.** Pelo limite por pessoa, só numa inundação (3× o
