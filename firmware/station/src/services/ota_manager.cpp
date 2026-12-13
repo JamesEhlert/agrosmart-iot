@@ -66,6 +66,7 @@
 #include "core/ota_wifi_policy.h"
 #include "core/ota_clean_boot.h"
 #include "core/ota_probation.h"
+#include "core/ota_guard.h"
 #include "hal/rtc_time_service.h"
 #include "core/valve_controller.h"
 #include "hal/nvs_store.h"
@@ -94,10 +95,20 @@
 #endif
 
 volatile bool    g_otaInProgress     = false;
+volatile bool    g_otaPreparing      = false;  // v5.33.2 (FW-OTA-RACE-01): job retirado da fila, download ainda não começou
 volatile uint8_t g_otaProgressPct    = 0;
 volatile uint8_t g_otaCurrentAttempt = 1;
 OtaJobRequest    g_otaJob{};
 static bool      s_otaJobFromBoot = false;  // v5.28.1: job recuperado da NVS neste boot
+
+// v5.33.2 (FW-OTA-PROB-LOG-01): versão gravada na outra partição. nullptr = desconhecida (apaga a chave).
+static void otaPrevVerStore(const char* version) {
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;
+  if (version && version[0]) p.putString(K_OTA_PREV_VER, version);
+  else if (p.isKey(K_OTA_PREV_VER)) p.remove(K_OTA_PREV_VER);
+  p.end();
+}
 
 static bool isTrustedOtaUrlLocal(const char* url) {
   if (!url || url[0] == '\0') return false;
@@ -134,6 +145,7 @@ void triggerEmergencyOtaRollbackAndReboot(const char* failReasonLog) {
   }
 
   gracefulDrainBeforeOtaReboot("emergency_rollback");
+  otaPrevVerStore(FW_VERSION);  // v5.33.2: depois da volta, a outra partição guarda esta versão
 
   Preferences p;
   if (p.begin(NVS_NS, false)) {
@@ -197,6 +209,13 @@ void inspectFlashPartitionsOnBoot() {
 
 bool approveHardwarePartitionIfStable() {
   if (!g_partitionNeedsVerify) return true;
+  // v5.33.2 (FW-WDT-CHK-01): versão com alguma tarefa fora do watchdog não é aprovada: segue pendente e
+  // o prazo de 10 min do auto-teste devolve a versão anterior (que tinha o watchdog completo).
+  if (g_wdtAddFail.load() > 0) {
+    LOGE("[OTA][SELF-TEST] %u tarefa(s) fora do watchdog: a partição '%s' NÃO será aprovada.",
+         static_cast<unsigned>(g_wdtAddFail.load()), g_runningPartition);
+    return false;
+  }
   esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
   if (err == ESP_OK) {
     LOGI("[OTA][SELF-TEST] Estabilidade local comprovada! Partição '%s' (FW v%s) marcada como válida no Bootloader.",
@@ -292,12 +311,19 @@ void otaProbationOnBoot() {
   if (valid && esp_ota_get_state_partition(other, &otherState) == ESP_OK) {
     markedBad = (otherState == ESP_OTA_IMG_INVALID || otherState == ESP_OTA_IMG_ABORTED);
   }
-  if (!otaprob::canRollbackTo(valid, markedBad, valid ? desc.version : "", FW_VERSION)) {
+  // v5.33.2 (FW-OTA-PROB-LOG-01): a versão da outra partição vem da NVS (o desc.version é o texto do ESP-IDF).
+  const String prevVer = p.isKey(K_OTA_PREV_VER) ? p.getString(K_OTA_PREV_VER, "") : String("");
+  const otaprob::RollbackCheck rbc = otaprob::rollbackCheck(valid, markedBad, prevVer.c_str(), FW_VERSION);
+  const char* prevShown = otaprob::looksLikeVersion(prevVer.c_str()) ? prevVer.c_str() : "?";
+  if (!otaprob::rollbackAllowed(rbc)) {
     otaProbationClearKeys(p);  // sem volta possível: não tenta de novo a cada boot
     p.end();
     s_probActive = false;
-    LOGE("[OTA][PROBATION] v%s travou %u vezes, mas a outra partição não tem versão anterior válida; fica nesta "
-         "(o modo seguro continua protegendo a válvula).", FW_VERSION, static_cast<unsigned>(st.crashes));
+    LOGE("[OTA][PROBATION] v%s travou %u vezes, mas não dá para voltar (%s); fica nesta "
+         "(o modo seguro continua protegendo a válvula).", FW_VERSION, static_cast<unsigned>(st.crashes),
+         rbc == otaprob::RbNoValidApp ? "a outra partição não tem imagem válida" :
+         rbc == otaprob::RbMarkedBad ? "a outra partição está marcada como ruim" :
+         "a outra partição tem esta mesma versão");
     return;
   }
   // Recibo para a nuvem: a versão anterior (inclusive a 5.32.2) manda `ota_rollback` ao conectar,
@@ -307,14 +333,17 @@ void otaProbationOnBoot() {
     p.putString(K_OTA_TARGET, FW_VERSION);
   }
   p.putString(K_OTA_RBWHY, "probation_crash");
+  p.putString(K_OTA_PREV_VER, FW_VERSION);  // v5.33.2: depois da volta, a outra partição guarda esta versão
   otaProbationClearKeys(p);
   p.end();
+  rbRecordReasonOnly("probation_crash");  // v5.33.2 (FW-RBWHY-01): sys.rb_why do boot seguinte
   persistOtaBlockedVersionNVS(FW_VERSION);
   valveApplyCommand(false, 0);  // a válvula já nasce fechada; reforço antes de trocar de versão
   const esp_err_t err = esp_ota_set_boot_partition(other);
   LOGE("====================================================================");
-  LOGE("[OTA][PROBATION] v%s travou %u vezes nas 24 h de experiência: voltando para v%s ('%s', err=%d).",
-       FW_VERSION, static_cast<unsigned>(st.crashes), desc.version, other->label, static_cast<int>(err));
+  LOGE("[OTA][PROBATION] v%s travou %u vezes nas 24 h de experiência: voltando para v%s ('%s', err=%d)%s.",
+       FW_VERSION, static_cast<unsigned>(st.crashes), prevShown, other->label, static_cast<int>(err),
+       rbc == otaprob::RbOkUnknownVersion ? " (versão anterior não registrada: OTA feito por firmware < 5.33.2)" : "");
   LOGE("====================================================================");
   if (err != ESP_OK) return;  // não deu para trocar: segue nesta versão (modo seguro ativo)
   delay(300);
@@ -623,6 +652,9 @@ void executePendingOtaJobIfAny() {
     unlockSem(otaMutex);
     return;
   }
+  // v5.33.2 (FW-OTA-RACE-01): a marca liga ANTES de o job sair da fila e só desliga quando esta função
+  // termina (qualquer return). Assim botão, agenda e emergência nunca veem "nada em andamento" no meio.
+  otaguard::FlagGuard preparingGuard(g_otaPreparing);
   OtaJobRequest jobCopy = g_otaJob;  // v5.28.1: para regravar na NVS se precisar reiniciar
   const bool jobFromBoot = s_otaJobFromBoot;
 
@@ -878,6 +910,15 @@ void executePendingOtaJobIfAny() {
       waitDnsForOta(localOtaUrl, left < OTA_DNS_WAIT_MS ? left : OTA_DNS_WAIT_MS);
     }
 
+    // v5.33.2 (FW-OTA-BUDGET-01): sem tempo para handshake + pedido, não abre conexão nova.
+    if (!otaguard::canStartAttempt(msNow(), deadlineMs, tGlobalOtaStart, OTA_MIN_ATTEMPT_LEFT_MS)) {
+      LOGW("[OTA][BUDGET] Faltam %lu s para o prazo do OTA: não abro conexão nova (handshake e pedido não cabem).",
+           static_cast<unsigned long>(otaguard::leftMs(msNow(), deadlineMs, tGlobalOtaStart) / 1000UL));
+      finalFailReason = "ota_http_failed";
+      safeCopy(finalFailError, sizeof(finalFailError), "ota_deadline");
+      break;
+    }
+
     valveReadStateAtomic(valveCurrentlyOn, dummyOff);
     if (valveCurrentlyOn) {
       LOGE("[OTA][INTERLOCK] Válvula acionada entre tentativas do OTA! Abortando.");
@@ -1036,6 +1077,7 @@ void executePendingOtaJobIfAny() {
         break;
       }
       updateOpen = true;
+      otaPrevVerStore(nullptr);  // v5.33.2: a outra partição foi apagada; a versão anterior deixa de existir
       shacompat::starts(&shaCtx);
       shaOpen = true;
       totalTarget = fullSize;
@@ -1057,6 +1099,17 @@ void executePendingOtaJobIfAny() {
              static_cast<unsigned long>(attempt), static_cast<unsigned long>(OTA_MAX_ATTEMPT_TIME_MS));
         finalFailReason = "ota_http_failed";
         safeCopy(finalFailError, sizeof(finalFailError), "ota_attempt_timeout");
+        break;
+      }
+      // v5.33.2 (FW-OTA-BUDGET-01): o prazo vale também para o download em curso (com folga), para o
+      // MQTT não ficar parado além do que a fila de RAM das leituras aguenta.
+      if (otaguard::streamOverBudget(msNow(), deadlineMs, tGlobalOtaStart, OTA_STREAM_GRACE_MS)) {
+        LOGE("[OTA][BUDGET] Prazo do OTA + folga de %lu s esgotado no meio do download (%lu de %lu B); encerrando.",
+             static_cast<unsigned long>(OTA_STREAM_GRACE_MS / 1000UL), static_cast<unsigned long>(totalWritten),
+             static_cast<unsigned long>(totalTarget));
+        finalFailReason = "ota_http_failed";
+        safeCopy(finalFailError, sizeof(finalFailError), "ota_deadline");
+        nonRetryable = true;
         break;
       }
 
@@ -1216,6 +1269,7 @@ void executePendingOtaJobIfAny() {
     return;
   }
 
+  otaPrevVerStore(FW_VERSION);  // v5.33.2 (FW-OTA-PROB-LOG-01): esta versão fica na outra partição
   persistPendingOtaVerificationNVS(cmdId, targetVer);
   enqueueAck(cmdId, "done", "ota", 0, "ota_rebooting", nullptr);
 

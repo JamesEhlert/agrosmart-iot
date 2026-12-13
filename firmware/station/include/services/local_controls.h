@@ -53,6 +53,8 @@ bool localControlsApplyConfig(JsonDocument& doc, const char** reasonOut, const c
  *   (core/offline_irrigation.h) e, se for o caso, liga pelas mesmas travas do botão.
  */
 void offlineIrrigationNoteCloud(uint32_t nowMs);
+/** v5.33.2 (FW-OFFLINE-SCHED-03): chamar UMA vez quando a sessão MQTT cai (grava a marca na hora; máx. 1 a cada 10 min). */
+void offlineIrrigationNoteCloudLost(uint32_t nowMs);
 void offlineIrrigationTick(uint32_t nowMs, uint32_t bootOfflineMs);
 
 /** Campos `disp`, `disp_def`, `disp_left_s`, `btn_min`, `btn_fault`, `disp_tap_ign` e `disp_pause`. */

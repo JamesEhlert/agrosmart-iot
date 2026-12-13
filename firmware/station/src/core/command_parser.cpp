@@ -516,7 +516,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
   if (strcmp(actionLocal, "on") == 0) {
     if (duration > 0) {
-      if (g_otaInProgress || g_otaJob.pending) {
+      if (otaBusyNow()) {
         LOGW("[INTERLOCK] Comando ON recusado localmente: atualização OTA em andamento!");
         enqueueAck(cmdLocal, "failed", "on", duration, "ota_in_progress", "ota_busy");
         return;

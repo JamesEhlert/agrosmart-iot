@@ -40,7 +40,7 @@ Escreve: o próprio titular (sem mudar o papel) e o backend (perfil do convidado
 | Grupo | Campos principais | Quem escreve |
 |---|---|---|
 | Identidade | `device_id`, `owner_uid`, `created_at` | titular ao cadastrar; `owner_uid` nunca muda pelo site |
-| `settings` | nome, umidade-meta, duração manual, fuso, controle climático, coordenadas, sensores, intervalo da telemetria, calibração do solo — faixas em [regras de negócio, seção 7](regras-de-negocio.md#7-configurações-da-estação) | titular (pelas regras) e backend |
+| `settings` | nome, umidade-meta, duração padrão da rega manual (em segundos e em minutos), fuso, controle climático, coordenadas, sensores, intervalo da telemetria, calibração do solo — faixas em [regras de negócio, seção 7](regras-de-negocio.md#7-configurações-da-estação) | titular (pelas regras) e backend |
 | `state` | `valve_open`, `valve_origin` (manual, agenda, botão…), `current_command_id`, prazo da operação | **só backend** (a partir das confirmações da estação) |
 | presença | `online`, `last_seen_at`, `boot_id`, `session_seq` | só backend (Lambda de presença, a partir das mensagens de conexão da estação) |
 | `ota_status` / `available_ota` | fase da atualização, versão publicada, SHA-256 | só backend |
@@ -55,7 +55,8 @@ Cópia reduzida da estação para o convidado (sem dados do titular; coordenadas
 Escrita só pelo backend; lida pelo titular e pelo convidado com sessão ativa (R13–R15).
 
 ### `schedules/{scheduleId}`
-`label`, `time` (`HH:MM`), `days` (1–7), `duration_minutes` (1–15), `enabled`; agendas de convidado
+`label`, `time` (`HH:MM`), `days` (1–7), `duration_minutes` (1–15), `duration_s` (10–900, opcional; quando vem,
+`duration_minutes` = `duration_s` / 60 arredondado para cima, ver [RN-020](regras-de-negocio.md#2-agendamentos)), `enabled`; agendas de convidado
 levam `created_by_demo` e `demo_session_id` e usam IDs fixos `demo-<sessão>-0` a `-4`.
 
 ### `commands/{commandId}` — cada pedido de ação

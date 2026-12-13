@@ -53,7 +53,7 @@ static void waitDisplayOrWake(uint32_t totalMs) {
 void taskDisplay(void* pvParameters) {
   (void)pvParameters;
 #ifdef ESP32
-  esp_task_wdt_add(NULL);
+  wdtAddCurrentTask("dsp");  // v5.33.2 (FW-WDT-CHK-01): retorno conferido
 #endif
   int screen = 0;
   bool panelOn = true;  // display.begin() deixa o painel ligado

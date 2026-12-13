@@ -8,6 +8,7 @@ bench, with measurements recorded in UTC.
 | Layer | Where | Runs on | Command |
 |---|---|---|---|
 | Web app | `apps/web/src/test/` | Node.js (Vitest) | `cd apps/web && npm test` |
+| Web app, end to end | `apps/web/e2e/` | Playwright + Chromium (desktop and phone), fake Firebase and API | `cd apps/web && npx playwright install chromium && npm run test:e2e` |
 | Firmware logic | `firmware/station/test_host/` | g++ on the PC, no board | `bash firmware/station/test_host/rodar_todos.sh` |
 | Firmware build | `firmware/station/` | PlatformIO | `pio run` with `secrets.example.h` |
 | Cloud functions | `cloud/aws/tests/` | Python `unittest` + `pytest` (characterization), no AWS access | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` |
@@ -75,6 +76,39 @@ itself (for example: a guest never sees the delete action, no page imports a for
 the dark theme stays in sync with the color classes, color pairs keep a minimum contrast). The
 production build fails if the initial JavaScript exceeds 300 KB gzip or any page exceeds 60 KB.
 
+### End-to-end tests of the guest demo (Playwright)
+The same site a recruiter opens is started on `localhost` and driven by a real browser (Chromium), once
+as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud account or secret is needed:**
+
+- `apps/web/e2e/vite.e2e.config.ts` builds the real app but swaps `firebase/app`, `firebase/auth` and
+  `firebase/firestore` for in-memory fakes (`apps/web/e2e/fakes/`). The production build never sees them.
+- The API points at a non-existent `.invalid` address that the test answers itself. Every request to any
+  other host is blocked and recorded, and the test fails if one happened, so a run can never touch
+  production.
+- Data is fictitious (`apps/web/e2e/fixtures.ts`): example station, example coordinates, example names.
+
+What it proves (6 scenarios × 2 screen sizes = 12 runs):
+
+| Scenario | What must happen |
+|---|---|
+| Guest redeems a pass, turns the valve on and off | The Monitor shows the request, then the station's confirmation, then the valve closed |
+| Confirmation arrives through the real-time listener | The fake Firestore pushes the update; the 30 s fallback query is not what makes the test pass |
+| No answer from the station | The top of the Monitor stays "uncertain" together with the valve card, never "all good" |
+| Wrong pass code | The warning appears and the guest does not get in |
+| Guest settings | Read-only, without the owner's location name |
+| Display adjusted too fast | The server's 429 message is shown as it came |
+
+How to run it:
+```bash
+cd apps/web
+npm ci
+npx playwright install chromium   # once; on Linux CI add --with-deps for the system libraries
+npm run test:e2e                  # both screen sizes; add --project=computador or --project=celular for one
+```
+The test starts the dev server on port 5199 by itself (the port must be free). On a failure, Playwright saves
+a screenshot in `apps/web/test-results/`. CI runs the same command in the "Web" workflow. The Docker test
+image has no browser yet, so `docker compose run --rm testes` does not run this suite.
+
 ## Cloud functions and rules
 - **Lambdas** are loaded straight from their source files with fake `firebase_admin`, `boto3` and IoT
   clients. Suites cover per-user and per-station rate limits, OTA command robustness, the station
@@ -92,7 +126,7 @@ production build fails if the initial JavaScript exceeds 300 KB gzip or any page
   time zones per station and rain forecast. They are the safety net for refactoring: same inputs,
   same outputs. Each one is linked from the business rule it proves (`docs/especificacao/`).
 - **Firestore rules** run in the official emulator with owner, owner with an unverified e-mail,
-  guest pass (current and replaced session), intruder and anonymous contexts (R01–R51), including
+  guest pass (current and replaced session), intruder and anonymous contexts (R01–R60), including
   the rule that only the owner may delete audit history.
 
 ## Documentation as tested code
@@ -123,7 +157,9 @@ Some properties only exist on real hardware, so they are measured there:
   with HTTP range requests from the exact byte (295,154 and 851,371 in one run), verified SHA-256 and
   the ECDSA signature, and confirmed the new version only after 90 s of stable MQTT.
 - **Idempotency.** A confirmation re-sent after a reboot is recognized as a duplicate by the cloud.
-- **Timing.** Click → valve → confirmation ≈ 1.2 s; valve switching at the pin ≈ 44 ms.
+- **Timing.** Click → valve → confirmation ≈ 1.2 s in a bench measurement on 8 Dec 2026 (not yet a
+  percentile over many commands; a p50/p95 from the real command history is planned); valve switching at
+  the pin ≈ 44 ms.
 
 ## Release gates
 Every release of the private repository runs a script that will not publish unless every step passes:

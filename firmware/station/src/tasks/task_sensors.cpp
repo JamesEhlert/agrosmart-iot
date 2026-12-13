@@ -118,7 +118,7 @@ static void waitRemainingCadenceOnBoot() {
 void taskSensors(void* pvParameters) {
   (void)pvParameters;
 #ifdef ESP32
-  esp_task_wdt_add(NULL);
+  wdtAddCurrentTask("sensors");  // v5.33.2 (FW-WDT-CHK-01): retorno conferido
 #endif
 
   waitRemainingCadenceOnBoot();

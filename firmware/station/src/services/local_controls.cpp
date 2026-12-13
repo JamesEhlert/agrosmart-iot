@@ -151,7 +151,7 @@ static void localValveOn() {
     LOGW("[LOCAL][IRRIG] Valvula ja aberta por outra origem; aperto ignorado.");
     return;
   }
-  if (g_otaInProgress || g_otaJob.pending) {
+  if (otaBusyNow()) {
     LOGW("[LOCAL][IRRIG] LIGAR recusado: atualizacao OTA em andamento.");
     enqueueAck(id, "failed", "on", duration, "ota_in_progress", "ota_busy");
     return;
@@ -246,13 +246,33 @@ static void writeNvsEpoch(const char* key, uint32_t ep) {
   p.end();
 }
 
+static bool s_cloudSeenSinceLoss = false;  // v5.33.2: só grava "perdi a nuvem" se ela foi vista desde a última queda
+
 void offlineIrrigationNoteCloud(uint32_t nowMs) {
+  s_cloudSeenSinceLoss = true;
   if (s_cloudMarkMs != 0 && !elapsedAtLeast(nowMs, s_cloudMarkMs, OFFLINE_IRRIG_CLOUD_MARK_MS)) return;
   const uint32_t ep = epochNow();
   if (!g_timeSynced || !isValidEpoch(ep)) return;  // sem hora: tenta na próxima volta
   s_cloudMarkMs = nowMs;
   writeNvsEpoch(K_CLOUD_EP, ep);
   s_emgLastVerdict = 0xFF;  // a próxima queda volta a registrar o motivo
+}
+
+// v5.33.2 (FW-OFFLINE-SCHED-03): ao PERDER a nuvem grava a marca na hora (a última gravação podia ter
+// até 1 h). Assim as 24 h contam da última conexão real. No máximo 1 escrita a cada 10 min (Wi-Fi
+// instável não gasta a flash).
+static uint32_t s_lostMarkMs = 0;
+void offlineIrrigationNoteCloudLost(uint32_t nowMs) {
+  // Boot sem internet também passa aqui: sem conexão vista neste boot, a marca da NVS continua valendo
+  // (senão um reinício offline, como o de 6 h, zeraria a contagem das 24 h).
+  if (!s_cloudSeenSinceLoss) return;
+  if (s_lostMarkMs != 0 && !elapsedAtLeast(nowMs, s_lostMarkMs, OFFLINE_IRRIG_LOST_MARK_MIN_MS)) return;
+  const uint32_t ep = epochNow();
+  if (!g_timeSynced || !isValidEpoch(ep)) return;  // sem hora: fica a marca anterior (no máx. 1 h antes)
+  s_lostMarkMs = nowMs;
+  s_cloudSeenSinceLoss = false;
+  writeNvsEpoch(K_CLOUD_EP, ep);
+  LOGI("[OFFLINE-IRRIG] Nuvem perdida: marca \"última conexão\" gravada agora (as 24 h contam daqui).");
 }
 
 // LIGAR da rega de emergência: as MESMAS travas do botão, mas recusa sem ACK (é a estação que
@@ -264,7 +284,7 @@ static bool emergencyValveOn() {
   valveReadStateAtomic(open, offAt);
   const char* why = nullptr;
   if (open) why = "valvula_aberta";
-  else if (g_otaInProgress || g_otaJob.pending) why = "ota";
+  else if (otaBusyNow()) why = "ota";
   else if (powerSafeModeActive()) why = "modo_seguro_energia";
   else if (crashSafeModeActive()) why = "modo_seguro_travamentos";
   else if (g_valveGuardTripReason.load() != 0) why = "guarda_pendente";
@@ -494,7 +514,7 @@ bool localDisplayTakeWake() {
 void taskLocalControls(void* pvParameters) {
   (void)pvParameters;
 #ifdef ESP32
-  esp_task_wdt_add(NULL);
+  wdtAddCurrentTask("btn");  // v5.33.2 (FW-WDT-CHK-01): retorno conferido
 #endif
   bool lastDispOn = localDisplayShouldBeOn();
   uint32_t lastDispCheckMs = msNow();

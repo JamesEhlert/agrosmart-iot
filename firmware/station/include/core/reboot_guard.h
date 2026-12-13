@@ -36,4 +36,12 @@ inline void push(uint32_t* hist, uint32_t n, uint32_t nowEpoch) {
   hist[n - 1] = nowEpoch;
 }
 
+// v5.33.2 (FW-RBWHY-01): o motivo gravado (rb_why) só vale para o boot SEGUINTE ao registro.
+// Ao gravar o motivo, a placa guarda também o contador de boots persistido naquele momento
+// (`rb_why_boot`); o boot seguinte tem contador = esse + 1. Sem a marca (gravado por firmware
+// < 5.33.2) ou com outro número, o motivo é antigo: não vai para a telemetria (sys.rb_why).
+inline bool whyBelongsToThisBoot(bool hasMark, uint32_t markBootCount, uint32_t currentBootCount) {
+  return hasMark && currentBootCount != 0 && markBootCount + 1u == currentBootCount;
+}
+
 }  // namespace rbguard

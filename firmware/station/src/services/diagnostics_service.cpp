@@ -38,6 +38,9 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#ifdef ESP32
+#include <esp_task_wdt.h>
+#endif
 
 #if __has_include("secrets.h")
   #include "secrets.h"
@@ -68,6 +71,7 @@ std::atomic<uint32_t> g_rainInterlocks{0};
 std::atomic<uint32_t> g_ackDrops{0};
 std::atomic<uint32_t> g_cmdRejected{0};  // v5.25.2 (Fase 3C)
 std::atomic<uint32_t> g_telemetryDropped{0};
+std::atomic<uint8_t>  g_wdtAddFail{0};  // v5.33.2 (FW-WDT-CHK-01): tarefas que não entraram no watchdog
 
 uint32_t    g_bootCount   = 0;
 
@@ -243,6 +247,20 @@ void persistBootCount() {
   if (!p.begin(NVS_NS, false)) return;
   p.putUInt(K_BOOT_CNT, g_bootCount);
   p.end();
+}
+
+bool wdtAddCurrentTask(const char* taskName) {
+#ifdef ESP32
+  const esp_err_t err = esp_task_wdt_add(NULL);
+  if (err == ESP_OK) return true;
+  if (g_wdtAddFail.load() < 255) g_wdtAddFail++;
+  LOGE("[WDT] Tarefa '%s' NÃO entrou no watchdog (err=0x%x): travamento dela não seria detectado; "
+       "OTA desta versão não será aprovado.", taskName ? taskName : "?", static_cast<unsigned>(err));
+  return false;
+#else
+  (void)taskName;
+  return true;
+#endif
 }
 
 void initBootDiagnostics() {
@@ -503,6 +521,7 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   sys["tel_resent"] = g_telResent.load();
   // v5.29.0 (FW-06): último reinício controlado e quantos nas últimas 24 h
   if (g_rbLastWhy[0]) sys["rb_why"] = static_cast<const char*>(g_rbLastWhy);
+  teljson::setCounter(sys, "wdt_add_fail", g_wdtAddFail.load());  // v5.33.2 (FW-WDT-CHK-01): só aparece se > 0
   teljson::setCounter(sys, "rb_24h", g_rbCount24h);
   if (lockSem(sdMutex, 20)) {
     sys["pending_bytes"] = pendSz;

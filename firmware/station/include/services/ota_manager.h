@@ -15,11 +15,16 @@
 #include <stdint.h>
 #include "config/app_config.h"
 #include "config/system_types.h"
+#include "core/ota_guard.h"
 
 extern volatile bool    g_otaInProgress;
 extern volatile uint8_t g_otaProgressPct;
 extern volatile uint8_t g_otaCurrentAttempt;
 extern OtaJobRequest    g_otaJob;
+extern volatile bool    g_otaPreparing;  // v5.33.2 (FW-OTA-RACE-01)
+
+/** v5.33.2 (FW-OTA-RACE-01): alguma etapa do OTA em curso (fila, preparação ou download): não abrir a válvula. */
+inline bool otaBusyNow() { return otaguard::busy(g_otaInProgress, g_otaJob.pending, g_otaPreparing); }
 
 /**
  * Executa o Rollback determinístico para a partição anterior (`app0` <-> `app1`)

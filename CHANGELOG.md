@@ -19,6 +19,43 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.33.2] — Unreleased
+
+Hardening of the OTA path for a station that, once in the garden, is only updated over the air.
+
+### Fixed
+- **Automatic rollback knows the previous version.** The 24-hour probation rollback read the other partition's
+  version from the app descriptor, which the Arduino core fills with the ESP-IDF string, so the "never roll back to
+  the same version" check always passed. The previous version is now stored in NVS when an OTA completes; an unknown
+  previous version (an update installed by 5.33.0) still allows the rollback.
+- **Reboot reason belongs to the current boot only.** `sys.rb_why` used to keep reporting the last controlled reboot
+  forever (an old `net_offline_6h` showed up on later boots). The reason is now tied to the boot counter and only
+  reported on the boot right after it was recorded; the probation rollback records `probation_crash`.
+- **No unguarded window before an OTA download.** A flag set by an RAII guard covers the moment between the job
+  leaving the queue and the download starting, so the button, emergency watering and ON commands are refused then.
+- **OTA time budget also covers a running transfer.** No new connection is opened with less than 20 s left, and a
+  transfer still running 60 s past the deadline ends with `ota_deadline`.
+- **Interrupted OTA reports the real cause.** The ACK `detail` now says power loss, crash, software reset or external
+  reset (the `reason` stays `ota_power_loss` for compatibility).
+- **Watchdog registration is checked.** Each task's `esp_task_wdt_add` result is checked and counted in
+  `sys.wdt_add_fail`; a new version with a task outside the watchdog is not approved and rolls back.
+- **Emergency watering counts from the real outage.** The "last cloud contact" mark is also written when MQTT drops
+  (at most once every 10 minutes), so the 24-hour countdown starts at the outage instead of up to an hour earlier.
+
+### Tests
+- New host test suite for these rules (90 checks, including `millis()` wrap-around).
+
+## [repo 1.16.1] — 2026-12-12
+
+### Documentation
+- Testing guide: new section on the end-to-end tests of the guest demo (Playwright on a desktop and a phone screen,
+  fake Firebase and API, every outside request blocked), with how to run them; both READMEs list the command.
+- Specification: schedule and manual irrigation durations are documented in seconds (`duration_s`, 10–900 s, with
+  `duration_minutes` rounded up), with a table of boundary cases for the owner and the guest.
+- README "What is proven" table: each claim now states the test, its date and its sample instead of an absolute.
+  The offline e-mail alert is documented as about 25 minutes after the last reading, the value measured on the bench,
+  instead of 15 minutes. Test counts updated (60 Firestore rules tests, 670 web app tests).
+
 ## [web 5.81.3] — 2026-12-12
 
 ### Fixed

@@ -1,7 +1,7 @@
 # RB-01 — Estação offline
 
 **Quando usar:**
-- chegou o e-mail do alarme `AgroSmart-V5-Estacao-Offline` (15 min sem telemetria);
+- chegou o e-mail do alarme `AgroSmart-V5-Estacao-Offline` (cerca de 25 min sem telemetria);
 - o painel mostra a estação **offline**;
 - os comandos viram "sem confirmação";
 - as agendas pulam com "telemetria velha".
@@ -55,7 +55,9 @@ sem água.
 
 ## Limite conhecido
 
-- O e-mail sai depois de **15 min** sem telemetria. Se o intervalo de telemetria da estação for
+- O alarme é de 3 períodos de 5 min sem telemetria, mas na prática o e-mail sai **cerca de 25 min** depois da
+  última leitura (medido em 11/12/2026: 25 min 29 s), porque a contagem só começa no período seguinte ao da
+  última leitura e o CloudWatch ainda espera antes de tratar o dado ausente como falha. Se o intervalo de telemetria da estação for
   configurado acima de 10 min, o alarme avisa à toa: ajuste o intervalo ou a janela do alarme
   (`tools/aws/infra4_aws.py`).
 - O alarme soma a telemetria de **todas** as estações. Com uma só (hoje), basta; com várias, a queda

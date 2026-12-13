@@ -26,12 +26,12 @@ It is built like production software: each claim below points to a test, a measu
 
 | What is proven | Result | Evidence |
 |---|---|---|
-| No reading lost when the internet drops | 12.3 h offline → **1,528/1,528** readings delivered, 0 duplicates | [Case study 2](docs/estudos-de-caso.md#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) |
-| A repeated command never acts twice | duplicate confirmations recognised, 0 extra valve openings | [ADR 0002](docs/adr/0002-idempotent-commands-with-durable-ack.md) |
-| Click → valve → confirmation from the station | ≈ **1.2 s** | [Quality scenario Q-05](docs/arquitetura/README.md) |
-| Firmware updates can't be tampered with | signed (ECDSA P-256), **3/3** tampered images rejected, automatic rollback | [ADR 0004](docs/adr/0004-signed-ota-without-secure-boot.md) |
+| No reading lost in a 12.3 h internet outage (bench test) | **1,528/1,528** readings delivered after reconnection, 0 duplicates, checked by sequence number | [Case study 2](docs/estudos-de-caso.md#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) |
+| A repeated command runs once (tested on the server, the station and the bench) | duplicate confirmations recognised, 0 extra valve openings | [ADR 0002](docs/adr/0002-idempotent-commands-with-durable-ack.md) |
+| Click → valve → confirmation from the station | ≈ **1.2 s** (bench, 8 Dec 2026; percentiles from real use are planned) | [Quality scenario Q-05](docs/arquitetura/README.md) |
+| A tampered firmware update is refused | signed (ECDSA P-256); in the security test **3/3** tampered images rejected; automatic rollback | [ADR 0004](docs/adr/0004-signed-ota-without-secure-boot.md) |
 | A 4,100-line function split in production safely | 0 behaviour tests changed, 0 errors after each deploy | [Case study 4](docs/estudos-de-caso.md#4-dividir-4100-linhas-em-produção-provando-que-nada-mudou) |
-| Someone is told when the station goes silent | e-mail after 15 min without readings, and again when it is back | [Failure modes, FM-09](docs/operacao/modos-de-falha.md) |
+| Someone is told when the station goes silent | e-mail ≈ 25 min after the last reading (measured on 11 Dec 2026), and again when it is back | [Failure modes, FM-09](docs/operacao/modos-de-falha.md) |
 
 **Pick your path**
 - **1 minute:** the screenshots below, or open the [live project page](https://agrosmart-v5.web.app/sobre): an interactive
@@ -102,15 +102,15 @@ flowchart LR
 | Offline resilience | Readings go to a write-ahead queue on microSD and are replayed in order after an outage; a 12-hour outage was audited by sequence number with **1,528/1,528 readings delivered, none lost or duplicated** |
 | Physical safety | Maximum valve-open time, safe OFF state on reboot, brownout or lost connection; stale commands are rejected after reconnection |
 | Firmware updates | OTA images are signed (ECDSA P-256) and verified before download and before flashing, with automatic rollback; the download runs right after a clean reboot so TLS gets a large contiguous heap block on a board without PSRAM |
-| Access control | Device ownership checked on the server for every route (no IDOR); per-user and per-station rate limits; 51 Firestore rules tests in the emulator; guest passes expire and can be revoked |
+| Access control | Device ownership checked on the server for every route (no IDOR); per-user and per-station rate limits; 60 Firestore rules tests in the emulator; guest passes expire and can be revoked |
 | Device identity | One X.509 certificate per station, MQTT over mutual TLS, per-thing topics and policies |
 | Sensor health | Per-channel fault detection: humidity frozen while temperature moves, and the two independent thermometers (AHT20 vs BMP280) drifting apart |
-| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 460+ automated tests |
+| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 670 unit tests plus end-to-end tests in a real browser |
 
 ## Measured results
 | Metric | Value |
 |---|---|
-| Click → valve open → confirmation | ≈ 1.2 s |
+| Click → valve open → confirmation | ≈ 1.2 s (bench, 8 Dec 2026) |
 | Valve switching at the pin | ≈ 44 ms |
 | Signed OTA (1.19 MB, clean-boot download) | ≈ 60 s |
 | 12-hour internet outage | 1,528/1,528 readings delivered after reconnection (≈ 1,500 replayed in 12 min) |
@@ -132,10 +132,11 @@ its own:
 | Part | You need | Command | What it checks |
 |---|---|---|---|
 | Web app | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Unit/component tests, type check, production build, bundle budget |
+| Web app, end to end | Node.js 22 | `cd apps/web && npx playwright install chromium && npm run test:e2e` | The guest demo in a real browser (desktop and phone) with fake Firebase and API; no station or cloud ([details](docs/testing.md#end-to-end-tests-of-the-guest-demo-playwright)) |
 | Firmware logic | g++ (C++17), Python 3, git | see below | 7 host test suites (fakes for Arduino, FreeRTOS, I²C and SD), prototype, build-flag and link checks |
 | Firmware build | [PlatformIO Core](https://platformio.org/install/cli) | `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run` | Full ESP32 image with placeholder secrets |
 | Cloud functions | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install --require-hashes -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas with fake Firestore, IoT and DynamoDB clients |
-| Firestore rules | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 51 rules tests on the local emulator (demo project) |
+| Firestore rules | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 60 rules tests on the local emulator (demo project) |
 
 Firmware logic tests (they only need the ArduinoJson headers, pinned to the same version as the firmware):
 ```bash

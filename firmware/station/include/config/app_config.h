@@ -7,6 +7,10 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-13 (v5.33.2, travas do OTA para o jardim):
+ * - Fallback FW_VERSION "5.33.2". K_OTA_PREV_VER (FW-OTA-PROB-LOG-01), K_RB_WHY_BOOT (FW-RBWHY-01),
+ *   OTA_MIN_ATTEMPT_LEFT_MS e OTA_STREAM_GRACE_MS (FW-OTA-BUDGET-01), OFFLINE_IRRIG_LOST_MARK_MIN_MS
+ *   (FW-OFFLINE-SCHED-03).
  * CHANGELOG 2026-12-10 (v5.32.2, SOIL-SAT-01):
  * - Fallback FW_VERSION "5.32.2". SOIL_CONFIRM_REREADS e SOIL_CONFIRM_GAP_MS: releitura de confirmação
  *   do sensor de solo no mesmo pacote antes de marcar falha (a falha real continua imediata).
@@ -120,7 +124,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.33.0"
+  #define FW_VERSION "5.33.2"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -356,6 +360,7 @@ static constexpr uint32_t OFFLINE_IRRIG_SOIL_MAX_AGE_S = 600UL;                 
 static constexpr uint32_t OFFLINE_IRRIG_TICK_MS        = 60000UL;                // confere a cada 1 min
 static constexpr uint32_t OFFLINE_IRRIG_RETRY_MS       = 30UL * 60UL * 1000UL;   // recusada pelas travas: tenta de novo em 30 min
 static constexpr uint32_t OFFLINE_IRRIG_CLOUD_MARK_MS  = 3600UL * 1000UL;        // grava "falei com a nuvem" a cada 1 h
+static constexpr uint32_t OFFLINE_IRRIG_LOST_MARK_MIN_MS = 10UL * 60UL * 1000UL; // v5.33.2 (FW-OFFLINE-SCHED-03): marca também na queda, no máx. 1 a cada 10 min
 static constexpr uint32_t DISPLAY_BOOT_SHOW_MS         = 60UL * 1000UL;        // boot aceso 60 s
 static constexpr uint32_t VALVE_CMD_SECTION_WAIT_MS    = 500UL;     // seção crítica LIGAR/DESLIGAR
 static constexpr uint32_t DISP_EVT_RETRY_MS            = 250UL;     // nova tentativa de gravar o registro do display
@@ -473,6 +478,8 @@ static constexpr uint32_t OTA_MAX_ATTEMPT_TIME_MS     = 180000UL; // Tempo máxi
 // 8 min (cobre também o plano B: ~20 s de reboot + até 90 s esperando o Wi-Fi), retomando do
 // byte onde parou. Espera entre tentativas: 4, 8, 16 e depois 30 s.
 static constexpr uint32_t OTA_RESUME_BUDGET_MS        = 480000UL;
+static constexpr uint32_t OTA_MIN_ATTEMPT_LEFT_MS     = 20000UL;   // v5.33.2 (FW-OTA-BUDGET-01): menos que isto até o prazo = não abre conexão nova
+static constexpr uint32_t OTA_STREAM_GRACE_MS         = 60000UL;   // v5.33.2 (FW-OTA-BUDGET-01): download em curso pode passar do prazo no máx. isto (MQTT parado; sem cartão, a fila de RAM tem 12 leituras)
 static constexpr uint32_t OTA_RESUME_MAX_TRIES        = 10;
 static constexpr uint32_t OTA_RESUME_BACKOFF_MAX_MS   = 30000UL;
 static constexpr uint32_t OTA_DNS_WAIT_MS             = 20000UL;  // v5.30.1 (FW-OTA-5): espera o DNS responder depois do Wi-Fi
@@ -536,3 +543,7 @@ static constexpr const char* K_OTA_PROB_VER = "ota_prob_ver";  // versão em exp
 static constexpr const char* K_OTA_PROB_CMD = "ota_prob_cmd";  // command_id do OTA (para o recibo da volta)
 static constexpr const char* K_OTA_PROB_T   = "ota_prob_t";    // epoch da aprovação (0 = sem hora)
 static constexpr const char* K_OTA_PROB_N   = "ota_prob_n";    // travamentos contados
+// v5.33.2 (FW-OTA-PROB-LOG-01): versão que rodava quando o último OTA terminou (= conteúdo da outra partição)
+static constexpr const char* K_OTA_PREV_VER = "ota_prev_ver";
+// v5.33.2 (FW-RBWHY-01): contador de boots persistido quando o rb_why foi gravado (vale só no boot seguinte)
+static constexpr const char* K_RB_WHY_BOOT  = "rb_why_boot";

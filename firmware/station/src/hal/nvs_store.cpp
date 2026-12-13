@@ -16,6 +16,7 @@
  * ===================================================================================
  */
 #include "core/reboot_guard.h"
+#include "core/ota_guard.h"
 #include "hal/nvs_store.h"
 #include "core/ack_outbox.h"
 #include "core/config_validator.h"
@@ -245,12 +246,17 @@ void rbGuardLoad(uint32_t nowEpoch) {
   uint32_t hist[RB_GUARD_MAX_PER_24H];
   rbReadHist(p, hist);
   String why = p.isKey(K_RB_WHY) ? p.getString(K_RB_WHY, "") : String("");
+  const bool hasMark = p.isKey(K_RB_WHY_BOOT);
+  const uint32_t markBoot = hasMark ? p.getUInt(K_RB_WHY_BOOT, 0) : 0;
   p.end();
-  safeCopy(g_rbLastWhy, sizeof(g_rbLastWhy), why.c_str());
   g_rbCount24h = rbguard::countRecent(hist, RB_GUARD_MAX_PER_24H, nowEpoch);
-  if (g_rbLastWhy[0]) {
-    LOGI("[REBOOT-GUARD] Último reinício controlado: motivo=%s | nas últimas 24 h: %lu de %lu.",
-         g_rbLastWhy, static_cast<unsigned long>(g_rbCount24h), static_cast<unsigned long>(RB_GUARD_MAX_PER_24H));
+  // v5.33.2 (FW-RBWHY-01): o motivo só vale para o boot seguinte ao registro; antigo não vai para a telemetria.
+  const bool thisBoot = rbguard::whyBelongsToThisBoot(hasMark, markBoot, g_bootCount);
+  safeCopy(g_rbLastWhy, sizeof(g_rbLastWhy), thisBoot ? why.c_str() : "");
+  if (why.length() > 0) {
+    LOGI("[REBOOT-GUARD] %s: motivo=%s | nas últimas 24 h: %lu de %lu.",
+         thisBoot ? "Este boot veio de um reinício controlado" : "Último reinício controlado (antigo, não é deste boot)",
+         why.c_str(), static_cast<unsigned long>(g_rbCount24h), static_cast<unsigned long>(RB_GUARD_MAX_PER_24H));
   }
 }
 
@@ -266,6 +272,7 @@ bool rbGuardTryRecord(const char* why, uint32_t nowEpoch, uint32_t maxPer24h) {
   rbguard::push(hist, RB_GUARD_MAX_PER_24H, nowEpoch);
   bool ok = p.putBytes(K_RB_HIST, hist, sizeof(hist)) == sizeof(hist);
   p.putString(K_RB_WHY, why ? why : "-");
+  p.putUInt(K_RB_WHY_BOOT, p.getUInt(K_BOOT_CNT, 0));  // v5.33.2 (FW-RBWHY-01): vale só no boot seguinte
   p.end();
   return ok;
 }
@@ -274,6 +281,7 @@ void rbRecordReasonOnly(const char* why) {
   Preferences p;
   if (!p.begin(NVS_NS, false)) return;
   p.putString(K_RB_WHY, why ? why : "-");
+  p.putUInt(K_RB_WHY_BOOT, p.getUInt(K_BOOT_CNT, 0));  // v5.33.2 (FW-RBWHY-01): vale só no boot seguinte
   p.end();
 }
 
@@ -345,10 +353,18 @@ void loadFromNVSAndCheckCrashRecovery() {
   // 2. Crash Recovery de Download OTA
   String interruptedOtaCmd = p.isKey(K_OTA_INPROG) ? p.getString(K_OTA_INPROG, "") : "";
   if (interruptedOtaCmd.length() > 0) {
-    LOGW("[RECOVERY][OTA] Queda de energia detectada durante download OTA! Partição '%s' (v%s) preservada intacta. cmd=%s",
-         g_runningPartition, FW_VERSION, interruptedOtaCmd.c_str());
+    // v5.33.2 (FW-OTA-DIAG-01): o motivo real vem do esp_reset_reason(); o `reason` do ACK continua
+    // `ota_power_loss` (a nuvem e o site já conhecem) e o detalhe diz o que de fato interrompeu.
+    otaguard::InterruptKind ik = otaguard::IntUnknown;
+    if (resetCode == ESP_RST_POWERON || resetCode == ESP_RST_BROWNOUT) ik = otaguard::IntPower;
+    else if (resetCode == ESP_RST_PANIC || resetCode == ESP_RST_TASK_WDT || resetCode == ESP_RST_INT_WDT ||
+             resetCode == ESP_RST_WDT) ik = otaguard::IntCrash;
+    else if (resetCode == ESP_RST_SW) ik = otaguard::IntSoftware;
+    else if (resetCode == ESP_RST_EXT) ik = otaguard::IntExternal;
+    LOGW("[RECOVERY][OTA] Download OTA interrompido por %s! Partição '%s' (v%s) preservada intacta. cmd=%s",
+         otaguard::interruptText(ik), g_runningPartition, FW_VERSION, interruptedOtaCmd.c_str());
     p.remove(K_OTA_INPROG);
-    enqueueAck(interruptedOtaCmd.c_str(), "failed", "ota", 0, "ota_power_loss", "interrupted_by_power_loss");
+    enqueueAck(interruptedOtaCmd.c_str(), "failed", "ota", 0, "ota_power_loss", otaguard::interruptDetail(ik));
   }
 
   // 3. Verificação de Self-Test pós-OTA

@@ -42,6 +42,13 @@ extern std::atomic<uint32_t> g_rainInterlocks;
 extern std::atomic<uint32_t> g_ackDrops;
 extern std::atomic<uint32_t> g_cmdRejected;  // v5.25.2 (Fase 3C): comandos recusados sem ACK
 extern std::atomic<uint32_t> g_telemetryDropped;
+extern std::atomic<uint8_t>  g_wdtAddFail;  // v5.33.2 (FW-WDT-CHK-01)
+
+/**
+ * v5.33.2 (FW-WDT-CHK-01): inscreve a tarefa atual no watchdog e CONFERE o retorno. Falha = conta em
+ * `g_wdtAddFail` (sys.wdt_add_fail) e o OTA desta versão não é aprovado. Devolve true se entrou.
+ */
+bool wdtAddCurrentTask(const char* taskName);
 
 // Diagnósticos de Boot
 extern uint32_t    g_bootCount;

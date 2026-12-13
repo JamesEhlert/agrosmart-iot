@@ -499,7 +499,7 @@ Cada cenário diz o estímulo, a resposta esperada e a medida, e aponta a prova.
 | Q-02 | Segurança física | A tarefa da válvula trava aberta → a guarda independente fecha | ≤ prazo + 5 s | RN-042 |
 | Q-03 | Segurança física | Começa a chover com a válvula aberta → fecha | < 1 s após 600 ms de chuva confirmada | RN-030; bancada nº 5 |
 | Q-04 | Segurança física | Um comando pede 1 hora → recusado no servidor e no firmware | teto de 900 s nos dois | RN-002 |
-| Q-05 | Desempenho | O titular clica em LIGAR → o site mostra "confirmado pela estação" | ≈ 1,2 s | Bancada de 08/12 |
+| Q-05 | Desempenho | O titular clica em LIGAR → o site mostra "confirmado pela estação" | ≈ 1,2 s | Bancada de 08/12/2026 (medição pontual; p50/p95 do uso real planejados, DOC-PERF-01) |
 | Q-06 | Confiabilidade | 12 h sem internet, com reinícios → nada perdido nem repetido | 1.528/1.528, 0 buracos | [Teste de bancada](../testing.md) |
 | Q-07 | Confiabilidade | O mesmo comando chega duas vezes → executa uma | 0 aberturas extras | RN-003; ADR 0002 |
 | Q-08 | Confiabilidade | Um firmware novo não sobe → a estação volta sozinha | sem intervenção | RN-082; FM-17 |
@@ -521,7 +521,7 @@ e [modos de falha](../operacao/modos-de-falha.md#7-onde-investir-o-que-a-anális
 |---|---|---|
 | **Malha aberta:** a estação não mede se a água saiu (relé colado, válvula que não abre, sensor de solo errado) | Alta | Sensor de vazão e conferência de plausibilidade para a V6; conferência manual no RB-03 |
 | Acesso físico à estação revela certificado e Wi-Fi | Aceito | Sem Secure Boot (ADR 0004); troca de certificado documentada (RB-07) |
-| Estação offline: as agendas param até ela voltar | Média | E-mail em 15 min (alarme `AgroSmart-V5-Estacao-Offline`); RB-01; depois de 24 h sem a nuvem, rega de emergência local 1 vez por dia (firmware 5.33.0, FM-09) |
+| Estação offline: as agendas param até ela voltar | Média | E-mail em cerca de 25 min (medido em 11/12/2026; alarme `AgroSmart-V5-Estacao-Offline`); RB-01; depois de 24 h sem a nuvem, rega de emergência local 1 vez por dia (firmware 5.33.0, FM-09) |
 | Sem WAF e sem GuardDuty | Aceito | Custo; limites e alarmes cobrem o porte |
 | Contas de serviço antigas do Google | Em andamento | Leitura retirada das permissões e chaves já desativadas; apagar a partir de 12/12 |
 

@@ -50,13 +50,40 @@ encerra a decisão e grava no histórico o motivo de a irrigação não ter acon
 
 | ID | Regra | Onde é garantida | Prova |
 |---|---|---|---|
-| RN-020 | Uma agenda tem: nome (1 a 80 caracteres), horário `HH:MM`, dias da semana (1 a 7), duração de 1 a 15 min e "ativa/pausada". | Regras do Firestore (`isValidSchedulePayload`) | R32, R33 |
+| RN-020 | Uma agenda tem: nome (1 a 80 caracteres), horário `HH:MM`, dias da semana (1 a 7), duração e "ativa/pausada". A duração vem em **segundos** em `duration_s` (10 a 900 s, opcional) e, sempre, em minutos inteiros em `duration_minutes` (1 a 15), que tem de ser `duration_s` dividido por 60 **arredondado para cima**: um agendador antigo que só lê minutos nunca rega menos que o pedido. Quando `duration_s` existe, o agendador usa ele; senão, `duration_minutes` × 60. Casos de borda na [seção 2.1](#21-duração-em-segundos-casos-de-borda). | Regras do Firestore (`isValidSchedulePayload`); Agendador (`_parse_schedule_duration_s`) | R32, R33 (minutos); R57–R60 (segundos e arredondamento) |
 | RN-021 | A agenda dispara no **fuso da estação** (`timezone_offset`, de −12 a +14 h), não no fuso de quem cadastrou. | Agendador (grupos por fuso) | [`test_scheduler_v5_28_0.py`](../../cloud/aws/tests/caracterizacao/test_scheduler_v5_28_0.py) (estações em fusos diferentes, virada de dia, cache dos fusos) |
 | RN-022 | Cadeia de decisão, em ordem: **(1)** agenda de convidado com sessão encerrada → é pausada e não dispara; **(2)** OTA em andamento → pula; **(3)** válvula ocupada por outra operação → pula; **(4)** telemetria ausente, incompleta ou velha → pula; **(5)** sensor de solo com falha elétrica → pula; **(6)** sensor de chuva molhado agora → pula; **(7)** solo já na umidade-meta ou acima → pula; **(8)** previsão de chuva (RN-031) → pula; **(9)** senão, reserva a válvula numa transação e envia o comando. | Agendador (`lambda_handler`) | Item (1) em [`test_scheduler_v5_26_0.py`](../../cloud/aws/tests/caracterizacao/test_scheduler_v5_26_0.py); item (8) em [`test_scheduler_v5_28_0.py`](../../cloud/aws/tests/caracterizacao/test_scheduler_v5_28_0.py); itens (2) a (7) e a ordem em [`test_regras_agendador.py`](../../cloud/aws/tests/caracterizacao/test_regras_agendador.py) |
 | RN-023 | **Telemetria "recente"** = a última leitura tem no máximo `max(180 s, 2 × intervalo + 120 s)` e no máximo 60 s "no futuro". Leitura sem os campos de chuva e de falha do solo é tratada como **inválida**, nunca como "sem chuva" (*fail-closed*: na dúvida, não irriga). | Agendador (`get_latest_telemetry_snapshot`, `_parse_strict_sensor_bool`) | [`test_regras_agendador.py`](../../cloud/aws/tests/caracterizacao/test_regras_agendador.py) (fórmula da idade máxima; leitura velha, 61 s no futuro, sem chuva, chuva como texto, sem falha do solo e umidade fora de 0–100 → não irriga) |
 | RN-024 | Umidade-meta do solo: de 0 a 100 %. Se não estiver configurada, vale 100 % (irriga sempre que o solo estiver abaixo de 100 %). | Agendador; Regras do Firestore (`target_soil_moisture`) | R06, R07 (faixa) |
 | RN-025 | No máximo 50 agendas processadas por minuto; o agendador para com folga antes do tempo-limite da Lambda, sem cortar uma transação pela metade. | Agendador (`MAX_SCHEDULES_PER_TICK`, `SAFE_REMAINING_TIME_MS`) | [`test_regras_agendador.py`](../../cloud/aws/tests/caracterizacao/test_regras_agendador.py) (50 por ciclo com 55 agendas; folga de 2,5 s; ciclo sem tempo não dispara) |
 | RN-026 | Limite de 20 agendas por estação. **Hoje só o site aplica**; o reforço no servidor está planejado. | Site | Lacuna conhecida |
+
+### 2.1 Duração em segundos: casos de borda
+
+Desde o site 5.73.0 (rega manual) e 5.78.0 (agendas) a duração é escolhida em **segundos**: de 10 a 60 s de
+1 em 1 s, e depois de 30 em 30 s até 900 s (15 min). O convidado para em 300 s (5 min). O site só oferece
+esses valores, mas quem decide é o servidor (SendCommand para a rega manual, regras do Firestore para a
+agenda) e, no fim, o firmware, que corta em 900 s.
+
+| Duração pedida | Rega manual (SendCommand, `duration` em s) | Agenda (`duration_s` → `duration_minutes` exigido) |
+|---|---|---|
+| 0 s (LIGAR) | recusada (400) | recusada (`duration_s` abaixo de 10) |
+| 10 s | aceita | aceita, `duration_minutes` = 1 |
+| 59 s | aceita | aceita, `duration_minutes` = 1 |
+| 60 s | aceita | aceita, `duration_minutes` = 1 |
+| 61 s | aceita (o site não oferece; a escala pula de 60 para 90 s) | aceita, `duration_minutes` = 2 |
+| 90 s | aceita | aceita, `duration_minutes` = 2 |
+| 300 s | aceita (titular e convidado) | aceita (titular e convidado), `duration_minutes` = 5 |
+| 301 s | titular: aceita; **convidado: recusada (403, `demo_duration_limit`)** | titular: aceita, `duration_minutes` = 6; **convidado: recusada** (`duration_minutes` acima de 5) |
+| 900 s | aceita | aceita, `duration_minutes` = 15 |
+| 901 s | **recusada (400)**; mesmo se passasse, o firmware corta em 900 s | **recusada** (`duration_s` acima de 900) |
+
+- **Por que dois campos na agenda:** `duration_minutes` mantém funcionando qualquer leitor antigo (agendas
+  criadas antes da 5.78.0 só têm minutos e continuam válidas). O arredondamento **para cima** é de propósito:
+  na dúvida, um leitor antigo rega um pouco a mais, nunca menos do que o titular pediu.
+- **Rega manual:** o pedido leva `duration` em segundos (1 a 900 s no servidor, RN-002; convidado até 300 s,
+  RN-052). O tempo padrão do botão LIGAR fica em `manual_valve_duration_s` (seção 7).
+- **Botão da caixa:** o firmware ainda usa minutos inteiros (`btn_irrig_min`, 1 a 15).
 
 ## 3. Clima e chuva
 
@@ -112,7 +139,8 @@ Só o titular altera, e só estes campos, nestas faixas. Qualquer outro campo é
 |---|---|---|
 | `device_name` | 1 a 60 caracteres | |
 | `target_soil_moisture` | 0 a 100 % | RN-024 |
-| `manual_valve_duration` | 1 a 15 min | duração padrão do botão LIGAR no site |
+| `manual_valve_duration_s` | 10 a 900 s | duração padrão do botão LIGAR no site, em segundos (desde o site 5.73.0; R52–R54) |
+| `manual_valve_duration` | 1 a 15 min | o mesmo padrão em minutos, para leitores antigos: o site grava os dois, com os segundos **arredondados ao minuto mais próximo** e mantidos entre 1 e 15 (ex.: 10 s → 1 min, 90 s → 2 min). Sem `manual_valve_duration_s`, o site usa este campo × 60 |
 | `timezone_offset` | −12 a +14 h | RN-021 |
 | `enable_weather_control` | sim/não | RN-031 |
 | `latitude` / `longitude` | −90…90 / −180…180 | |

@@ -164,7 +164,7 @@ static void liveUnconfTick() {
 void taskNetworkStorage(void* pvParameters) {
   (void)pvParameters;
 #ifdef ESP32
-  esp_task_wdt_add(NULL);
+  wdtAddCurrentTask("net");  // v5.33.2 (FW-WDT-CHK-01): retorno conferido
 #endif
 
   net.setCACert(AWS_CERT_CA);
@@ -249,6 +249,7 @@ void taskNetworkStorage(void* pvParameters) {
         netDisconnectedSinceMs = nowLoopMs;
         lastSoftWifiResetMs = nowLoopMs;
         valveOfflineFailsafeApplied = false;
+        offlineIrrigationNoteCloudLost(nowLoopMs);  // v5.33.2 (FW-OFFLINE-SCHED-03)
       } else {
         uint32_t offlineElapsedMs = nowLoopMs - netDisconnectedSinceMs;
         // v5.30.1 (FW-LOG-2): o 1º aviso só depois de NET_SUPERVISOR_FIRST_LOG_MS (o boot

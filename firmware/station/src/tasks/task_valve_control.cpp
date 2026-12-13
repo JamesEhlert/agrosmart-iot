@@ -27,7 +27,7 @@ extern std::atomic<uint32_t> g_rainInterlocks;
 void taskValveControl(void* pvParameters) {
   (void)pvParameters;
 #ifdef ESP32
-  esp_task_wdt_add(NULL);
+  wdtAddCurrentTask("valve");  // v5.33.2 (FW-WDT-CHK-01): retorno conferido
 #endif
 
   uint32_t lastFastRainSampleMs = 0;
