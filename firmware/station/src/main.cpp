@@ -149,7 +149,8 @@ void setup() {
 
   Serial.begin(115200);
   delay(800);
-  // v5.34.0 (FW-BLACKBOX-02): antes da 1a linha de log (o logger alimenta o anel da memória RTC)
+  // v5.34.0 (FW-BLACKBOX-02): antes da 1a linha de log (o logger alimenta o anel da memória RTC).
+  // v5.34.1 (FW-LOG-ENRESET-01): no ESP32 clássico o botão EN também dá POWERON (zera o anel, como tirar da tomada).
   bbBootInit(esp_reset_reason() == ESP_RST_POWERON);
 
 #ifdef ESP32

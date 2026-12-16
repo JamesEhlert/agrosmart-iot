@@ -6,6 +6,9 @@
  * REVISÃO: 2026-12-12 UTC (v5.33.0 FW-OTA-PROB-01: 24 h de experiência depois do OTA aprovado;
  *          FW-OTA-APPROVE-01: verificador reprovado nunca aprova, erro do bootloader segue pendente)
  * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.6 FW-MEM-3: OTA em boot limpo)
+ * CHANGELOG 2026-12-16 (v5.34.1, FW-OTA-PRES-01):
+ * - Presença "offline" (kind=ota_download) publicada ANTES do disconnect educado que libera a RAM
+ *   para o download: o broker descarta o LWT nesse caso e o site mostrava "Online" o OTA inteiro.
  * CHANGELOG 2026-12-14 (v5.34.0, só log; nenhuma regra do OTA mudou):
  * - FW-LOG-RBINTENT-01: os 5 reinícios daqui passam por restartWithIntent()/restartIntentRecord()
  *   (motivo na memória RTC: ota_clean_boot, ota_memory_reboot, ota_success_reboot, probation_crash,
@@ -771,6 +774,19 @@ void executePendingOtaJobIfAny() {
          static_cast<unsigned>(jobCopy.cleanBoots), static_cast<unsigned>(OTA_CLEAN_BOOT_MAX));
   }
 
+  // v5.34.1 (FW-OTA-PRES-01): o disconnect() abaixo é "educado" (pacote DISCONNECT), e aí o broker
+  // DESCARTA o LWT: sem isto a presença retida ficava "online" durante todo o download (até 12 min +
+  // reinícios) e, se o OTA falhasse sem internet, continuava "online" (TB-46 de 16/12: LIGAR aceito
+  // às 04:37:47Z com a estação fora). Mesma sessão (session_seq) da birth: a nuvem aceita como o
+  // encerramento dela. Depois: sucesso = "ota_reboot" + birth da versão nova; falha = birth normal
+  // quando o MQTT volta. Vale também para o job do reinício limpo se o MQTT chegou a conectar.
+  if (g_mqttConnected && client.connected()) {
+    publishPresenceOffline("ota_download");
+    for (int i = 0; i < 3; i++) {
+      client.loop();
+      vTaskDelay(pdMS_TO_TICKS(40));
+    }
+  }
   LOGD("[OTA][NET] Liberando conexão TLS do MQTT para alocar buffer TLS de download S3...");
   client.disconnect();
   net.stop();

@@ -66,7 +66,7 @@ enum Kind : uint8_t {
   IntendedButCrashed,  // pediu, mas travou antes (pânico/watchdog no meio do dreno)
   UnknownSoftware,     // reset por software sem registro (biblioteca/núcleo)
   Crash,               // pânico ou watchdog sem pedido = travamento
-  Power,               // energia ligada (a RTC não vale)
+  Power,               // energia ligada ou botão EN (no ESP32 clássico o EN dá POWERON_RESET; a RTC não vale)
   Brownout,            // queda de tensão
   External,            // botão EN / reset externo
   Other,
@@ -97,7 +97,7 @@ inline size_t describe(char* out, size_t sz, const char* resetReason, const Inte
     case IntendedButCrashed: n = snprintf(out, sz, "%s (mas travou antes: %s)", in->why, resetReason); break;
     case UnknownSoftware:    n = snprintf(out, sz, "desconhecida (sw_reset sem registro)"); break;
     case Crash:              n = snprintf(out, sz, "nenhuma (travamento)"); break;
-    case Power:              n = snprintf(out, sz, "nenhuma (energia ligada)"); break;
+    case Power:              n = snprintf(out, sz, "nenhuma (energia ligada ou botao EN)"); break;  // v5.34.1 (FW-LOG-ENRESET-01)
     case Brownout:           n = snprintf(out, sz, "nenhuma (queda de tensao)"); break;
     case External:           n = snprintf(out, sz, "nenhuma (reset externo/botao EN)"); break;
     default:                 n = snprintf(out, sz, "nenhuma"); break;

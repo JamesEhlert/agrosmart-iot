@@ -242,7 +242,7 @@ components:
       properties:
         device_id: { type: string }
         state: { type: string, enum: [online, offline] }
-        kind: { type: string, examples: [birth, heartbeat, lwt, ota_reboot], description: "`birth` ao conectar, `heartbeat` a cada 5 min, `lwt` queda da conexão, `ota_reboot` antes de reiniciar para o OTA." }
+        kind: { type: string, examples: [birth, heartbeat, lwt, ota_download, ota_reboot], description: "`birth` ao conectar, `heartbeat` a cada 5 min, `lwt` queda da conexão, `ota_download` ao sair do MQTT para baixar o OTA (fw 5.34.1; a saída educada descarta o LWT), `ota_reboot` antes de reiniciar para a versão nova." }
         fw: { type: string }
         part: { type: string }
         uptime_ms: { type: integer }

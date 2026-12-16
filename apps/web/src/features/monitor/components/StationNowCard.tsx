@@ -2,7 +2,7 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/components/StationNowCard.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
- * VERSÃO: v5.81.3 (WEB-NOW-UNCERT-01: lê o estado do comando do card da irrigação; na dúvida
+ * VERSÃO: v5.82.1 (WEB-STALE-FOCUS-01: recebe `telemetryCheckFailed`); v5.81.3 (WEB-NOW-UNCERT-01: lê o estado do comando do card da irrigação; na dúvida
  *          mostra "não confirmado" e o atalho para a parada); v5.56.0 (compacto: no celular, título + uma linha de chips com "Detalhes" para abrir
  *          os quadros; no computador, os 4 quadros numa linha mais baixa); v5.51.0
  * PROPÓSITO: Cartão "Agora na estação" no topo do Monitor: responde "está tudo bem?"
@@ -29,6 +29,8 @@ interface StationNowCardProps {
   device: DeviceModel;
   telemetry: TelemetryModel | null;
   freshness: TelemetryFreshnessInfo['status'];
+  /** web 5.82.1 (WEB-STALE-FOCUS-01): o site não conseguiu conferir as leituras na nuvem. */
+  telemetryCheckFailed?: boolean;
 }
 
 const LEVEL_STYLE: Record<NowLevel, { box: string; text: string; icon: JSX.Element; label: string }> = {
@@ -52,7 +54,7 @@ const LEVEL_STYLE: Record<NowLevel, { box: string; text: string; icon: JSX.Eleme
   },
 };
 
-export function StationNowCard({ device, telemetry, freshness }: StationNowCardProps) {
+export function StationNowCard({ device, telemetry, freshness, telemetryCheckFailed = false }: StationNowCardProps) {
   const [schedules, setSchedules] = useState<ScheduleModel[] | null>(null);
   const [schedulesError, setSchedulesError] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -112,6 +114,7 @@ export function StationNowCard({ device, telemetry, freshness }: StationNowCardP
     nowMs,
     tzOffset: tz,
     command,
+    telemetryCheckFailed,
   });
   const commandInDoubt = command.uncertain && !command.busyAction;
 

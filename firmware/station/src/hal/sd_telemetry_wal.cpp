@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/hal/sd_telemetry_wal.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Organização e robustez do cartão SD (v5.28.0)
- * REVISÃO: 2026-12-12 UTC (v5.33.0 FW-SD-SKIP-01: falha no meio da linha = erro de leitura; linha inválida
+ * REVISÃO: 2026-12-16 UTC (v5.34.1 FW-LOG-FLUSH-01: "[SD][FLUSH] fim" em INF só com falha, erro de leitura
+ *          ou fila drenando; a rodada normal vai em DBG)
+ * REVISÃO ANTERIOR: 2026-12-12 UTC (v5.33.0 FW-SD-SKIP-01: falha no meio da linha = erro de leitura; linha inválida
  *          é relida antes do descarte)
  * REVISÃO ANTERIOR: 2026-12-06 UTC
  * PROPÓSITO: Implementação da fila persistente WAL no MicroSD (/queue) protegida por
@@ -64,6 +66,7 @@
  */
 #include "hal/sd_telemetry_wal.h"
 #include "config/board_pins.h"
+#include "core/log_gate.h"
 #include "core/sd_layout.h"
 #include "core/sd_space.h"
 #include "core/time_math.h"
@@ -1236,10 +1239,19 @@ bool pendingFlushTick(bool force) {
   }
 
   uint32_t unsentAfter = sdQueueUnsentBytes();
-  LOGI("[SD][FLUSH] fim: sent=%lu skipped=%lu fail=%lu readErr=%d pendingBytes=%lu unconf=%lu took=%lums",
-       static_cast<unsigned long>(sent), static_cast<unsigned long>(skipped), static_cast<unsigned long>(failures),
-       readError ? 1 : 0, static_cast<unsigned long>(unsentAfter),
-       static_cast<unsigned long>(g_telInflightLines.load()), static_cast<unsigned long>(msNow() - start));
+  // v5.34.1 (FW-LOG-FLUSH-01): INF só quando conta algo (falha, erro de leitura ou fila drenando);
+  // a rodada normal vai em DBG (LOG_LEVEL=3 na bancada). Mesmo texto nos dois níveis.
+  if (loggate::flushEndIsInfo(failures, readError, unsentAfter)) {
+    LOGI("[SD][FLUSH] fim: sent=%lu skipped=%lu fail=%lu readErr=%d pendingBytes=%lu unconf=%lu took=%lums",
+         static_cast<unsigned long>(sent), static_cast<unsigned long>(skipped), static_cast<unsigned long>(failures),
+         readError ? 1 : 0, static_cast<unsigned long>(unsentAfter),
+         static_cast<unsigned long>(g_telInflightLines.load()), static_cast<unsigned long>(msNow() - start));
+  } else {
+    LOGD("[SD][FLUSH] fim: sent=%lu skipped=%lu fail=%lu readErr=%d pendingBytes=%lu unconf=%lu took=%lums",
+         static_cast<unsigned long>(sent), static_cast<unsigned long>(skipped), static_cast<unsigned long>(failures),
+         readError ? 1 : 0, static_cast<unsigned long>(unsentAfter),
+         static_cast<unsigned long>(g_telInflightLines.load()), static_cast<unsigned long>(msNow() - start));
+  }
 
   return (sent > 0 && failures == 0 && !readError && unsentAfter == 0);
 }

@@ -44,10 +44,14 @@ export function buildStore(now = Date.now()): Record<string, Data> {
   return s;
 }
 
-/** Leituras da estação (GET /telemetry) com a válvula no estado pedido. */
-export function telemetry(url: string, valveOpen: boolean, seq: number) {
+/**
+ * Leituras da estação (GET /telemetry) com a válvula no estado pedido.
+ * web 5.82.1 (WEB-STALE-FOCUS-01): `nowS` opcional = "agora" da estação (o teste que adianta o
+ * relógio do navegador também adianta o da estação de mentira).
+ */
+export function telemetry(url: string, valveOpen: boolean, seq: number, nowS?: number) {
   const u = new URL(url);
-  const end = Number(u.searchParams.get('end_time')) || Math.floor(Date.now() / 1000);
+  const end = Number(u.searchParams.get('end_time')) || nowS || Math.floor(Date.now() / 1000);
   const start = Number(u.searchParams.get('start_time')) || end - 86_400;
   const n = Math.min(Number(u.searchParams.get('limit') || 50), 100);
   const step = Math.max(60, Math.floor((end - start) / n));

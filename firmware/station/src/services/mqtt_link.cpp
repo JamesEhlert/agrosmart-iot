@@ -3,7 +3,9 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/mqtt_link.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-08 UTC (v5.30.4 FW-BTN-2: ACK do display com `taps`, `taps_span_s` e
+ * REVISÃO: 2026-12-16 UTC (v5.34.1 FW-OTA-PRES-01: publishPresenceOffline(kind), usada antes do
+ *          disconnect educado do OTA; publishPresenceOtaRebooting passa a usá-la)
+ * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.4 FW-BTN-2: ACK do display com `taps`, `taps_span_s` e
  *          `taps_ignored` quando o registro traz o resumo da rajada; demais ACKs inalterados)
  * REVISÃO ANTERIOR: 2026-12-07 UTC (v5.29.1: FW-14b, log do TLS sem o falso "PADLOCK")
  * PROPÓSITO: Implementação do transporte MQTT mTLS, presença com session_seq e
@@ -128,12 +130,19 @@ bool publishPresenceOnline(const char* kindLabel) {
   return ok;
 }
 
-void publishPresenceOtaRebooting() {
+bool publishPresenceOffline(const char* kindLabel) {
   static char payload[320];
   uint32_t len = 0;
   uint32_t curSess = g_mqttSessionSeq.load();
-  if (!buildPresenceJson("offline", "ota_reboot", curSess, payload, sizeof(payload), len)) return;
-  mqttPublish(g_topicPresence, reinterpret_cast<const uint8_t*>(payload), len, PRESENCE_RETAIN);
+  if (!buildPresenceJson("offline", kindLabel, curSess, payload, sizeof(payload), len)) return false;
+  bool ok = mqttPublish(g_topicPresence, reinterpret_cast<const uint8_t*>(payload), len, PRESENCE_RETAIN);
+  LOGI("[PRESENCE] Published OFFLINE (kind=%s | session_seq=%lu) ok=%d",
+       kindLabel ? kindLabel : "evt", static_cast<unsigned long>(curSess), static_cast<int>(ok));
+  return ok;
+}
+
+void publishPresenceOtaRebooting() {
+  publishPresenceOffline("ota_reboot");
 }
 
 bool publishCommandAckDirect(const char* commandId, const char* status, const char* action,

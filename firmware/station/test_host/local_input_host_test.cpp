@@ -136,7 +136,10 @@ static void testLocalIds() {
   CHECK(agrolocal::makeEventId(id, sizeof(id), "0123456789ABCDEF", 7, "on") && strcmp(id, "loc-0123456789ABCDEF-7-on") == 0);
   CHECK(agrolocal::makeEventId(id, sizeof(id), "0123456789ABCDEF", 4294967295u, "disp") && strlen(id) < 48);
   char tiny[8];
-  CHECK(!agrolocal::makeEventId(tiny, sizeof(tiny), "0123456789ABCDEF", 1, "on"));
+  // v5.34.1 (FW-BUILD-GCC15-01): tamanho "volatile" para o compilador não ver a truncagem (proposital aqui)
+  // em tempo de compilação; alguns GCC 15 com -O1 transformam isso em erro de -Werror=format-truncation.
+  volatile size_t tinySz = sizeof(tiny);
+  CHECK(!agrolocal::makeEventId(tiny, tinySz, "0123456789ABCDEF", 1, "on"));
   CHECK(agrolocal::isLocalPrefix("loc-x") && agrolocal::isLocalPrefix("LOC-x") && !agrolocal::isLocalPrefix("cmd-loc-"));
   CHECK(!agrolocal::isLocalPrefix("lo") && !agrolocal::isLocalPrefix(nullptr));
   CHECK(agrolocal::parseDisplayMode("on") == agrolocal::ModeOn);

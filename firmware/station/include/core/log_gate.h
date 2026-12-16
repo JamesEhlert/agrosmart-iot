@@ -3,7 +3,8 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/log_gate.h
- * REVISÃO: 2026-12-08 UTC (v5.30.5, FW-LOG-3)
+ * REVISÃO: 2026-12-16 UTC (v5.34.1, FW-LOG-FLUSH-01: flushEndIsInfo)
+ * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.5, FW-LOG-3)
  * PROPÓSITO: Regras puras (sem Arduino, testadas no PC) para o log de quedas longas de rede.
  *
  *   O que se viu em 08/12 01:09–01:22Z (roteador desligado ~12 min, 5.30.4): 24 linhas
@@ -63,6 +64,14 @@ inline uint32_t reset(Gate& g) {
 inline uint32_t supervisorEveryMs(uint32_t offlineMs, uint32_t fastEveryMs, uint32_t fastWindowMs,
                                   uint32_t slowEveryMs) {
   return offlineMs < fastWindowMs ? fastEveryMs : slowEveryMs;
+}
+
+// v5.34.1 (FW-LOG-FLUSH-01): a linha "[SD][FLUSH] fim" só vai em INF quando conta algo: falha de
+// envio, erro de leitura do cartão ou fila ainda com bytes a enviar (atraso drenando depois de uma
+// queda). A rodada normal (1 leitura enviada, fila zerada) e a vazia vão em DBG. No TB-45 de 16/12
+// essa linha era 429 das ~500 linhas de 1 h parada (uma a cada 15 s, mesmo com sent=0).
+inline bool flushEndIsInfo(uint32_t failures, bool readError, uint32_t pendingBytes) {
+  return failures > 0 || readError || pendingBytes > 0;
 }
 
 }  // namespace loggate

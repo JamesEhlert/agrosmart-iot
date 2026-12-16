@@ -91,9 +91,14 @@ inline size_t formatUtcMs(char* out, size_t sz, bool valid, uint64_t utcMs) {
   const uint32_t sod = static_cast<uint32_t>(secs % 86400ULL);
   int y = 0, m = 0, d = 0;
   civilFromDays(days, y, m, d);
-  int n = snprintf(out, sz, "%04d-%02d-%02dT%02u:%02u:%02u.%03uZ", y, m, d,
-                   static_cast<unsigned>(sod / 3600U), static_cast<unsigned>((sod / 60U) % 60U),
-                   static_cast<unsigned>(sod % 60U), ms);
+  // v5.34.1 (FW-BUILD-GCC15-01): cada campo vai limitado ao número de dígitos do formato (o ano já é
+  // 2020..2037 pelo plausibleUtcMs). Sem isso o GCC 15 com -O1 não prova que cabe em 24 caracteres e o
+  // -Werror=format-truncation quebra o teste com ASan do público. A saída é a mesma.
+  const unsigned uy = static_cast<unsigned>(y) % 10000U, um = static_cast<unsigned>(m) % 100U,
+                 ud = static_cast<unsigned>(d) % 100U;
+  int n = snprintf(out, sz, "%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", uy, um, ud,
+                   static_cast<unsigned>(sod / 3600U) % 100U, static_cast<unsigned>((sod / 60U) % 60U),
+                   static_cast<unsigned>(sod % 60U), ms % 1000U);
   return n < 0 ? 0 : (static_cast<size_t>(n) < sz ? static_cast<size_t>(n) : sz - 1);
 }
 

@@ -201,10 +201,10 @@ static void housekeepLocked(int32_t today) {
     const bool overCap = bbpolicy::overTotalCap(total, BB_TOTAL_CAP_BYTES) && days[i].day != today &&
                          i < n - 1;  // nunca o mais novo
     if (!old && !overCap) continue;
-    char path[24];
+    char path[32];
     int y = 0, m = 0, dd = 0;
     logfmt::civilFromDays(days[i].day, y, m, dd);
-    snprintf(path, sizeof(path), "%s/%04d%02d%02d.txt", bbpolicy::FOLDER, y, m, dd);
+    bbpolicy::dayFilePath(path, sizeof(path), y, m, dd);  // v5.34.1 (FW-BUILD-GCC15-01)
     if (SD.remove(path)) {
       removed++;
       total -= days[i].size;

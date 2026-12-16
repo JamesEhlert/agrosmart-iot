@@ -44,6 +44,14 @@ inline int32_t daysFromCivil(int y, int m, int d) {
 
 inline bool plausible(int y, int m, int d) { return y >= 2020 && y <= 2037 && m >= 1 && m <= 12 && d >= 1 && d <= 31; }
 
+// Caminho do arquivo do dia ("/bb/AAAAMMDD.txt", 16 caracteres). v5.34.1 (FW-BUILD-GCC15-01): campos
+// limitados aos dígitos do formato para o GCC 15 provar que cabe (-Werror=format-truncation no ASan).
+static constexpr size_t DAY_PATH_LEN = 16;
+inline void dayFilePath(char* out, size_t sz, int y, int m, int d) {
+  snprintf(out, sz, "%s/%04u%02u%02u.txt", FOLDER, static_cast<unsigned>(y) % 10000U,
+           static_cast<unsigned>(m) % 100U, static_cast<unsigned>(d) % 100U);
+}
+
 // A linha começa com "AAAA-MM-DDT"? Devolve o caminho do arquivo do dia; senão o sem_hora.
 // Devolve true quando achou data.
 inline bool fileForLine(const char* line, size_t n, char* out, size_t sz, int32_t* dayOut = nullptr) {
@@ -51,7 +59,7 @@ inline bool fileForLine(const char* line, size_t n, char* out, size_t sz, int32_
       dig(line[5]) && dig(line[6]) && line[7] == '-' && dig(line[8]) && dig(line[9]) && line[10] == 'T') {
     const int y = num(line, 4), m = num(line + 5, 2), d = num(line + 8, 2);
     if (plausible(y, m, d)) {
-      snprintf(out, sz, "%s/%04d%02d%02d.txt", FOLDER, y, m, d);
+      dayFilePath(out, sz, y, m, d);
       if (dayOut) *dayOut = daysFromCivil(y, m, d);
       return true;
     }

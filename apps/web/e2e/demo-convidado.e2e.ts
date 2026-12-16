@@ -29,6 +29,10 @@ interface Station {
   commandReply: (body: Sent) => { status: number; body: Record<string, unknown> };
   /** web 5.81.3: a leitura da AWS não muda (só o documento do comando pode confirmar). */
   telemetryFrozen: boolean;
+  /** web 5.82.1 (WEB-STALE-FOCUS-01): relógio da estação de mentira (s) e atraso da resposta da API (ms). */
+  stationNowS: () => number;
+  telemetryDelayMs: number;
+  telemetryGets: number;
 }
 
 const json = (status: number, body: unknown) => ({
@@ -47,6 +51,9 @@ async function setup(context: BrowserContext, role: Role): Promise<Station> {
     external: [],
     commandReply: (b) => ({ status: 200, body: { ok: true, command_id: b.command_id, message: 'Comando enviado.' } }),
     telemetryFrozen: false,
+    stationNowS: () => Math.floor(Date.now() / 1000),
+    telemetryDelayMs: 0,
+    telemetryGets: 0,
   };
 
   await context.addInitScript(
@@ -78,7 +85,10 @@ async function setup(context: BrowserContext, role: Role): Promise<Station> {
     const url = new URL(req.url());
     if (req.method() === 'OPTIONS') return route.fulfill(json(204, {}));
     if (url.pathname.endsWith('/telemetry')) {
-      return route.fulfill(json(200, st.telemetryFrozen ? telemetry(req.url(), false, 1000) : telemetry(req.url(), st.valveOpen, st.seq)));
+      st.telemetryGets += 1;
+      const nowS = st.stationNowS();
+      if (st.telemetryDelayMs > 0) await new Promise((r) => setTimeout(r, st.telemetryDelayMs));
+      return route.fulfill(json(200, st.telemetryFrozen ? telemetry(req.url(), false, 1000, nowS) : telemetry(req.url(), st.valveOpen, st.seq, nowS)));
     }
     if (url.pathname.endsWith('/demo/claim')) {
       st.claims += 1;
@@ -234,6 +244,96 @@ test('WEB-NOW-UNCERT-01: sem resposta da estação, o topo do Monitor fica em d�
   await expect(page.getByTestId('station-now-stop-link')).toHaveCount(0);
 
   expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+/** web 5.82.1 (WEB-STALE-FOCUS-01): simula a aba indo para o segundo plano e voltando. */
+async function setTabHidden(page: Page, hidden: boolean) {
+  await page.evaluate((h) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+    // como o navegador: o evento sobe do document até a window (é lá que o TanStack escuta)
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+  }, hidden);
+}
+
+/** Anota todo título que o topo "Agora na estação" e o selo da coleta mostrarem (mesmo por um instante). */
+async function recordTopTexts(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __seenTop: string[] };
+    w.__seenTop = [];
+    const grab = () => {
+      const t = document.querySelector('[data-testid="station-now-card"] h2, [data-testid="station-now-card"] #station-now-title');
+      const badge = document.querySelector('[data-testid="telemetry-freshness-badge"]');
+      const line = `${t?.textContent ?? ''} | ${badge?.textContent ?? ''}`;
+      if (w.__seenTop.at(-1) !== line) w.__seenTop.push(line);
+    };
+    grab();
+    new MutationObserver(grab).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+}
+
+const BAD_TOP = /Sem leituras recentes|Leitura atrasada|Amostra antiga|Na janela/;
+
+test('WEB-STALE-FOCUS-01: voltar à aba depois de 10 min não mostra "sem leitura recente" com a estação no ar', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  const st = await setup(context, 'owner');
+  let skewS = 0; // o relógio da estação de mentira anda junto com o do navegador
+  st.stationNowS = () => Math.floor(Date.now() / 1000) + skewS;
+  await page.clock.install();
+  await page.goto('/monitor');
+  await skipTour(page);
+  const top = page.getByTestId('station-now-card');
+  await expect(top).toContainText('Tudo certo');
+  await recordTopTexts(page);
+
+  // A pessoa vai para outro aplicativo por 10 min; a estação continua mandando leituras.
+  await setTabHidden(page, true);
+  skewS += 600;
+  await page.clock.fastForward('10:00');
+  // Enquanto isso o Firestore avisa algo da estação (presença), e a tela redesenha com o cache antigo.
+  await page.evaluate((dev) => {
+    const e2e = (window as unknown as { __E2E__: { write: (p: string, d: unknown, m?: boolean) => void } }).__E2E__;
+    e2e.write(`devices/${dev}`, { connection: { online: true, updated_at: { __ts: new Date().toISOString() } } }, true);
+  }, DEVICE);
+  // Celular com rede lenta: a leitura nova demora 1,5 s para chegar.
+  st.telemetryDelayMs = 1_500;
+  const getsBefore = st.telemetryGets;
+
+  const back = Date.now();
+  await setTabHidden(page, false);
+  await expect.poll(() => st.telemetryGets, { timeout: 40_000 }).toBeGreaterThan(getsBefore);
+  const waitedMs = Date.now() - back;
+  await expect(top).toContainText('Tudo certo', { timeout: 10_000 });
+  // Em nenhum instante o topo disse que a leitura era antiga...
+  const seen = await page.evaluate(() => (window as unknown as { __seenTop: string[] }).__seenTop);
+  expect(seen.filter((l) => BAD_TOP.test(l)), `textos vistos: ${seen.join(' || ')}`).toEqual([]);
+  // ...e a leitura foi conferida logo ao voltar (sem esperar a próxima rodada de 30 s).
+  expect(waitedMs, 'conferência ao voltar para a aba').toBeLessThan(5_000);
+  expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-STALE-FOCUS-01: se a estação parou enquanto a aba estava fora, o alerta aparece ao voltar', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  const st = await setup(context, 'owner');
+  let skewS = 0;
+  let stoppedAtS: number | null = null; // a estação para de mandar leituras
+  st.stationNowS = () => stoppedAtS ?? Math.floor(Date.now() / 1000) + skewS;
+  await page.clock.install();
+  await page.goto('/monitor');
+  await skipTour(page);
+  const top = page.getByTestId('station-now-card');
+  await expect(top).toContainText('Tudo certo');
+
+  await setTabHidden(page, true);
+  stoppedAtS = Math.floor(Date.now() / 1000) + skewS;
+  skewS += 600;
+  await page.clock.fastForward('10:00');
+  await setTabHidden(page, false);
+  // A conferência ao voltar traz a mesma leitura de 10 min atrás: aí sim é problema.
+  await expect(top).toContainText('Sem leituras recentes', { timeout: 10_000 });
+  await expect(page.getByTestId('telemetry-freshness-badge').first()).toContainText('Amostra antiga');
   expect(st.external).toEqual([]);
 });
 

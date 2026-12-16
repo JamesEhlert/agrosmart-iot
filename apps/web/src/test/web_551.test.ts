@@ -74,7 +74,11 @@ describe('WEB-551 Agora na estação', () => {
 
   it('WEB-551-05 o Monitor mostra o cartão logo após o cabeçalho, com o frescor real', () => {
     const page = src('pages/MonitorPage.tsx');
-    expect(page).toContain('<StationNowCard device={selectedDevice} telemetry={telemetry ?? null} freshness={freshness.status} />');
+    // web 5.82.1 (WEB-STALE-FOCUS-01): o frescor vem medido até a última conferência, e o topo sabe
+    // quando o site não conseguiu conferir.
+    expect(page).toMatch(
+      /<StationNowCard\s+device=\{selectedDevice\}\s+telemetry=\{telemetry \?\? null\}\s+freshness=\{freshness\.status\}\s+telemetryCheckFailed=\{telemetryCheckFailed\}\s*\/>/,
+    );
     expect(page.indexOf('<StationNowCard')).toBeLessThan(page.indexOf('<WeatherSummaryBanner'));
     const card = src('features/monitor/components/StationNowCard.tsx');
     expect(card).toContain('subscribeToDeviceSchedules(');

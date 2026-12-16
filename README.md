@@ -18,8 +18,8 @@
 > Academic and portfolio project (started as my Systems Analysis and Development capstone). Not affiliated with the company Agrosmart.
 
 ## In 60 seconds
-A **working** irrigation system, not a mock-up: an ESP32 station in a real garden, AWS IoT and serverless
-functions, Firebase and a React dashboard. You can operate the real valve with a temporary guest pass.
+A **working** irrigation system, not a mock-up: an ESP32 station switching a real valve (running on the bench,
+being installed in a garden), AWS IoT and serverless functions, Firebase and a React dashboard. You can operate the real valve with a temporary guest pass.
 It is built like production software: each claim below points to a test, a measurement or a decision.
 
 ![Animation: how a command travels from the click to the valve and back as a confirmation](docs/images/command-flow.en.gif)
@@ -105,7 +105,7 @@ flowchart LR
 | Access control | Device ownership checked on the server for every route (no IDOR); per-user and per-station rate limits; 60 Firestore rules tests in the emulator; guest passes expire and can be revoked |
 | Device identity | One X.509 certificate per station, MQTT over mutual TLS, per-thing topics and policies |
 | Sensor health | Per-channel fault detection: humidity frozen while temperature moves, and the two independent thermometers (AHT20 vs BMP280) drifting apart |
-| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 670 unit tests plus end-to-end tests in a real browser |
+| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 694 unit tests (web 5.82.1) plus end-to-end tests in a real browser |
 
 ## Measured results
 | Metric | Value |

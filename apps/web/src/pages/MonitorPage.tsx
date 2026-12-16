@@ -8,6 +8,9 @@
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
+ * - v5.82.1: (WEB-STALE-FOCUS-01) a idade da leitura é medida até onde há prova (última resposta da
+ *            API + uma rodada): voltar para a aba depois de minutos não mostra mais "Sem leituras
+ *            recentes" com a estação no ar; a leitura é conferida na hora ao voltar.
  * - v5.73.0: (UX-08) o clique num card de sensor abre o gráfico rápido das últimas 24 h
  *            (janela carregada sob demanda: o ECharts só baixa quando alguém abre).
  * - v5.72.0: (UX-07) cabeçalho sem jargão ("Online"); tela sem dados e erro da API sem nomes
@@ -44,6 +47,11 @@ import {
   formatWithDeviceTimezone,
 } from '../shared/lib/formatters';
 import { Button, PageHeader } from '../shared/ui';
+import {
+  isTelemetryCheckOverdue,
+  LATEST_TELEMETRY_POLL_MS,
+  telemetryEvidenceNowMs,
+} from '../features/telemetry/model/telemetryEvidence';
 
 // v5.73.0 (UX-08): fora do pacote inicial (traz o ECharts).
 const SensorQuickChartDialog = lazy(() => import('../features/telemetry/components/SensorQuickChartDialog'));
@@ -59,6 +67,7 @@ export function MonitorPage() {
     isFetching,
     isError,
     refetch,
+    dataUpdatedAt,
   } = useLatestTelemetry(selectedDevice?.id ?? null);
   // v5.67.0 (SENS-01): mesma chave de cache do sininho (uma consulta serve aos dois).
   const pressureTrend = usePressureTrend(selectedDevice?.id ?? null, telemetry);
@@ -81,10 +90,16 @@ export function MonitorPage() {
   const tzOffset = selectedDevice.settings.timezoneOffset;
   const effectiveIntervalMs =
     telemetry?.teleIntMs ?? selectedDevice.settings.telemetryIntervalMs ?? 30000;
+  // web 5.82.1 (WEB-STALE-FOCUS-01): a idade só cresce enquanto o site continua perguntando. Com a
+  // aba em segundo plano a consulta para; ao voltar, a tela mostra o último estado conferido até a
+  // conferência nova chegar (antes media a cópia parada com o relógio de agora: vermelho falso).
+  const nowMs = Date.now();
   const freshness = classifyTelemetryFreshness(
     telemetry?.timestamp,
     effectiveIntervalMs,
+    telemetryEvidenceNowMs(nowMs, dataUpdatedAt, LATEST_TELEMETRY_POLL_MS),
   );
+  const telemetryCheckFailed = isError && isTelemetryCheckOverdue(nowMs, dataUpdatedAt, LATEST_TELEMETRY_POLL_MS);
 
   const freshnessBadgeClass =
     freshness.status === 'fresh'
@@ -121,7 +136,7 @@ export function MonitorPage() {
                   <Clock className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
                   Coleta {formatWithDeviceTimezone(telemetry.timestamp, tzOffset)}
                 </span>
-                <span className={`inline-flex items-center h-10 px-3 rounded-xl border text-xs font-extrabold ${freshnessBadgeClass}`}>
+                <span data-testid="telemetry-freshness-badge" className={`inline-flex items-center h-10 px-3 rounded-xl border text-xs font-extrabold ${freshnessBadgeClass}`}>
                   {freshness.badgeText}
                 </span>
               </>
@@ -142,7 +157,12 @@ export function MonitorPage() {
       {/* v5.51.0: resumo "está tudo bem?" antes dos detalhes */}
       {/* v5.57.0: âncora dos links do sininho (estação offline) */}
       <div id="agora-na-estacao" className="scroll-mt-40">
-        <StationNowCard device={selectedDevice} telemetry={telemetry ?? null} freshness={freshness.status} />
+        <StationNowCard
+          device={selectedDevice}
+          telemetry={telemetry ?? null}
+          freshness={freshness.status}
+          telemetryCheckFailed={telemetryCheckFailed}
+        />
       </div>
 
       {/* Aviso explícito caso a API AWS retorne erro */}

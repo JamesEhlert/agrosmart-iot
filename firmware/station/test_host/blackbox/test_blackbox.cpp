@@ -200,7 +200,7 @@ static void testIntencaoDeReinicio() {
   restartIntentRecord("mem_frag");
   bbBootInit(true);
   bbLogBootSummary("poweron");
-  CHECK(g_serial.back().find("intencao=nenhuma (energia ligada)") != std::string::npos);
+  CHECK(g_serial.back().find("intencao=nenhuma (energia ligada ou botao EN)") != std::string::npos);
   CHECK(g_serial.back().find("memoria RTC zerada, 0 linha(s)") != std::string::npos);
 }
 

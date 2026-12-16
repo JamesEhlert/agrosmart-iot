@@ -2,7 +2,8 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/model/stationNow.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.81.3 (WEB-NOW-UNCERT-01: com o comando a caminho ou sem confirmação, o topo diz isso
+ * VERSÃO: v5.82.1 (WEB-STALE-FOCUS-01: sem conseguir conferir as leituras, o topo diz isso e não
+ *         culpa a estação); v5.81.3 (WEB-NOW-UNCERT-01: com o comando a caminho ou sem confirmação, o topo diz isso
  *         e nunca "Tudo certo"/"Fechada"); v5.53.0 (porcentagem sem espaço, como o resto do Monitor); v5.52.0 (frase do solo
  *         coerente com "nenhuma rotina ativa")
  * PROPÓSITO: Regras puras do cartão "Agora na estação" (Monitor): responde "está tudo
@@ -39,6 +40,12 @@ export interface StationNowInput {
    * (`valveCommandStatus.ts`). Sem o campo, como antes.
    */
   command?: { busyAction: 'on' | 'off' | null; uncertain: boolean };
+  /**
+   * web 5.82.1 (WEB-STALE-FOCUS-01): o site não consegue perguntar as leituras à nuvem (a consulta
+   * falhou e a cópia local passou do prazo de uma rodada). Aí a idade da leitura não prova nada
+   * sobre a estação. Sem o campo, como antes.
+   */
+  telemetryCheckFailed?: boolean;
 }
 
 export interface NowTile {
@@ -152,6 +159,13 @@ export function assessStationNow(i: StationNowInput): StationNowView {
       busy === 'on'
         ? 'Pedido de rega enviado; ainda sem a confirmação da estação.'
         : 'Pedido de parada enviado; ainda sem a confirmação da estação.',
+    );
+  }
+  if (i.telemetryCheckFailed) {
+    return out(
+      'attention',
+      'Não deu para conferir as leituras',
+      'O site não conseguiu falar com a nuvem agora. Confira a internet deste aparelho; mostrando o último estado conferido.',
     );
   }
   if (i.freshness === 'stale') {

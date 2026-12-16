@@ -20,7 +20,36 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
-## [web 5.82.0] — Unreleased
+## [web 5.82.1] — 2026-12-16
+
+### Fixed
+- **No false "no recent readings" alert when coming back to the tab.** After using another tab or app for a few
+  minutes, the dashboard's top card briefly turned red ("no recent readings", "old sample") although the station never
+  stopped. While a tab is hidden the 30 s polling pauses, but the card measured the age of the cached reading against
+  the current clock. The age of a reading now only grows while the app keeps asking the cloud (up to the last API
+  answer plus one polling round), and the latest reading is fetched again as soon as the tab is visible. A real outage
+  still shows up right away, because every answer (even with the same old reading) renews the evidence; if it is the
+  app that cannot reach the cloud, the card says so instead of blaming the station. Covered by unit tests and two
+  end-to-end scenarios with a fake clock and a hidden tab (desktop and mobile).
+
+## [fw 5.34.1] — 2026-12-16
+
+### Fixed
+- **The dashboard no longer shows the station online during a firmware download.** To free memory for the download the
+  station leaves MQTT with a clean DISCONNECT, which makes the broker discard the last will; the retained presence stayed
+  "online" for the whole download (up to 12 minutes plus restarts) and, if the update failed without internet, after it.
+  The station now publishes an `offline` presence with `kind=ota_download` right before leaving. A host check fails the
+  build if a new disconnect in the OTA code has no offline presence before it.
+- **Offline detected in about 45 s instead of 90 s.** The MQTT keep-alive goes from 60 s to 30 s; the broker declares a
+  silent client gone after 1.5 × keep-alive. 30 s is the lowest value AWS IoT Core accepts and pings at that rate are not
+  billed. The delayed telemetry confirmation window follows it (75 s).
+- **Quieter serial monitor.** The end-of-round line of the SD queue is info only when something happened (a failed
+  publish, a read error or a backlog still draining); an idle hour drops from about 270 to about 13 lines.
+- **Boot text after the EN button.** On the classic ESP32 the EN button reports a power-on reset, so the restart intent
+  now reads "power on or EN button".
+- **Host tests build with GCC 15.** Date and file-name formatting bound each field to its width, so
+  `-Werror=format-truncation` no longer fires under the sanitizer job.
+## [web 5.82.0] — 2026-12-16
 
 ### Fixed
 - **Late confirmations survive a page reload.** When the station does not answer within 20 s but the server accepted
@@ -91,7 +120,7 @@ the self-test). Valve, schedules, telemetry and cloud behaviour are unchanged.
   formatter and the black box file name; values are bounded at run time, the fix makes the bounds visible to the
   compiler.
 
-## [sup 1.0.0] — Unreleased
+## [sup 1.0.0] — 2026-12-16 (source published with fw-v5.34.0; not flashed yet)
 
 ### Added
 - **External supervisor (ESP32-C3 SuperMini), firmware 1.0.0, not flashed yet.** A second, radio-less
@@ -106,25 +135,7 @@ the self-test). Valve, schedules, telemetry and cloud behaviour are unchanged.
   notice, battery end, 32-bit timer wrap), and a source guard with a self-test rejects any radio code or any
   other use of the EN pin. CI: a new host-test job in `firmware.yml`.
 
-
-### Added
-- **Black box on the SD card.** Warnings, errors and milestones are written to one file per UTC day (`/bb/YYYYMMDD.txt`),
-  kept for 7 days, capped at 1 MB per day and 8 MB in total. The queue is a 2 KB ring in RTC memory with a CRC, so
-  the last lines before a panic, watchdog or software restart are written on the next boot. The network task (owner
-  of the card) writes in batches every 5 s, never during OTA, with low heap or with the card busy; dropped lines are
-  counted in telemetry (`bb_drop`, `bb_cap`, `bb_err`).
-- **Restart intent.** Every software restart records its reason in RTC memory; the boot line shows
-  `reset=... intencao=...` and how long the previous boot lasted.
-
-### Changed
-- **Serial log format.** Every line carries the board's UTC time, uptime, level and task. Levels are now separate
-  (0 ERR, 1 +WRN, 2 +INF and milestones, 3 +DBG) with a new `MRK` milestone level.
-- **Masking.** A central filter replaces URLs, `X-Amz-` parameters, cloud host names, IPv4 addresses and long base64
-  strings with `<mascarado>` before the serial port and the card; the local IP is no longer printed.
-- **Network diagnostics.** Wi-Fi drops include the radio reason code, RSSI and channel; an MQTT session drop is
-  logged immediately with its duration, and reconnections say how long the link was down.
-
-## [repo 1.16.7] — Unreleased
+## [repo 1.16.7] — 2026-12-16 (published with fw-v5.34.0, no tag of its own)
 
 ### Changed
 - **Power and backup design, revision 1.7: shopping list cut to the essentials.** The reference installation now buys
@@ -135,7 +146,7 @@ the self-test). Valve, schedules, telemetry and cloud behaviour are unchanged.
   or the protections. The diagram (`energia-reserva.svg`) is regenerated from `energia.json` 1.7, and bench step 1 is
   split into a no-load check and a 1 A check that uses the battery charger itself as the load.
 
-## [repo 1.16.6] — Unreleased
+## [repo 1.16.6] — 2026-12-16 (published with fw-v5.34.0, no tag of its own)
 
 ### Added
 - **README for the web app** (`apps/web/README.md`): how to run and test it, the `VITE_` variables (all public, never a
@@ -151,7 +162,7 @@ the self-test). Valve, schedules, telemetry and cloud behaviour are unchanged.
   postponed on purpose; see section 9 of the function guide).
 - A stale comment in `playwright.config.ts` pointed to a workflow that only exists in the source repository.
 
-## [repo 1.16.4] — Unreleased
+## [repo 1.16.4] — 2026-12-16 (published with fw-v5.34.0, no tag of its own)
 
 ### Added
 - **Five new architecture decision records.** ADR 0012 (stay on Arduino core 2.0.17 for the field, with the bench
@@ -165,7 +176,7 @@ the self-test). Valve, schedules, telemetry and cloud behaviour are unchanged.
 - **Firmware CI checks the embedded version for real.** The build job now fails when `FW_VERSION` cannot be read from
   `platformio.ini`; before, an empty value made the "version is in the image" check always pass.
 
-## [repo 1.16.3] — Unreleased
+## [repo 1.16.3] — 2026-12-16 (published with fw-v5.34.0, no tag of its own)
 
 ### Added
 - **Alert for handled failures (OBS-WARN-01).** Some failures are handled inside a function, which then ends with
@@ -188,7 +199,7 @@ the self-test). Valve, schedules, telemetry and cloud behaviour are unchanged.
 - **Hardware README.** The solid-state relay is no longer listed as an alternative for this valve: its datasheet
   minimum load (0.1 A) is above the valve current (about 0.03 A).
 
-## [fw 5.33.3, ack 5.37.0, cmd 5.46.1] — Unreleased
+## [fw 5.33.3, ack 5.37.0, cmd 5.46.1] — 2026-12-16 (fw 5.33.3 ran on the bench station and was superseded by 5.34.0 before publication, so it has no tag)
 
 Findings from the 2026-12-13 bench test (five router drops during one OTA download).
 

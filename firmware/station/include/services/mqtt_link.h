@@ -27,6 +27,9 @@ void        logTlsLastError();
 bool        mqttPublish(const char* topic, const uint8_t* payload, uint32_t len, bool retained = false);
 bool        publishPresenceOnline(const char* kindLabel = "birth");
 void        publishPresenceOtaRebooting();
+// v5.34.1 (FW-OTA-PRES-01): presença "offline" (retida) com o motivo em `kind`, para quando a estação
+// sai do MQTT de propósito (disconnect educado = o broker descarta o LWT). Ex.: "ota_download".
+bool        publishPresenceOffline(const char* kindLabel);
 
 bool        publishCommandAckDirect(const char* commandId, const char* status, const char* action = nullptr,
                                     int32_t durationS = -1, const char* reason = nullptr, const char* error = nullptr,

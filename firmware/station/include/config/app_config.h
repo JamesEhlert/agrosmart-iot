@@ -7,6 +7,10 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-16 (v5.34.1, achados do TB-45/TB-46):
+ * - Fallback FW_VERSION "5.34.1". MQTT_KEEPALIVE_S 60 -> 30 s (FW-KEEPALIVE-01; TEL_CONFIRM_MS 135 -> 75 s).
+ *   Junto: FW-OTA-PRES-01 (presença offline antes do download do OTA), FW-LOG-FLUSH-01, FW-LOG-ENRESET-01
+ *   e FW-BUILD-GCC15-01 (formatos que o GCC 15 prova que cabem).
  * CHANGELOG 2026-12-14 (v5.34.0, caixa-preta e logs FW-LOG-*):
  * - Fallback FW_VERSION "5.34.0". LOG_LEVEL com níveis separados (FW-LOG-LVL-01: 0=ERR, 1=+WRN,
  *   2=+INF e marcos (jardim, padrão), 3=+DBG (bancada)). BB_* (FW-BLACKBOX-01): caixa-preta no cartão
@@ -132,7 +136,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.34.0"
+  #define FW_VERSION "5.34.1"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -447,10 +451,15 @@ static constexpr uint32_t PENDING_FLUSH_EVERY_MS_DEFAULT  = 15000UL;
 static constexpr uint32_t PENDING_FLUSH_MAX_ITEMS_DEFAULT = 30UL;
 static constexpr uint32_t PENDING_FLUSH_MAX_MS_DEFAULT    = 8000UL;
 // v5.28.2 (FW-TEL-1): QoS 0 não confirma entrega. Uma linha enviada só sai do cartão depois que
-// a MESMA sessão MQTT continua viva por esse tempo (keepalive 60 s: o PubSubClient derruba uma
-// conexão morta em no máximo 2 x 60 s por falta de PINGRESP). Queda antes disso = reenvio.
-static constexpr uint32_t MQTT_KEEPALIVE_S             = 60UL;
-static constexpr uint32_t TEL_CONFIRM_MS               = (2UL * MQTT_KEEPALIVE_S + 15UL) * 1000UL;  // 135 s
+// a MESMA sessão MQTT continua viva por esse tempo (o PubSubClient derruba uma conexão morta em no
+// máximo 2 x keepalive por falta de PINGRESP). Queda antes disso = reenvio.
+// v5.34.1 (FW-KEEPALIVE-01): keepalive 60 -> 30 s. Com o roteador caindo a estação não se despede e
+// a AWS só marca offline (LWT) depois de 1,5 x keepalive: 90 s -> 45 s (o titular mediu ~80 s até o
+// site bloquear o LIGAR em 16/12). 30 s é o mínimo da AWS e o PINGREQ/PINGRESP a cada 30 s ou mais
+// não é cobrado (IoT Core, pricing "additional details"); abaixo disso passa a contar. NÃO baixar.
+// TEL_CONFIRM_MS acompanha: 2 x 30 + 15 = 75 s (a fila de RAM de 12 leituras cobre 6 min).
+static constexpr uint32_t MQTT_KEEPALIVE_S             = 30UL;
+static constexpr uint32_t TEL_CONFIRM_MS               = (2UL * MQTT_KEEPALIVE_S + 15UL) * 1000UL;  // 75 s
 static constexpr uint32_t TEL_INFLIGHT_MARKS           = 16UL;    // rodadas de envio aguardando confirmação
 // v5.33.0 (FW-TEL-RAM-01): leituras enviadas DIRETO (cartão fora ou falhando) ficam na RAM até a
 // mesma confirmação (TEL_CONFIRM_MS de sessão viva); queda antes disso = voltam para a fila de RAM.

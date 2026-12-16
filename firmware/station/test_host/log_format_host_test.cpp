@@ -158,7 +158,7 @@ static void testIntencao() {
   describe(b, sizeof(b), "task_wdt", nullptr);
   CHECK(std::string(b) == "nenhuma (travamento)");
   describe(b, sizeof(b), "poweron", &in);
-  CHECK(std::string(b) == "nenhuma (energia ligada)");
+  CHECK(std::string(b) == "nenhuma (energia ligada ou botao EN)");  // v5.34.1 (FW-LOG-ENRESET-01)
   describe(b, sizeof(b), "brownout", nullptr);
   CHECK(std::string(b) == "nenhuma (queda de tensao)");
   // rb_why do boot seguinte: só reinício pedido e o boot imediatamente seguinte

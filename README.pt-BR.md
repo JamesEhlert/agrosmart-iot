@@ -16,8 +16,8 @@
 > Projeto acadêmico e de portfólio (nasceu no meu TCC de Análise e Desenvolvimento de Sistemas). Sem relação com a empresa Agrosmart.
 
 ## Em 60 segundos
-Um sistema de irrigação **funcionando**, não uma maquete: estação ESP32 num jardim de verdade, AWS IoT
-com funções serverless, Firebase e painel em React. Você pode operar a válvula real com um passe de
+Um sistema de irrigação **funcionando**, não uma maquete: estação ESP32 comandando uma válvula de verdade (na
+bancada, a caminho do jardim), AWS IoT com funções serverless, Firebase e painel em React. Você pode operar a válvula real com um passe de
 convidado temporário. Foi construído como software de produção: cada afirmação abaixo aponta para um
 teste, uma medição ou uma decisão registrada.
 
@@ -72,7 +72,7 @@ teste, uma medição ou uma decisão registrada.
 - **OTA assinado** (ECDSA P-256), conferido antes de baixar e antes de gravar, com volta automática; o download acontece logo depois de um reinício limpo, para o TLS ter memória contínua suficiente numa placa sem PSRAM.
 - **Controle de acesso no servidor** em todas as rotas, limites por usuário e por estação, 60 testes das regras do Firestore no emulador, passe de convidado com validade e revogação.
 - **Saúde dos sensores:** detecta umidade parada enquanto a temperatura varia e os dois termômetros independentes (AHT20 e BMP280) discordando.
-- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 670 testes automáticos e testes de ponta a ponta num navegador de verdade.
+- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 694 testes automáticos (site 5.82.1) e testes de ponta a ponta num navegador de verdade.
 
 ## Rodar na sua máquina
 Todos os comandos rodam a partir da raiz do repositório. Não precisa de conta na nuvem, de placa nem de segredo.
