@@ -4,9 +4,22 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFire
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3C — Itens 1 e 4)
 DATA DE CRIACAO: 2026-02-18 06:15
-ULTIMA ATUALIZACAO: 2026-12-12T02:00:00Z (UTC)
-VERSAO: v5.36.0 — Consumo de água estimado por rega e total do dia (WATER-02/03/05)
+ULTIMA ATUALIZACAO: 2026-12-14T01:00:00Z (UTC)
+VERSAO: v5.37.0 — OTA: card avança depois do reinício limpo + textos da volta e da interrupção
 =====================================================================================
+CHANGELOG v5.37.0 (2026-12-14; TB-42 de 13/12, fw 5.33.2):
+- ACK-OTA-SESSION-01: o ACK `done`/`failed` de um OTA chega de OUTRO boot (desde a fw 5.30.6 a estação
+  reinicia para baixar com a memória limpa e manda o `done ota_rebooting` antes de a presença da sessão
+  nova chegar). A regra "mesma sessão" descartava a atualização de `ota_status` e o site ficava na etapa 2
+  até a verificação. Agora vale também quando o `command_id` é o do OTA em andamento
+  (`ota_status.last_command_id` com `in_progress=true`), só para `done`/`failed` e com `boot_id` presente
+  (`_ota_ack_bridges_session`). Log INFO `ota_status_session_bridged`. ACK de outro comando, de OTA já
+  terminado ou fora de ordem continua sem mexer no `ota_status`.
+- ACK-PROB-01: `ota_rollback` com erro `probation_crash` ganha o texto "a nova versão travou 3 vezes nas
+  24 h de experiência (versão bloqueada)".
+- ACK-OTA-DIAG-01: `ota_power_loss` usa o erro mandado pela fw 5.33.2+ (`interrupted_by_power_loss`,
+  `_crash`, `_software_reset`, `_external_reset`, `interrupted_unknown_reset`) para dizer a causa real;
+  sem erro (firmware antigo) o texto continua o de antes.
 CHANGELOG v5.36.0 (2026-12-12; a tag ack-v5.35.0 marca uma versão revertida em 08/12 e não é base desta; roadmap docs/roadmap/consumo-de-agua.md, fase 2):
 - `started` de um LIGAR grava `commands/{id}.water_start` = {station_ts, boot_id, reason} (o
   `device_ts` do comando é sobrescrito pelo terminal; sem isto a duração real se perdia).
@@ -223,7 +236,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "AckToFirestore",
-        "fw_backend": "v5.36.0",
+        "fw_backend": "v5.37.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -733,6 +746,17 @@ def _build_history_message_simple(
         "crash_after_ota": "a nova versão travou após iniciar",
         "selftest_timeout": "a nova versão não conectou à AWS no prazo",
         "power_loss_rollback": "queda de energia/reinício durante a verificação (versão NÃO bloqueada)",
+        # v5.37.0 (ACK-PROB-01): volta automática da fw 5.33.0+ depois de 3 travamentos nas 24 h
+        "probation_crash": "a nova versão travou 3 vezes nas 24 h de experiência (versão bloqueada)",
+    }
+
+    # v5.37.0 (ACK-OTA-DIAG-01): causa real do OTA interrompido (erro mandado pela fw 5.33.2+)
+    ota_interrupt_detail_map = {
+        "interrupted_by_power_loss": "queda de energia",
+        "interrupted_by_crash": "travamento da estação",
+        "interrupted_by_software_reset": "reinício feito pela própria estação",
+        "interrupted_by_external_reset": "reset externo (botão ou supervisor)",
+        "interrupted_unknown_reset": "reinício de causa desconhecida",
     }
 
     reason_txt = reason_map.get(r_key, str(reason).strip()) if reason else None
@@ -793,6 +817,9 @@ def _build_history_message_simple(
     if r_key == "ota_flash_error":
         return "Atualização OTA falhou: erro de gravação na partição Flash"
     if r_key == "ota_power_loss":
+        cause = ota_interrupt_detail_map.get(str(error_value or "").strip().lower())
+        if cause:
+            return f"Atualização OTA interrompida por {cause} (partição anterior preservada)"
         return "Atualização OTA interrompida por queda de energia (partição anterior preservada)"
     if r_key == "ota_rollback":
         base_rb_msg = "Alerta OTA: nova versão falhou no self-test (Auto-Rollback executado)"
@@ -806,6 +833,30 @@ def _build_history_message_simple(
     if error_value:
         return f"Falha ao executar comando ({error_value})"
     return "Falha ao executar comando"
+
+
+def _ota_ack_bridges_session(
+    cur_ota_status: Any, command_id: Any, status: Any, ack_boot: Any
+) -> bool:
+    """
+    v5.37.0 (ACK-OTA-SESSION-01): um ACK de OTA de outra sessão pode atualizar `ota_status` quando é
+    o resultado do MESMO OTA que está em andamento. Desde a fw 5.30.6 a estação reinicia antes de
+    baixar (memória limpa) e baixa sem MQTT; o `done ota_rebooting` (ou o `failed`) sai numa conexão
+    curta, de um `boot_id` que a PresenceToFirestore ainda não gravou. Sem isso o site ficava na etapa 2
+    até a verificação (TB-42, 13/12). Só `done`/`failed`, só com `boot_id`, só o comando ativo e só
+    enquanto `in_progress` é true: um ACK velho reenviado depois do fim do OTA não mexe em nada.
+    """
+    if not isinstance(cur_ota_status, dict):
+        return False
+    if str(status or "").strip().lower() not in ("done", "failed"):
+        return False
+    if not str(ack_boot or "").strip():
+        return False
+    cmd = str(command_id or "").strip()
+    active = str(cur_ota_status.get("last_command_id") or "").strip()
+    if not cmd or cmd != active:
+        return False
+    return cur_ota_status.get("in_progress") is True
 
 
 def _compute_expected_ends_at(duration_seconds: Optional[int]) -> Optional[datetime.datetime]:
@@ -1784,7 +1835,22 @@ def _process_ack_unified_transaction(
                 "session_seq": ack_sess,
             }
 
-        if (req_action == "ota" or action == "ota") and same_session and not is_out_of_order_regression:
+        # v5.37.0 (ACK-OTA-SESSION-01): o ACK final do download vem do boot do reinício limpo.
+        ota_session_bridged = (
+            (req_action == "ota" or action == "ota")
+            and not same_session
+            and not is_out_of_order_regression
+            and _ota_ack_bridges_session(
+                (current_dev or {}).get("ota_status"), command_id, status, ack_boot
+            )
+        )
+        if ota_session_bridged:
+            _log("INFO", "ota_status_session_bridged", command_id=command_id, status=status)
+        if (
+            (req_action == "ota" or action == "ota")
+            and (same_session or ota_session_bridged)
+            and not is_out_of_order_regression
+        ):
             cur_ota_status = (current_dev or {}).get("ota_status") or {}
             active_ota_cmd_id = str(cur_ota_status.get("last_command_id") or "").strip()
             other_ota_active = bool(

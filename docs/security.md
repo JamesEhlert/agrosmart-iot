@@ -57,12 +57,12 @@ The first Scorecard run (2026-12-09, repo 1.4.0) gave **4.7/10**. What moved sin
 ## Tests that back these claims
 | Test | Result |
 |---|---|
-| Firestore security rules (emulator) | 51/51 |
+| Firestore security rules (emulator) | 60/60 (R01–R60) |
 | MQTT injection (forged, replayed, over-limit commands) | 12/12 handled as expected |
 | OTA tampering (bad signature, modified image, old version) | 3/3 rejected |
 | 12.3-hour network outage (audited by sequence number in DynamoDB) | 1,528/1,528 readings delivered, 0 lost, 0 duplicated |
 | 7-minute outage with a command sent meanwhile | stale command not executed |
-| Web app automated tests | 468 passing (web 5.68.0) |
+| Web app automated tests | 670 unit tests passing (web 5.81.3) plus the end-to-end guest demo; current numbers in [testing.md](testing.md) |
 | Rate limits (SendCommand 5.40.0) | 7th display change in the same minute refused with HTTP 429, nothing published to the station |
 
 Found a problem? See [SECURITY.md](../SECURITY.md).

@@ -20,3 +20,4 @@ BaseType_t xTaskCreatePinnedToCore(void(*)(void*), const char*, uint32_t, void*,
 #define configASSERT(x) ((void)(x))
 void vTaskDelete(TaskHandle_t); BaseType_t xTaskCreate(void(*)(void*), const char*, uint32_t, void*, UBaseType_t, TaskHandle_t*);
 TaskHandle_t xTaskGetCurrentTaskHandle(); void vTaskSuspend(TaskHandle_t); void vTaskResume(TaskHandle_t);
+char* pcTaskGetName(TaskHandle_t);  // v5.34.0 (FW-LOG-FMT-01): nome da tarefa na linha de log

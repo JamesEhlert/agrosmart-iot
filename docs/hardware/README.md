@@ -2,7 +2,8 @@
 
 A estação é uma placa **ESP32 DOIT DevKit V1** com sensores, um cartão microSD, um relógio, um
 display e um relé que comanda uma válvula solenoide de 220 V CA. Este documento descreve as peças, a
-pinagem, as ligações (com o [esquema elétrico](#esquema-elétrico)), a alimentação e os testes de bancada. A pinagem vem direto do código
+pinagem, as ligações (com o [esquema elétrico](#esquema-elétrico)), a alimentação e os testes de bancada. O projeto da
+alimentação no jardim, com bateria de reserva, está em [Energia e bateria de reserva](energia-e-reserva.md). A pinagem vem direto do código
 ([`board_pins.h`](../../firmware/station/include/config/board_pins.h)); se os dois divergirem, o
 código vale e este documento está desatualizado.
 
@@ -26,8 +27,8 @@ código vale e este documento está desatualizado.
 ```mermaid
 flowchart LR
   subgraph Logica["Lado de baixa tensão (5 V / 3,3 V)"]
-    FONTE["Fonte 5 V 2 A"] --> ESP["ESP32 DevKit V1"]
-    FONTE --> BOBINA["Bobina do relé (JD-VCC)"]
+    FONTE["Fonte 1: 5 V 2 A"] --> ESP["ESP32 DevKit V1"]
+    FONTE2["Fonte 2: 5 V só do relé"] --> BOBINA["Bobina do relé (JD-VCC), GND isolado"]
     ESP -- "I²C (GPIO21/22)" --> I2C["RTC DS3231 · AHT20+BMP280 · OLED SSD1306"]
     ESP -- "SPI (GPIO5/18/19/23)" --> SD["microSD (fila de leituras)"]
     ESP -- "ADC1 (GPIO32–35)" --> ANA["Solo · Chuva · UV · Luz"]
@@ -65,7 +66,8 @@ flowchart LR
 
 | Peça | Função |
 |---|---|
-| Fonte 5 V 2 A certificada (protótipo: carregador USB-C de marca; campo: fonte para trilho DIN, ex.: Mean Well HDR-15-5) | Toda a lógica e a bobina do relé |
+| Fonte 5 V 2 A certificada (bancada: carregador USB de marca, 5 V 3 A; campo: o mesmo carregador dentro da caixa vedada, ou, melhor, fonte para trilho DIN ajustável, ex.: Mean Well HDR-15-5, em 5,3 V) | Fonte 1: ESP32, sensores, supervisor e bateria de reserva ([energia e reserva](energia-e-reserva.md)) |
+| Segunda fonte 5 V certificada, 0,5 A ou mais (bancada e campo: outro carregador igual; melhor: outra HDR-15-5) | Fonte 2: só as bobinas do relé, com GND isolado do GND da estação |
 | Capacitor 470–1000 µF/10 V + 100 nF perto do JD-VCC | Segura a tensão quando a bobina liga |
 | Capacitor 10–47 µF + 100 nF perto do conector dos sensores | Referência estável para o ADC |
 | Resistor de 1 MΩ do GPIO34 ao GND (680 kΩ em série e capacitor cerâmico de 100 nF opcionais) | Descarga do GPIO34: cabo solto lê zero ([detalhe](#entrada-do-sensor-de-solo-gpio34)). O de 1 MΩ está instalado na estação de referência desde 11/12/2026; os opcionais não |
@@ -129,14 +131,18 @@ vai trazer ajustes, e o desenho muda junto (pelo `ligacoes.json`).
 ### Módulo relé (4 canais, optoacoplado, jumper JD-VCC)
 
 1. **Retire o jumper** JD-VCC↔VCC.
-2. **JD-VCC → 5 V** da fonte; o GND do conector de 3 pinos vai ao GND comum (ligação em estrela).
+2. **JD-VCC → `+` da Fonte 2** (só do relé); o GND do conector de 3 pinos → `−` da Fonte 2. Esse GND **não** se
+   liga ao GND da estação, e o GND do conector de entrada fica sem ligar: entre os dois lados só passa luz
+   (optoacoplador). Detalhes em [energia e reserva](energia-e-reserva.md).
 3. **VCC do conector de entrada → 3,3 V** do ESP32; **IN1 → GPIO26**. O firmware usa
    `VALVE_ACTIVE_LOW=1` (padrão).
-4. **Fase → fusível → COM1; NA1 → válvula;** o outro terminal da válvula vai ao neutro.
-   **Nunca use o contato NF:** se o módulo perdesse alimentação, a válvula abriria.
-5. **Rede de 220 V entre duas fases** (comum onde a tomada comum é 127 V): um contato só deixa a
-   válvula com 127 V em relação à terra mesmo desligada. Use **dois canais em série** (COM1/NA1 numa
-   fase, COM2/NA2 na outra, IN1 e IN2 juntos no GPIO26) ou um relé bipolar.
+4. **Fase → fusível → COM1; NA1 → válvula; o outro terminal da válvula → NA2; COM2 → neutro.**
+   IN2 fica em ponte com IN1 (os dois no GPIO26). **Nunca use o contato NF:** se o módulo perdesse
+   alimentação, a válvula abriria.
+5. **Por que dois contatos (corte bipolar).** Numa tomada comum não dá para garantir de que lado está
+   a fase. Com um contato só, se ele cair no neutro, a válvula fica com 220 V em relação à terra mesmo
+   desligada; em rede entre duas fases, com 127 V. Cortando os dois fios isso não acontece em nenhum
+   caso.
 6. Fios de 220 V só nos bornes do relé; nenhum fio de rede passa por cima da parte de baixa tensão.
 
 ### Sensores, botões e barramentos
@@ -199,8 +205,9 @@ Regras de montagem:
 
 ## 5. Alimentação
 
-**Uma fonte de 5 V 2 A** alimenta a placa de expansão; dela saem a bobina do relé (JD-VCC) e o ESP32,
-cujo regulador fornece 3,3 V aos sensores, ao OLED, ao SD e ao optoacoplador.
+**Duas fontes de 5 V** ([energia e reserva](energia-e-reserva.md), com a bateria de reserva): a **Fonte 1**
+alimenta a placa de expansão e o ESP32, cujo regulador fornece 3,3 V aos sensores, ao OLED, ao SD e ao
+optoacoplador; a **Fonte 2** alimenta só a bobina do relé (JD-VCC), com GND próprio.
 
 | Carga (lado 5 V) | Típico / pico |
 |---|---|
@@ -211,9 +218,13 @@ cujo regulador fornece 3,3 V aos sensores, ao OLED, ao SD e ao optoacoplador.
 
 A fonte de 2 A dá folga de 3×. A válvula (5–8 W na rede) não passa pela fonte de 5 V.
 
-Opcional: alimentar o JD-VCC por **outra** fonte de 5 V torna real o isolamento do optoacoplador
-entre o lado de 220 V e o ESP32. Com uma fonte só o sistema funciona bem; a barreira passa a ser o
-próprio relé e a placa do módulo.
+A Fonte 2 torna real o isolamento do optoacoplador entre o lado do relé e o ESP32: o tranco da bobina
+e o ruído do contato não passam por nenhum fio da estação. As contas atualizadas, com a bateria e o
+supervisor, estão em [energia e reserva](energia-e-reserva.md#7-dimensionamento).
+
+**No jardim, com bateria de reserva:** a alimentação ganha dois trilhos (um que só existe com a tomada, para a
+bobina do relé, e outro que a bateria mantém, para o ESP32). O projeto, as contas e o passo a passo de ajuste estão em
+[Energia e bateria de reserva](energia-e-reserva.md).
 
 **Fonte fraca causa reinícios** (*brownout*). Depois de uma série de quedas, a estação bloqueia o
 LIGAR por 30 min (RN-043 nas [regras de negócio](../especificacao/regras-de-negocio.md#4-segurança-física-da-estação)).
@@ -231,13 +242,17 @@ LIGAR por 30 min (RN-043 nas [regras de negócio](../especificacao/regras-de-neg
 - **Válvula pilotada:** com caixa d'água por gravidade e pouca altura ela pode não abrir ou não fechar
   bem. Teste a pressão antes de instalar.
 
-Alternativas: relé de estado sólido para CA (ex.: Omron G3MB-202P, silencioso e com chaveamento em
-zero; a fuga de ~1 mA não segura a válvula; cuidado com falsificados) ou, para uma válvula de 12/24 V
-CC, um MOSFET *logic-level* com diodo de roda-livre e `VALVE_ACTIVE_LOW=0`.
+Alternativas: para uma válvula de 12/24 V CC, um MOSFET *logic-level* com diodo de roda-livre e
+`VALVE_ACTIVE_LOW=0`. Um relé de estado sólido para CA (ex.: Omron G3MB-202P) **não serve para esta
+válvula**: a folha de dados dele pede carga mínima de 0,1 A e a válvula puxa cerca de 0,03 A; além disso
+ele costuma falhar em curto, ou seja, com a válvula aberta
+([decisões do projeto de energia](energia-e-reserva.md#12-decisões-de-projeto)).
 
 ## 7. Bateria de reserva (opcional)
 
-Desligada por padrão (a estação de referência não tem bateria: `battery_present=false`). Para usar:
+Desligada por padrão (a estação de referência não tem bateria: `battery_present=false`). O projeto completo
+(carregador, proteção da célula, troca automática e trava da válvula) está em
+[Energia e bateria de reserva](energia-e-reserva.md). Do lado do firmware, para usar:
 
 1. Divisor resistivo da bateria para o **GPIO36**. Padrão do firmware: Li-ion 1 célula (3,0–4,2 V)
    com divisor 100 k / 100 k (razão 2,0). Para chumbo-ácido 12 V, por exemplo, razão ~5,7 (47 k / 10 k).

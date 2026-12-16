@@ -96,10 +96,10 @@ Resumo do art. 46 aplicado ao projeto. O detalhe está no [modelo de ameaças](m
 |---|---|
 | Criptografia em trânsito | HTTPS no site e na API; MQTT com TLS mútuo; buckets recusam acesso sem TLS |
 | Criptografia em repouso | Padrão da AWS e do Google em tabelas, buckets e parâmetros (SecureString) |
-| Controle de acesso | Regras do Firestore testadas (51 testes); posse da estação conferida no servidor; um papel IAM mínimo por função |
+| Controle de acesso | Regras do Firestore testadas (60 testes); posse da estação conferida no servidor; um papel IAM mínimo por função |
 | Pseudonimização | IP como HMAC com chave secreta; sessão do convidado como *hash*; convidado sem dado de identificação |
 | Minimização na visão do convidado | Coordenadas arredondadas; nenhum dado do dono |
-| Registro e alerta | CloudTrail; 8 alarmes com aviso por e-mail (inclusive falha das regras do IoT e estação sem telemetria); retenção de logs de 30 dias |
+| Registro e alerta | CloudTrail; 9 alarmes com aviso por e-mail (inclusive falha das regras do IoT, estação sem telemetria e proteção em modo de emergência); retenção de logs de 30 dias |
 | Contas administrativas | MFA na raiz e no administrador; nenhuma chave de acesso de longo prazo |
 | Repositório público | Exportador que barra e-mails, IPs, coordenadas e IDs antes de publicar |
 

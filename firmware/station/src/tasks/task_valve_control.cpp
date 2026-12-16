@@ -139,7 +139,7 @@ void taskValveControl(void* pvParameters) {
           ackIsError = false;
           ackReason = "rain_interlock";
         } else if (timeReached(now, vOffMs) || continuousCapReached) {
-          LOGI("[VALVULA] Tempo programado concluído! Desligando válvula.");
+          LOGM("[VALVULA] Tempo programado concluído! Desligando válvula.");
           if (g_activeCommandId[0] != '\0') safeCopy(ackCmd, sizeof(ackCmd), g_activeCommandId);
           g_activeCommandId[0] = '\0';
           valveSetOffLocked();

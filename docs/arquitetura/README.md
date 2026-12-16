@@ -1,7 +1,9 @@
 # Arquitetura do AgroSmart V5 (arc42)
 
 **Versão:** 1.0 · **Data:** 2026-12-09 · **Versões descritas:** firmware 5.31.0, site 5.68.0, Comandos 5.43.0
-(as demais estão na [política de versões](../versionamento.md)).
+(as demais estão na [política de versões](../versionamento.md)). **Revisão de 15/12/2026:** contagens de testes,
+riscos e dívida técnica conferidos de novo; a estrutura (seções 3 a 8) continua valendo para as versões atuais, que estão no
+[CHANGELOG](../../CHANGELOG.md).
 
 Este documento segue o modelo **arc42**: 12 seções que respondem, em ordem, o que o sistema precisa
 alcançar, com quais limites, como está dividido, como as partes conversam e o que ainda é risco. Os
@@ -68,7 +70,7 @@ A especificação completa do comportamento está nas [regras de negócio](../es
 | **ESP32 sem PSRAM**, ~320 KB de RAM | Hardware | Fila em cartão SD, memória vigiada, OTA com reinício limpo antes do download |
 | **Sem Secure Boot** nem criptografia da flash | Hardware / custo | Assinatura do OTA verificada em software; acesso físico fica fora do modelo ([ADR 0004](../adr/0004-signed-ota-without-secure-boot.md)) |
 | **Um só ambiente de produção** (sem *staging*) | Custo / porte | Ensaios em AWS simulada, testes de caracterização, deploy com versão imutável e volta automática |
-| **V5 congelada** desde 27/11/2026: só correção de defeito | Escopo | Funcionalidade nova vai para a V6; melhorias de hardware (ex.: sensor de vazão) ficam registradas |
+| **V5 ativa** (decisão de 10/12/2026, revendo o congelamento de 27/11): continua evoluindo até e depois da instalação no jardim; a V6 (arquitetura nova) só começa depois | Escopo | Cada mudança entra em versão pequena, com teste e caminho de volta; ideias que pedem arquitetura nova ficam registradas para a V6 |
 | **LGPD** | Legal | Mínimo de dados pessoais, IP só como pseudônimo, retenção de 30 dias nos logs ([privacidade](../seguranca/privacidade-lgpd.md)) |
 | Identificadores técnicos **não são renomeados** (`agrosmart-v5`, `AgroSmart_V5_*`, tópicos MQTT) | Operação | O nome do projeto aparece em recursos de nuvem e não muda entre versões |
 
@@ -108,7 +110,7 @@ aplicativo de celular (o Flutter está pausado), irrigação por setores, mediç
 |---|---|---|
 | Site ↔ API | HTTPS + token do Firebase | [OpenAPI](../contratos/openapi.yaml), conferido contra o código no CI |
 | Nuvem ↔ estação | MQTT 3.1.1 sobre TLS mútuo | [AsyncAPI](../contratos/asyncapi.yaml), conferido contra o código no CI |
-| Site ↔ Firestore | SDK do Firebase + regras | [Papéis e permissões](../especificacao/papeis-e-permissoes.md), 51 testes no emulador |
+| Site ↔ Firestore | SDK do Firebase + regras | [Papéis e permissões](../especificacao/papeis-e-permissoes.md), 60 testes no emulador (R01–R60) |
 | Agendador → Open-Meteo | HTTPS, sem chave | Só leitura da previsão; falha não bloqueia a agenda (RN-032) |
 
 ## 4. Estratégia de solução
@@ -394,7 +396,7 @@ flowchart TB
     LAMB["6 Lambdas ativas (Python 3.11 e Node.js)<br/>+ 2 ferramentas de manutenção inativas"]
     IOTC["IoT Core: 1 Thing, 1 certificado, 3 regras"]
     DATA["DynamoDB (2 tabelas) · S3 (3 buckets) · SSM"]
-    OBS["CloudWatch: logs 30 dias, 8 alarmes ·<br/>CloudTrail · Budgets · Device Defender"]
+    OBS["CloudWatch: logs 30 dias, 9 alarmes ·<br/>CloudTrail · Budgets · Device Defender"]
     EVB["EventBridge: agendador (1 min)<br/>e aquecimento da SendCommand (5 min)"]
   end
   subgraph GCP["Google Cloud · projeto agrosmart-v5"]
@@ -450,8 +452,8 @@ não perde a confirmação ([ADR 0002](../adr/0002-idempotent-commands-with-dura
 - **Logs:** JSON com `event_name`, sem token, e-mail, UID completo ou IP em claro.
 
 ### 8.4 Observabilidade
-8 alarmes com aviso por e-mail (erros de qualquer função, falha das regras do IoT, 5XX e picos de 4XX,
-agendador parado, picos de recusas, estação 15 min sem telemetria), orçamento mensal, CloudTrail e auditoria diária do Device Defender.
+9 alarmes com aviso por e-mail (erros de qualquer função, falha das regras do IoT, 5XX e picos de 4XX,
+agendador parado, picos de recusas, estação 15 min sem telemetria e falhas tratadas que a função não conta como erro), orçamento mensal, CloudTrail e auditoria diária do Device Defender.
 Cada alarme tem um caminho no [runbook de triagem](../operacao/runbooks/rb-00-alarme-recebido.md).
 
 ### 8.5 Falha segura
@@ -503,7 +505,7 @@ Cada cenário diz o estímulo, a resposta esperada e a medida, e aponta a prova.
 | Q-06 | Confiabilidade | 12 h sem internet, com reinícios → nada perdido nem repetido | 1.528/1.528, 0 buracos | [Teste de bancada](../testing.md) |
 | Q-07 | Confiabilidade | O mesmo comando chega duas vezes → executa uma | 0 aberturas extras | RN-003; ADR 0002 |
 | Q-08 | Confiabilidade | Um firmware novo não sobe → a estação volta sozinha | sem intervenção | RN-082; FM-17 |
-| Q-09 | Segurança | Um convidado tenta ler outra estação ou um campo fora da visão reduzida → recusado no servidor | 100 % dos casos do emulador | 51 testes das regras |
+| Q-09 | Segurança | Um convidado tenta ler outra estação ou um campo fora da visão reduzida → recusado no servidor | 100 % dos casos do emulador | 60 testes das regras |
 | Q-10 | Segurança | O titular revoga um convidado → ele perde o acesso | no próximo pedido (≤ 30 s para leituras) | ADR 0006 |
 | Q-11 | Segurança | Alguém tenta adivinhar passes → barrado, sem travar o convidado legítimo | 6/min por IP; 30 falhas → 10 min de bloqueio dos códigos errados; o certo sempre entra | RN-051 |
 | Q-12 | Segurança | Imagem de firmware adulterada → recusada | 3/3 em bancada | RN-082 |
@@ -519,7 +521,7 @@ e [modos de falha](../operacao/modos-de-falha.md#7-onde-investir-o-que-a-anális
 
 | Risco | Prioridade | Situação |
 |---|---|---|
-| **Malha aberta:** a estação não mede se a água saiu (relé colado, válvula que não abre, sensor de solo errado) | Alta | Sensor de vazão e conferência de plausibilidade para a V6; conferência manual no RB-03 |
+| **Malha aberta:** a estação não mede se a água saiu (relé colado, válvula que não abre, sensor de solo errado) | Alta | Sensor de vazão e conferência de plausibilidade planejados para a fase final da V5; conferência manual no RB-03 |
 | Acesso físico à estação revela certificado e Wi-Fi | Aceito | Sem Secure Boot (ADR 0004); troca de certificado documentada (RB-07) |
 | Estação offline: as agendas param até ela voltar | Média | E-mail em cerca de 25 min (medido em 11/12/2026; alarme `AgroSmart-V5-Estacao-Offline`); RB-01; depois de 24 h sem a nuvem, rega de emergência local 1 vez por dia (firmware 5.33.0, FM-09) |
 | Sem WAF e sem GuardDuty | Aceito | Custo; limites e alarmes cobrem o porte |
@@ -530,8 +532,8 @@ e [modos de falha](../operacao/modos-de-falha.md#7-onde-investir-o-que-a-anális
 | Dívida | Impacto | Plano |
 |---|---|---|
 | Sem ambiente de *staging* | Toda mudança vai direto para produção | Compensado por AWS simulada, caracterização, versão imutável e desfazer |
-| Infraestrutura por scripts, não por IaC (Terraform/CDK) | Estado da conta reconstruído por inventário | Os pacotes `infra N` são idempotentes e guardam o estado de antes; IaC na V6 |
-| SendCommand ainda com ~2.100 linhas de lógica no arquivo principal | Revisão mais lenta | CODE-01 onda (c): objeto de dependências explícito |
+| Infraestrutura por scripts, não por IaC (Terraform/CDK) | Estado da conta reconstruído por inventário | Os pacotes `infra N` são idempotentes e guardam o estado de antes. Próximo passo, ainda na V5 e depois da instalação no jardim: Terraform com `import` da infra existente, provado por um `plan` sem mudanças |
+| SendCommand ainda com ~2.100 linhas de lógica no arquivo principal | Revisão mais lenta | Onda (c) **adiada de propósito**: o que sobrou fala com o Firestore em transação, e dividir agora aumenta o risco em produção ([guia da função, seção 9](funcao-de-comandos.md)). O arquivo encolhe quando as rotas antigas do passe forem apagadas (SC-05) |
 | Rotas legadas do passe ativas por padrão (P-07) | Superfície extra | Medir o uso e desligar |
 | Python 3.11 nas Lambdas: fim do suporte da AWS em 30/06/2027 | Atualização obrigatória | Migrar para 3.12 ou 3.13 antes da data |
 | Limite de 20 agendas aplicado só no site (RN-026) | Um cliente modificado passaria do limite | Reforço no servidor |

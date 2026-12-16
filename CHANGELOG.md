@@ -12,6 +12,7 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 | Acknowledgement function (AWS Lambda, Python) | `ack-v` | `cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/` |
 | Scheduler (AWS Lambda, Python) | `sched-v` | `cloud/aws/lambdas/AgroSmart_Scheduler_Logic/` |
 | Station firmware (ESP32) | `fw-v` | `firmware/station/` |
+| External supervisor firmware (ESP32-C3) | `sup` (version in its `platformio.ini`; published with a `repo-v` release) | `firmware/supervisor-c3/` |
 | Firestore rules | `rules-v` | `cloud/firebase/firestore.rules` |
 | Repository (CI, docs, published tests) | `repo-v` | `.github/`, `docs/`, test folders |
 
@@ -19,7 +20,120 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
-## [fw 5.33.2] — Unreleased
+## [sup 1.0.0] — Unreleased
+
+### Added
+- **External supervisor (ESP32-C3 SuperMini), firmware 1.0.0, not flashed yet.** A second, radio-less
+  microcontroller watches the station: the station toggles a pin every 10 s only while all its critical tasks are
+  alive, and after 5 minutes without a toggle the supervisor pulses the station EN pin for 200 ms (open-drain
+  only). It never resets a station it has not seen alive since power-on, waits at least 8 minutes between resets,
+  never more than 3 in any 60 minutes, and then tries once per hour. It has no wire to the valve; a reset closes
+  the valve. A short burst on the same wire tells it the station is going to sleep on a low battery, and it reads
+  the backup cell on its own divider, so at the end of the battery it gives at most one reset and then sleeps.
+  The wire protocol for both boards lives in one header (`firmware/supervisor-c3/include/protocolo/wdx_protocol.h`);
+  host tests run the simulated station against the simulated supervisor (24 h, dead station, power loss, sleep
+  notice, battery end, 32-bit timer wrap), and a source guard with a self-test rejects any radio code or any
+  other use of the EN pin. CI: a new host-test job in `firmware.yml`.
+
+
+### Added
+- **Black box on the SD card.** Warnings, errors and milestones are written to one file per UTC day (`/bb/YYYYMMDD.txt`),
+  kept for 7 days, capped at 1 MB per day and 8 MB in total. The queue is a 2 KB ring in RTC memory with a CRC, so
+  the last lines before a panic, watchdog or software restart are written on the next boot. The network task (owner
+  of the card) writes in batches every 5 s, never during OTA, with low heap or with the card busy; dropped lines are
+  counted in telemetry (`bb_drop`, `bb_cap`, `bb_err`).
+- **Restart intent.** Every software restart records its reason in RTC memory; the boot line shows
+  `reset=... intencao=...` and how long the previous boot lasted.
+
+### Changed
+- **Serial log format.** Every line carries the board's UTC time, uptime, level and task. Levels are now separate
+  (0 ERR, 1 +WRN, 2 +INF and milestones, 3 +DBG) with a new `MRK` milestone level.
+- **Masking.** A central filter replaces URLs, `X-Amz-` parameters, cloud host names, IPv4 addresses and long base64
+  strings with `<mascarado>` before the serial port and the card; the local IP is no longer printed.
+- **Network diagnostics.** Wi-Fi drops include the radio reason code, RSSI and channel; an MQTT session drop is
+  logged immediately with its duration, and reconnections say how long the link was down.
+
+## [repo 1.16.7] — Unreleased
+
+### Changed
+- **Power and backup design, revision 1.7: shopping list cut to the essentials.** The reference installation now buys
+  only the cheap parts that keep the rails up and the relay isolated: the Schottky diode, the 5.6 V zener, the
+  ceramic and bulk capacitors, the 1 % resistors, the battery and valve fuses with holders, and the valve varistor
+  (a 275 V AC "431" part). The relay coil reservoir C1 is 22 µF from stock, enough because supply 2 feeds only the
+  coil from a few centimetres away. Nothing removed touches the switchover to the battery, the isolated relay supply
+  or the protections. The diagram (`energia-reserva.svg`) is regenerated from `energia.json` 1.7, and bench step 1 is
+  split into a no-load check and a 1 A check that uses the battery charger itself as the load.
+
+## [repo 1.16.6] — Unreleased
+
+### Added
+- **README for the web app** (`apps/web/README.md`): how to run and test it, the `VITE_` variables (all public, never a
+  secret), why the API host is `your-api-id` in `env.ts` and in the `connect-src` of the Content Security Policy (the
+  exporter replaces it; to deploy your own copy, set both), and what the `/design` route is.
+
+### Fixed
+- **Out-of-date numbers and statements in the docs**, found by an external review: Firestore rules tests are 60 (R01–R60),
+  not 51, in `security.md`, the arc42 document, the business rules, the threat model and the privacy page; web tests are
+  670 (web 5.81.3), not 468. The arc42 document no longer says the V5 is frozen (it is active until and after the garden
+  installation), that infrastructure as code waits for the V6 (it comes in the V5, after the installation, starting with
+  `terraform import`), that the flow sensor is a V6 item, or that "wave (c)" of the command function is the plan (it was
+  postponed on purpose; see section 9 of the function guide).
+- A stale comment in `playwright.config.ts` pointed to a workflow that only exists in the source repository.
+
+## [repo 1.16.4] — Unreleased
+
+### Added
+- **Five new architecture decision records.** ADR 0012 (stay on Arduino core 2.0.17 for the field, with the bench
+  memory numbers that ruled out 3.3.12), 0013 (no App Check while the public demo exists), 0014 (OTA only in the field,
+  with a probation period), 0015 (the test image follows Ubuntu LTS only) and 0016 (manual deploys with a diagnose and
+  confirm step). ADR 0011 stays reserved for infrastructure as code.
+- **Three new runbooks.** RB-10 (the firmware signing key is lost, leaked or due for rotation), RB-13 (replacing the
+  station board in the field) and RB-14 (budget alert or unusual cost).
+
+### Changed
+- **Firmware CI checks the embedded version for real.** The build job now fails when `FW_VERSION` cannot be read from
+  `platformio.ini`; before, an empty value made the "version is in the image" check always pass.
+
+## [repo 1.16.3] — Unreleased
+
+### Added
+- **Alert for handled failures (OBS-WARN-01).** Some failures are handled inside a function, which then ends with
+  "success": for example, a scheduled irrigation that could not be published to the station, or a rate limit falling
+  back to in-memory counters because its table failed. The function error metric stays at zero, so no alarm saw them.
+  A ninth alarm now sums 11 such log events from four functions (one JSON metric filter per log group, no code change)
+  and sends an e-mail within five minutes. Runbook RB-00 lists each event and what to check.
+- **Power and battery backup design (hardware, revision 1.5, approved, not built yet).** New document
+  `docs/hardware/energia-e-reserva.md`: mains supply and a lithium cell joined by a Schottky diode, with the boost
+  converter idling just below the mains rail; the relay coil has its own second supply on the same outlet, with an
+  isolated ground, so the valve cannot be driven on battery even with a firmware bug. Battery states (battery,
+  economy below 3.60 V, sleep below 3.45 V) for the station and the external supervisor, each with its own divider.
+  The cell keeps its own protection board (DW01 + 8205A) plus a 2 A fuse, and the valve is switched on both wires
+  (phase and neutral) because the side of the phase in a common outlet cannot be guaranteed. Current and voltage
+  budgets, which supplies to use on the bench and in the field, bench adjustment steps and a failure-mode table.
+  The wiring diagram is generated from a netlist (`docs/hardware/esquema/energia.json`) and checked in CI against
+  the firmware pins.
+
+### Changed
+- **Hardware README.** The solid-state relay is no longer listed as an alternative for this valve: its datasheet
+  minimum load (0.1 A) is above the valve current (about 0.03 A).
+
+## [fw 5.33.3, ack 5.37.0, cmd 5.46.1] — Unreleased
+
+Findings from the 2026-12-13 bench test (five router drops during one OTA download).
+
+### Fixed
+- **OTA download budget.** With five drops the download used 445.6 s of the 480 s budget. The station now allows
+  720 s, and the pre-signed download link is valid for 900 s (clamped to 900–1800 s even if an older environment
+  value is set). A contract test reads the firmware constants and checks that the budget fits in the link validity
+  and in the web app's 15-minute "no answer" window.
+- **OTA progress in the web app.** Since 5.30.6 the station reboots before downloading and reports "flashed,
+  rebooting" from that clean boot, before its presence message arrives; the acknowledgement function ignored it
+  as another session, so the panel stayed on step 2. A `done`/`failed` acknowledgement from another session now
+  updates the OTA status only when it carries a boot id and belongs to the OTA command still in progress.
+- **History texts** for a rollback after three crashes in the 24-hour probation and for the real cause of an
+  interrupted OTA (power loss, crash, software reset, external reset).
+
+## [fw 5.33.2] — 2026-12-13
 
 Hardening of the OTA path for a station that, once in the garden, is only updated over the air.
 

@@ -16,6 +16,7 @@
  * ===================================================================================
  */
 #include "hal/rtc_time_service.h"
+#include <sys/time.h>
 #include "core/time_math.h"
 #include "tasks/rtos_sync.h"
 #include "services/logger.h"
@@ -141,7 +142,13 @@ bool checkAsyncNTP() {
         unlockSem(i2cMutex);
       }
       g_timeSynced = true;
-      LOGI("[TIME] Hora sincronizada via NTP com sucesso (%04d-%02d-%02d %02d:%02d:%02d UTC).",
+      {  // v5.34.0 (FW-LOG-FMT-01): relógio do log com os milissegundos da hora da internet
+        struct timeval tv;
+        if (gettimeofday(&tv, nullptr) == 0) {
+          logClockSetUtcMs(static_cast<uint64_t>(tv.tv_sec) * 1000ULL + static_cast<uint64_t>(tv.tv_usec / 1000));
+        }
+      }
+      LOGM("[TIME] Hora sincronizada via NTP com sucesso (%04d-%02d-%02d %02d:%02d:%02d UTC).",
            year, timeinfo.tm_mon + 1, timeinfo.tm_mday,
            timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
       return true;
@@ -177,7 +184,15 @@ void rtcReprobeTick() {
   if (!found) return;
 
   g_rtcOk = true;  // getSystemTime() confere o ano a cada leitura e cai para a hora POSIX se vier lixo
-  if (rtcTimeValid) g_timeSynced = true;
+  if (rtcTimeValid) {
+    g_timeSynced = true;
+    uint64_t dummy = 0;
+    if (!logClockUtcMs(dummy) && lockSem(i2cMutex, I2C_MUTEX_WAIT_MS)) {  // v5.34.0: só se o log ainda não tem hora
+      const uint32_t u = rtc.now().unixtime();
+      unlockSem(i2cMutex);
+      if (isValidEpoch(u)) logClockSetUtcMs(static_cast<uint64_t>(u) * 1000ULL);
+    }
+  }
   LOGW("[RTC] DS3231 respondeu depois da partida (uptime=%lus): hora %s%s.",
        static_cast<unsigned long>(msNow() / 1000UL),
        rtcTimeValid ? "valida" : "INVALIDA (segue a hora da internet)",

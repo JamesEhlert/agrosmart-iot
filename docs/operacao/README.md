@@ -21,6 +21,9 @@ Esta pasta responde a duas perguntas de quem opera o sistema:
 | [RB-07 Trocar o certificado da estação](runbooks/rb-07-troca-de-certificado.md) | O certificado pode ter vazado, ou para treinar a troca |
 | [RB-08 Desfazer o deploy de uma Lambda](runbooks/rb-08-desfazer-deploy-lambda.md) | Uma versão nova de uma função saiu com defeito |
 | [RB-09 Reprocessar mensagens que uma regra do IoT perdeu](runbooks/rb-09-reprocessar-regra-iot.md) | O alarme das regras do IoT disparou |
+| [RB-10 Chave que assina o firmware](runbooks/rb-10-chave-do-ota.md) | A chave do OTA foi perdida, pode ter vazado, ou para treinar a troca |
+| [RB-13 Trocar a placa da estação no campo](runbooks/rb-13-trocar-a-placa-no-campo.md) | A placa queimou ou vai para a bancada e uma reserva fica no lugar |
+| [RB-14 Aviso de orçamento ou custo fora do normal](runbooks/rb-14-estouro-do-orcamento.md) | Chegou o aviso de 80 % / previsão de 100 % do orçamento, ou a fatura veio alta |
 
 O guia de [solução de problemas](../solucao-de-problemas.md) é o complemento para quem **usa** o
 sistema: ele parte do sintoma que a pessoa vê. Os runbooks partem do que o **operador** precisa fazer.

@@ -221,7 +221,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     unlockSem(ackMutex);
   }
 
-  LOGD("[MQTT][CMD] Processando cmd=%s action=%s duration=%ld",
+  LOGM("[MQTT][CMD] Processando cmd=%s action=%s duration=%ld",
        cmdLocal, actionLocal[0] ? actionLocal : "(vazio)", static_cast<long>(duration));
 
   if (!actionLocal[0]) {
@@ -330,7 +330,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
     if (targetVer[0] == 'v' || targetVer[0] == 'V') targetVer++;
 
-    LOGI("[OTA][CMD] Solicitação OTA recebida: cmd=%s version=%s file_size=%lu sha256=%.12s sig_len=%u",
+    LOGM("[OTA][CMD] Solicitação OTA recebida: cmd=%s version=%s file_size=%lu sha256=%.12s sig_len=%u",
          cmdLocal, targetVer, static_cast<unsigned long>(fileSize),
          sha256, static_cast<unsigned>(strlen(sigB64)));
 

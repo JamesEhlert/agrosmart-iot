@@ -7,6 +7,14 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-14 (v5.34.0, caixa-preta e logs FW-LOG-*):
+ * - Fallback FW_VERSION "5.34.0". LOG_LEVEL com níveis separados (FW-LOG-LVL-01: 0=ERR, 1=+WRN,
+ *   2=+INF e marcos (jardim, padrão), 3=+DBG (bancada)). BB_* (FW-BLACKBOX-01): caixa-preta no cartão
+ *   (/bb/AAAAMMDD.txt, 7 dias, 1 MB/dia, 8 MB no total). NET_RSSI_SAMPLE_MS (FW-LOG-NET-01).
+ * CHANGELOG 2026-12-14 (v5.33.3, FW-OTA-BUDGET-02):
+ * - Fallback FW_VERSION "5.33.3". OTA_RESUME_BUDGET_MS 480 s -> 720 s: no TB-42 (13/12, 5 quedas do roteador)
+ *   o download levou 445,6 s de 480 s. Com a SendCommand 5.46.1 o link vale 900 s; a estação usa o menor
+ *   entre 720 s e a validade do link menos 20 s. 720 + 60 s de folga + reinício limpo < 15 min do site.
  * CHANGELOG 2026-12-13 (v5.33.2, travas do OTA para o jardim):
  * - Fallback FW_VERSION "5.33.2". K_OTA_PREV_VER (FW-OTA-PROB-LOG-01), K_RB_WHY_BOOT (FW-RBWHY-01),
  *   OTA_MIN_ATTEMPT_LEFT_MS e OTA_STREAM_GRACE_MS (FW-OTA-BUDGET-01), OFFLINE_IRRIG_LOST_MARK_MIN_MS
@@ -124,7 +132,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.33.2"
+  #define FW_VERSION "5.34.0"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -147,6 +155,8 @@
   #define ENABLE_OLED 1
 #endif
 
+// v5.34.0 (FW-LOG-LVL-01): 0=ERR | 1=+WRN | 2=+INF e marcos (jardim) | 3=+DBG (bancada).
+// A caixa-preta grava ERR, WRN e marcos sempre, qualquer que seja o nível.
 #ifndef LOG_LEVEL
   #define LOG_LEVEL 2
 #endif
@@ -265,6 +275,8 @@ static constexpr uint32_t NET_SUPERVISOR_LOG_FAST_WINDOW_MS = 120000UL;
 static constexpr uint32_t NET_SUPERVISOR_LOG_SLOW_EVERY_MS  = 300000UL;
 static constexpr uint32_t NET_LOG_BURST                     = 3;
 static constexpr uint32_t NET_LOG_SUMMARY_EVERY_MS          = 300000UL;
+// v5.34.0 (FW-LOG-NET-01): RSSI guardado a cada 10 s com o Wi-Fi conectado (vai na linha da queda)
+static constexpr uint32_t NET_RSSI_SAMPLE_MS                = 10000UL;
 static constexpr uint32_t PRESENCE_HEARTBEAT_EVERY_MS   = 300000UL;              // Reenvia presença online a cada 5 min (cura perda de Birth)
 static constexpr uint8_t  PRESENCE_QOS                  = 1;
 static constexpr bool     PRESENCE_RETAIN               = true;
@@ -400,6 +412,17 @@ static constexpr uint32_t SD_HK_CONTINUE_MS            = 15000UL;    // rodada i
 static constexpr uint32_t SD_HK_BUSY_RETRY_MS          = 60000UL;    // válvula aberta/OTA/sem hora: 1 min
 static constexpr uint32_t SD_HK_MAX_DELETES_PER_PASS   = 40;         // dias apagados por rodada (no máximo)
 static constexpr uint32_t SD_SPACE_REFRESH_MS          = 600000UL;   // mede o espaço a cada 10 min
+// v5.34.0 (FW-BLACKBOX-01): caixa-preta no cartão (só avisos, erros e marcos; um arquivo por dia UTC).
+// O normal esperado é 10-60 KB/dia; os tetos só existem para um dia muito ruim não encher o cartão.
+static constexpr uint32_t BB_KEEP_DAYS                 = 7;          // apaga os dias mais velhos que isso
+static constexpr uint32_t BB_DAY_CAP_BYTES             = 1048576UL;  // 1 MB por dia (passou: para e conta bb_cap)
+static constexpr uint64_t BB_TOTAL_CAP_BYTES           = 8ULL * 1024ULL * 1024ULL;  // 8 MB na pasta /bb
+static constexpr uint32_t BB_NODATE_CAP_BYTES          = 65536UL;    // /bb/sem_hora.txt (linhas sem hora)
+static constexpr uint32_t BB_FLUSH_EVERY_MS            = 5000UL;     // grava em lote a cada 5 s...
+static constexpr uint32_t BB_FLUSH_MAX_BYTES_PER_TICK  = 1536UL;     // ...no máximo isto por volta do laço
+static constexpr uint32_t BB_HK_EVERY_MS               = 21600000UL; // limpeza da pasta a cada 6 h (e na troca de dia)
+static constexpr uint32_t BB_MIN_FREE_HEAP             = 16384UL;    // RAM baixa: não grava (FW-SD-RAM-02)
+static constexpr uint32_t BB_WRITE_FAIL_BACKOFF_MS     = 60000UL;    // gravação falhou: espera 1 min
 static constexpr size_t   PENDING_LINE_MAX             = 1500;
 static constexpr uint32_t SD_REINIT_COOLDOWN_MS        = 30000UL;
 // v5.28.1: o cartão falhava SEMPRE na 1a montagem do boot (f_mount (3)) e só voltava 30 s depois.
@@ -474,10 +497,12 @@ static constexpr uint32_t OTA_HTTP_TIMEOUT_MS         = 20000UL;  // Timeout de 
 static constexpr uint32_t OTA_MAX_ATTEMPTS            = 3;        // (até v5.28.2) substituído por OTA_RESUME_MAX_TRIES na v5.29.0
 static constexpr uint32_t OTA_WIFI_WAIT_MS            = 20000UL;  // Tempo máximo esperando Wi-Fi voltar entre tentativas OTA
 static constexpr uint32_t OTA_MAX_ATTEMPT_TIME_MS     = 180000UL; // Tempo máximo permitido por tentativa de download (3 min)
-// v5.29.0 (FW-OTA-4): download retomável. A URL pré-assinada vale 600 s; o OTA tenta por até
-// 8 min (cobre também o plano B: ~20 s de reboot + até 90 s esperando o Wi-Fi), retomando do
-// byte onde parou. Espera entre tentativas: 4, 8, 16 e depois 30 s.
-static constexpr uint32_t OTA_RESUME_BUDGET_MS        = 480000UL;
+// v5.29.0 (FW-OTA-4): download retomável, retomando do byte onde parou. Espera entre tentativas:
+// 4, 8, 16 e depois 30 s. v5.33.3 (FW-OTA-BUDGET-02): prazo de 8 -> 12 min (TB-42: 5 quedas
+// consumiram 445,6 s de 480 s); o link da SendCommand 5.46.1 vale 900 s. Com a SendCommand antiga
+// (600 s) o prazo fica em ~570 s, pela validade do link. Teste de contrato:
+// backend/tests/caracterizacao/test_ota_url_ttl_v5461.py (prazo cabe no link e no aviso do site).
+static constexpr uint32_t OTA_RESUME_BUDGET_MS        = 720000UL;
 static constexpr uint32_t OTA_MIN_ATTEMPT_LEFT_MS     = 20000UL;   // v5.33.2 (FW-OTA-BUDGET-01): menos que isto até o prazo = não abre conexão nova
 static constexpr uint32_t OTA_STREAM_GRACE_MS         = 60000UL;   // v5.33.2 (FW-OTA-BUDGET-01): download em curso pode passar do prazo no máx. isto (MQTT parado; sem cartão, a fila de RAM tem 12 leituras)
 static constexpr uint32_t OTA_RESUME_MAX_TRIES        = 10;

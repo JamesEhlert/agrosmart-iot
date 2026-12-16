@@ -1,0 +1,260 @@
+{
+  "versao": "1.7",
+  "estado": "projeto aprovado pelo titular (rev. 1.7, 15/12/2026: lista de compras só com o essencial): ainda não montado; os valores marcados 'ajustar' saem dos testes de bancada",
+  "placa": "ESP32 DOIT DevKit V1",
+  "trilhos": {
+    "V_TOMADA": {
+      "tensao": "5,0 a 5,3 V",
+      "descricao": "saída da Fonte 1 (5 V, na tomada); vai a 0 V quando falta luz"
+    },
+    "V_SIS": {
+      "tensao": "4,5 a 5,0 V",
+      "descricao": "alimentação do ESP32 (pino 5V/VIN); vem da tomada por D1 ou do elevador da bateria"
+    },
+    "V_BAT": {
+      "tensao": "3,0 a 4,2 V",
+      "descricao": "célula de lítio depois da placa de proteção"
+    },
+    "3V3": {
+      "tensao": "3,3 V",
+      "descricao": "regulador da DevKit; sensores, cartão, display e entrada do relé"
+    },
+    "V_RELE": {
+      "tensao": "5,0 V; 0 V sem tomada",
+      "descricao": "Fonte 2, só para a bobina do relé (JD-VCC); também cai com a falta de luz"
+    },
+    "GND_RELE": {
+      "tensao": "0 V do relé",
+      "descricao": "negativo da Fonte 2; NÃO liga no GND da estação (o optoacoplador do módulo isola)"
+    },
+    "GND": {
+      "tensao": "0 V",
+      "descricao": "referência única da estação, ligada em estrela num borne"
+    }
+  },
+  "gpio": {
+    "PIN_VALVE": {
+      "gpio": 26,
+      "sinal": "IN1 e IN2 (em ponte) do módulo relé",
+      "firmware": "definido"
+    },
+    "PIN_BATTERY": {
+      "gpio": 36,
+      "sinal": "meio do divisor R3/R4 (tensão da bateria ÷ 2)",
+      "firmware": "definido"
+    },
+    "REDE_PRESENTE": {
+      "gpio": 39,
+      "sinal": "meio do divisor R1/R2 (V_TOMADA × 0,59)",
+      "firmware": "reservado"
+    }
+  },
+  "componentes": {
+    "FONTE": {
+      "valor": "5 V, 2 A ou mais",
+      "funcao": "Fonte 1: estação, sensores e bateria; ≥ 5,05 V com carga (TB-E1)"
+    },
+    "FONTE2": {
+      "valor": "5 V, 0,5 A ou mais",
+      "funcao": "Fonte 2: só as bobinas do relé, com GND próprio; certificada (2ª Motorola, já em casa)"
+    },
+    "D1": {
+      "valor": "1N5822 (Schottky 3 A)",
+      "funcao": "tomada → V_SIS; impede a bateria de voltar para V_TOMADA",
+      "comprar": true
+    },
+    "D2": {
+      "valor": "1N4734A (zener 5,6 V 1 W)",
+      "funcao": "grampo de V_SIS: protege o ESP32 se o elevador desregular",
+      "comprar": true
+    },
+    "U1": {
+      "valor": "HW-357B (4056D+MT3608)",
+      "funcao": "carrega a célula a 1 A e gera V_SIS quando falta luz"
+    },
+    "U2": {
+      "valor": "DW01 + 8205A",
+      "funcao": "BMS já presa na célula: corta 4,3 V, 2,4 V, ~3 A e curto"
+    },
+    "U3": {
+      "valor": "ESP32-C3 SuperMini",
+      "funcao": "supervisor (vigia): 5 V por J2, regulador próprio; sinais à parte"
+    },
+    "BT1": {
+      "valor": "18650 Li-ion 3,6 V 3200 mAh",
+      "funcao": "bateria de reserva (2ª célula igual em paralelo é opcional)"
+    },
+    "F2": {
+      "valor": "fusível 2 A rápido",
+      "funcao": "segunda barreira contra curto no fio da bateria",
+      "comprar": true
+    },
+    "R1": {
+      "valor": "47 kΩ",
+      "funcao": "divisor de rede presente (de V_TOMADA ao GPIO39)",
+      "comprar": true
+    },
+    "R2": {
+      "valor": "68 kΩ",
+      "funcao": "divisor de rede presente (do GPIO39 ao GND)",
+      "comprar": true
+    },
+    "R3": {
+      "valor": "100 kΩ",
+      "funcao": "divisor da bateria (de BAT+ ao GPIO36)",
+      "comprar": true
+    },
+    "R4": {
+      "valor": "100 kΩ",
+      "funcao": "divisor da bateria (do GPIO36 ao GND)",
+      "comprar": true
+    },
+    "R5": {
+      "valor": "10 kΩ",
+      "funcao": "pull-up VCC↔IN1 (= R6 do doc do C3, HW-01): relé desligado no reset",
+      "comprar": true
+    },
+    "R6": {
+      "valor": "1 kΩ",
+      "funcao": "descarga de V_TOMADA: sem tomada o trilho vai mesmo a 0 V",
+      "comprar": true
+    },
+    "R7": {
+      "valor": "100 kΩ",
+      "funcao": "divisor da bateria do C3 (de BAT+ ao GPIO0 do C3), junto do borne BAT+",
+      "comprar": true
+    },
+    "R8": {
+      "valor": "100 kΩ",
+      "funcao": "divisor da bateria do C3 (do GPIO0 do C3 ao GND)",
+      "comprar": true
+    },
+    "C1": {
+      "valor": "22 µF / 25 V",
+      "funcao": "entre JD-VCC e GND_R: reserva para a bobina (1000 µF se sobrar)"
+    },
+    "C2": {
+      "valor": "100 nF cerâmico",
+      "funcao": "em paralelo com C1 (ruído rápido)",
+      "comprar": true
+    },
+    "C3": {
+      "valor": "1000 µF / 16 V",
+      "funcao": "entre V_SIS e GND, junto do pino 5V: troca sem reinício",
+      "comprar": true
+    },
+    "C4": {
+      "valor": "100 nF cerâmico",
+      "funcao": "em paralelo com C3",
+      "comprar": true
+    },
+    "C5": {
+      "valor": "100 nF cerâmico",
+      "funcao": "filtro do GPIO39, junto do pino",
+      "comprar": true
+    },
+    "C6": {
+      "valor": "100 nF cerâmico",
+      "funcao": "filtro do GPIO36, junto do pino",
+      "comprar": true
+    },
+    "C7": {
+      "valor": "100 nF cerâmico",
+      "funcao": "filtro do GPIO0 do C3, junto do pino",
+      "comprar": true
+    },
+    "K1": {
+      "valor": "JQC-3FF-S-Z 5 V (canais 1 e 2)",
+      "funcao": "relé optoacoplado, ativo em LOW; canal 1 na fase, canal 2 no neutro"
+    },
+    "F1": {
+      "valor": "fusível 1 A retardado",
+      "funcao": "na fase que vai para a válvula",
+      "comprar": true
+    },
+    "RV1": {
+      "valor": "varistor 275 V CA (S20D431)",
+      "funcao": "nos bornes da válvula: corta o pico ao desligar",
+      "comprar": true
+    },
+    "DR": {
+      "valor": "DR 30 mA bipolar",
+      "funcao": "proteção de pessoas: água + 220 V"
+    },
+    "Y1": {
+      "valor": "válvula solenoide 220 V CA",
+      "funcao": "normalmente fechada; abre só com o relé fechado"
+    }
+  },
+  "ligacoes": [
+    {"de": "FONTE.+", "para": "V_TOMADA"},
+    {"de": "FONTE.-", "para": "GND"},
+    {"de": "V_TOMADA", "para": "R6.1"},
+    {"de": "R6.2", "para": "GND"},
+    {"de": "V_TOMADA", "para": "R1.1"},
+    {"de": "R1.2", "para": "GPIO39"},
+    {"de": "GPIO39", "para": "R2.1"},
+    {"de": "R2.2", "para": "GND"},
+    {"de": "GPIO39", "para": "C5.1"},
+    {"de": "C5.2", "para": "GND"},
+    {"de": "V_TOMADA", "para": "U1.IN+"},
+    {"de": "U1.IN-", "para": "GND"},
+    {"de": "U1.OUT-", "para": "GND"},
+    {"de": "U1.OUT+", "para": "V_SIS"},
+    {"de": "V_TOMADA", "para": "D1.anodo"},
+    {"de": "D1.catodo", "para": "V_SIS"},
+    {"de": "V_SIS", "para": "D2.catodo"},
+    {"de": "D2.anodo", "para": "GND"},
+    {"de": "V_SIS", "para": "C3.+"},
+    {"de": "C3.-", "para": "GND"},
+    {"de": "V_SIS", "para": "C4.1"},
+    {"de": "C4.2", "para": "GND"},
+    {"de": "V_SIS", "para": "ESP32.5V"},
+    {"de": "V_SIS", "para": "U3.5V", "nota": "pela ponte J2 do supervisor (HW-02); os sinais D4, D13 e EN ficam no projeto do supervisor"},
+    {"de": "U3.GND", "para": "GND"},
+    {"de": "ESP32.GND", "para": "GND"},
+    {"de": "U1.BAT+", "para": "F2.1"},
+    {"de": "F2.2", "para": "U2.P+"},
+    {"de": "U1.BAT-", "para": "U2.P-"},
+    {"de": "U2.B+", "para": "BT1.+"},
+    {"de": "U2.B-", "para": "BT1.-"},
+    {"de": "U1.BAT+", "para": "R3.1"},
+    {"de": "R3.2", "para": "GPIO36"},
+    {"de": "GPIO36", "para": "R4.1"},
+    {"de": "R4.2", "para": "GND"},
+    {"de": "GPIO36", "para": "C6.1"},
+    {"de": "C6.2", "para": "GND"},
+    {"de": "U1.BAT+", "para": "R7.1", "nota": "R7 fica junto do borne BAT+: um curto no fio até o C3 passa por 100 kΩ"},
+    {"de": "R7.2", "para": "U3.GPIO0"},
+    {"de": "U3.GPIO0", "para": "R8.1"},
+    {"de": "R8.2", "para": "GND"},
+    {"de": "U3.GPIO0", "para": "C7.1"},
+    {"de": "C7.2", "para": "GND"},
+    {"de": "FONTE2.+", "para": "V_RELE"},
+    {"de": "FONTE2.-", "para": "GND_RELE"},
+    {"de": "V_RELE", "para": "K1.JD-VCC", "nota": "jumper JD-VCC↔VCC retirado"},
+    {"de": "K1.GND", "para": "GND_RELE", "nota": "GND do lado da bobina; o GND do conector de entrada fica sem ligar no ESP32"},
+    {"de": "K1.JD-VCC", "para": "C1.+"},
+    {"de": "C1.-", "para": "GND_RELE"},
+    {"de": "K1.JD-VCC", "para": "C2.1"},
+    {"de": "C2.2", "para": "GND_RELE"},
+    {"de": "3V3", "para": "K1.VCC"},
+    {"de": "K1.VCC", "para": "R5.1"},
+    {"de": "R5.2", "para": "K1.IN1"},
+    {"de": "GPIO26", "para": "K1.IN1"},
+    {"de": "REDE.L", "para": "DR.L"},
+    {"de": "REDE.N", "para": "DR.N"},
+    {"de": "DR.L'", "para": "FONTE.L"},
+    {"de": "DR.N'", "para": "FONTE.N"},
+    {"de": "DR.L'", "para": "FONTE2.L"},
+    {"de": "DR.N'", "para": "FONTE2.N"},
+    {"de": "DR.L'", "para": "F1.1"},
+    {"de": "F1.2", "para": "K1.COM1"},
+    {"de": "K1.NA1", "para": "Y1.1"},
+    {"de": "DR.N'", "para": "K1.COM2", "nota": "corte bipolar: a tomada brasileira não tem polaridade"},
+    {"de": "K1.NA2", "para": "Y1.2"},
+    {"de": "K1.IN1", "para": "K1.IN2", "nota": "ponte: os dois canais ligam juntos pelo GPIO26"},
+    {"de": "Y1.1", "para": "RV1.1"},
+    {"de": "RV1.2", "para": "Y1.2"}
+  ]
+}

@@ -41,6 +41,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | [Glossário](especificacao/glossario.md) | Termos do projeto |
 | [Contratos (OpenAPI e AsyncAPI)](contratos/) | API REST e mensagens MQTT, conferidos contra o código no CI |
 | [Hardware](hardware/README.md) | Lista de materiais, pinagem, [esquema elétrico](hardware/esquema-eletrico.svg) gerado e conferido contra o firmware, alimentação, testes de bancada |
+| [Energia e bateria de reserva](hardware/energia-e-reserva.md) | Projeto da alimentação no jardim: troca automática para a bateria, trava da válvula por fiação, contas de corrente e tensão, [diagrama](hardware/energia-reserva.svg) gerado, testes de bancada e modos de falha |
 | [Política de versões](versionamento.md) | Versão no ar de cada componente, tags, releases, SemVer adaptado |
 | [Estratégia de testes](testing.md) | O que cada suíte cobre e como rodar (inglês) |
 

@@ -305,7 +305,10 @@ void taskSensors(void* pvParameters) {
     data.sampled_wifi_conn = g_wifiConnected;
     data.sampled_rssi = g_wifiConnected ? WiFi.RSSI() : 0;
 
-    LOGD("[SENSORS] seq=%lu ts=%lu temp=%.2fC hum=%.2f%% p=%.2fhPa soil=%d%%(raw=%d fault=%d) luz=%d%% chuva=%d%%(raw=%d det=%d) uv=%.2f soil_mv=%u",
+    // v5.34.0 (FW-LOG-LVL-01): INF (antes DBG). Com o nível novo (2 = sem DBG) a linha da leitura
+    // continua no monitor: tools/debug/solo_bancada.py depende dela, e no jardim (15-30 min) são
+    // 48-96 linhas por dia. Não vai para a caixa-preta (INF).
+    LOGI("[SENSORS] seq=%lu ts=%lu temp=%.2fC hum=%.2f%% p=%.2fhPa soil=%d%%(raw=%d fault=%d) luz=%d%% chuva=%d%%(raw=%d det=%d) uv=%.2f soil_mv=%u",
          static_cast<unsigned long>(data.seq), static_cast<unsigned long>(data.timestamp),
          data.air_temp, data.air_hum, data.pressure_valid ? data.pressure_hpa : 0.0f,
          data.soil_moisture, data.soil_raw, static_cast<int>(data.soil_fault),

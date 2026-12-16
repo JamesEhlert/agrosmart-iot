@@ -51,6 +51,24 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  supervisor-host-tests:
+    # sup 1.0.0 (14/12/2026): external ESP32-C3 supervisor. State machine, battery rules and the wire
+    # protocol with both ends simulated, main.cpp against ESP-IDF 4.4 stubs, and source guards (no radio,
+    # the station EN pin only as input or open-drain low), including a self-test of those guards.
+    name: Supervisor ESP32-C3 host tests (g++ C++17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Run the supervisor host suite
+        run: |
+          set -o pipefail
+          bash firmware/supervisor-c3/test_host/rodar_todos.sh | tee "$RUNNER_TEMP/sup.txt"
+          { echo "### Supervisor ESP32-C3 host tests"; echo '```'; cat "$RUNNER_TEMP/sup.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   sanitizers:
     name: Host tests under AddressSanitizer + UndefinedBehaviorSanitizer
     runs-on: ubuntu-latest
@@ -128,6 +146,8 @@ jobs:
           SIZE=$(stat -c%s "$BIN")
           SLOT=1966080   # app0/app1 size in min_spiffs.csv (0x1E0000): the OTA slot
           VER=$(sed -nE 's/.*-D FW_VERSION=\\"([0-9.]+)\\".*/\1/p' platformio.ini)
+          # CI-10 (repo 1.16.4): an empty VER would make the grep below always match (grep "" matches anything)
+          [ -n "$VER" ] || { echo "::error::FW_VERSION not found in platformio.ini"; exit 1; }
           grep -aq "$VER" "$BIN" || { echo "::error::FW_VERSION $VER not found in the image"; exit 1; }
           [ "$SIZE" -lt "$SLOT" ] || { echo "::error::image ($SIZE B) does not fit the OTA slot ($SLOT B)"; exit 1; }
           {

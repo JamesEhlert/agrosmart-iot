@@ -4,9 +4,15 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-12T20:00:00Z (UTC)
-VERSAO: v5.46.0 — DEMO-LOCK-01 (código certo sempre entra) + DEMO-ACCT-01 (conta Demo se recria) + LOG-MIN-01 + CORS-02
+ULTIMA ATUALIZACAO: 2026-12-14T01:00:00Z (UTC)
+VERSAO: v5.46.1 — FW-OTA-BUDGET-02 (link do OTA vale 15 min) sobre a v5.46.0 (passe do convidado blindado)
 =====================================================================================
+CHANGELOG v5.46.1 (2026-12-14, TB-42 de 13/12):
+- FW-OTA-BUDGET-02: o link pré-assinado do OTA passa de 600 s para 900 s (`OTA_PRESIGNED_URL_TTL_SEC`).
+  No TB-42 (5 quedas do roteador, a última a 96 %) o download levou 445,6 s do prazo de 480 s da
+  estação; a fw 5.33.3 sobe o prazo para 720 s e a estação usa o menor entre o prazo dela e a validade
+  do link menos 20 s. Faixa travada em 900..1800 s: valor menor (inclusive um 600 antigo na variável de
+  ambiente) volta para 900; maior fica em 1800. O link continua fora dos logs.
 CHANGELOG v5.46.0 (2026-12-12, auditoria de segurança de 10/12: blindar o passe do convidado):
 - DEMO-LOCK-01: no resgate do passe, o hash do código é comparado ANTES do bloqueio anti-força-bruta.
   O código CERTO entra mesmo com o passe "travado" (antes, 30 códigos errados de qualquer pessoa, com o
@@ -372,7 +378,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.46.0",
+        "fw_backend": "v5.46.1",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -483,7 +489,13 @@ SOIL_ADC_MAX_VALID = 4080
 SOIL_CALIB_MIN_DELTA = 100
 
 OTA_S3_BUCKET = os.getenv("OTA_S3_BUCKET", "").strip()
-OTA_PRESIGNED_URL_TTL_SEC = _env_int("OTA_PRESIGNED_URL_TTL_SEC", 600, min_val=30)
+# v5.46.1 (FW-OTA-BUDGET-02): 900 s cobrem o prazo de 720 s da fw 5.33.3 + reinício limpo + folga de 20 s.
+OTA_PRESIGNED_URL_TTL_SEC_MIN = 900
+OTA_PRESIGNED_URL_TTL_SEC_MAX = 1800
+OTA_PRESIGNED_URL_TTL_SEC = _env_int(
+    "OTA_PRESIGNED_URL_TTL_SEC", OTA_PRESIGNED_URL_TTL_SEC_MIN,
+    min_val=OTA_PRESIGNED_URL_TTL_SEC_MIN, max_val=OTA_PRESIGNED_URL_TTL_SEC_MAX,
+)
 OTA_REQUIRE_SIGNATURE = _env_bool_default_true("OTA_REQUIRE_SIGNATURE")
 OTA_SIGNING_PUBKEY_PEM_B64 = os.getenv("OTA_SIGNING_PUBKEY_PEM_B64", "").strip()
 OTA_SIG_ALG_V1 = "ecdsa-p256-sha256-v1"

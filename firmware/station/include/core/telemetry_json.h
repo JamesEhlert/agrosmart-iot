@@ -48,6 +48,7 @@ inline void setCounter(JsonObject o, const char* key, T v) {
 
 // Do menos útil para o mais útil. Só diagnóstico; a estação continua com tudo na RAM/log.
 static const char* const TRIM_ORDER[] = {
+  "bb_drop", "bb_cap", "bb_err",  // v5.34.0 (FW-BLACKBOX-01): o cartão já tem o detalhe
   "stk", "bmp_temp",  // v5.31.0: diagnóstico novo sai primeiro
   "disp_tap_ign", "disp_pause", "hist_del", "hist_days", "heap_min_up", "i2c_rec", "i2c_err", "crash_streak",
   "ack_evicted", "ack_repaired", "ack_write_fail", "ack_besteffort", "ack_abandoned",

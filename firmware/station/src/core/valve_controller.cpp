@@ -42,6 +42,11 @@ void valveSetOffLocked() {
   valveWriteStateAtomic(false, 0);
   g_valveGuardCapDeadlineMs.store(0);
   if (wasOpen) { uint32_t t = msNow(); g_valveLastClosedMs.store(t ? t : 1); }
+  if (wasOpen) {  // v5.34.0 (FW-LOG-MARK-01): marco do OFF com o tempo real aberta (só se estava aberta)
+    const uint32_t openMs = g_valveContinuousOnStartMs ? static_cast<uint32_t>(msNow() - g_valveContinuousOnStartMs) : 0;
+    LOGM("[VALVULA] OFF | aberta por %lu.%lu s | cmd=%s", static_cast<unsigned long>(openMs / 1000UL),
+         static_cast<unsigned long>((openMs % 1000UL) / 100UL), g_activeCommandId[0] ? g_activeCommandId : "-");
+  }
   g_valveContinuousOnStartMs = 0;
   g_valveLastDebugMs = 0;
   // Keep active recovery evidence until terminal ACK is durably committed.
@@ -78,7 +83,7 @@ void valveSetOnForLocked(uint32_t durationS, const char* cmdId) {
     g_activeStartEpoch.store(isValidEpoch(startEp) ? startEp : 0);
     // Durable reservation already committed before activation.
   }
-  LOGI("[VALVULA] ON por %lus (cmd=%s)", static_cast<unsigned long>(durationS), cmdId ? cmdId : "-");
+  LOGM("[VALVULA] ON por %lus (cmd=%s)", static_cast<unsigned long>(durationS), cmdId ? cmdId : "-");
   requestDeferredTelemetryAfterValve("valve_on");
 }
 

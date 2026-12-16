@@ -6,7 +6,8 @@
       1. cada GPIO de ligacoes.json é igual ao #define de firmware .../config/board_pins.h,
          e todo pino definido no firmware está no esquema;
       2. cada endereço I²C é igual à constante de firmware .../hal/i2c_bus.h;
-      3. o SVG guardado é exatamente o que o gerador produz hoje (ninguém editou à mão).
+      3. o SVG guardado é exatamente o que o gerador produz hoje (ninguém editou à mão);
+      4. o diagrama de energia e bateria de reserva (energia.py verificar, mesma pasta).
 
 A fonte da verdade é o firmware. Mudou um pino? Atualize ligacoes.json, rode "gerar" e commite os dois.
 """
@@ -393,7 +394,8 @@ def main(argv):
         print("gravado: " + os.path.relpath(SVG))
         return 0
     if len(argv) == 2 and argv[1] == "verificar":
-        return verificar()
+        import energia  # diagrama de energia e bateria de reserva (energia.json → ../energia-reserva.svg)
+        return verificar() | energia.verificar()
     print(__doc__)
     return 2
 

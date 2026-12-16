@@ -3,7 +3,7 @@
  * Nunca toca a produção: o site sobe pelo `e2e/vite.e2e.config.ts` e todo pedido para fora do
  * `localhost` é bloqueado e registrado (o teste falha se algum for para um endereço real).
  *   npm run test:e2e            (computador e celular)
- * No CI roda no 6º check do `pr-checks.yml`.
+ * No CI: workflow do site (`web.yml` no repositório público; no de origem, o check do site nos PRs).
  */
 import { defineConfig, devices } from '@playwright/test';
 

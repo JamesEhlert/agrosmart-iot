@@ -128,7 +128,7 @@ static void localValveOff(const char* why) {
     unlockSem(valveMutex);
   }
   valveApplyCommand(false, 0);  // nunca bloqueado: fecha mesmo sem o mutex (fail-safe)
-  LOGI("[LOCAL][IRRIG] Botao: valvula DESLIGADA (evt=%s motivo=%s interrompido=%s)",
+  LOGM("[LOCAL][IRRIG] Botao: valvula DESLIGADA (evt=%s motivo=%s interrompido=%s)",
        id[0] ? id : "-", why, interruptedId[0] ? interruptedId : "-");
   if (interruptedId[0] != '\0') enqueueAck(interruptedId, "done", "off", 0, why, nullptr);
   if (id[0] != '\0') enqueueAck(id, "done", "off", 0, why, nullptr, interruptedId[0] ? interruptedId : nullptr);
@@ -213,7 +213,7 @@ static void localValveOn() {
     ackFloodConsume(msNow());
     safeCopy(s_irrigOnByThisPress, sizeof(s_irrigOnByThisPress), id);
     enqueueAck(id, "started", "on", duration, nullptr, nullptr);
-    LOGI("[LOCAL][IRRIG] Botao: valvula LIGADA por %ld s (evt=%s)", static_cast<long>(duration), id);
+    LOGM("[LOCAL][IRRIG] Botao: valvula LIGADA por %ld s (evt=%s)", static_cast<long>(duration), id);
   } else {
     enqueueAck(id, "failed", "on", duration, "valve_not_on", "valve_failed_to_start");
   }
@@ -272,7 +272,7 @@ void offlineIrrigationNoteCloudLost(uint32_t nowMs) {
   s_lostMarkMs = nowMs;
   s_cloudSeenSinceLoss = false;
   writeNvsEpoch(K_CLOUD_EP, ep);
-  LOGI("[OFFLINE-IRRIG] Nuvem perdida: marca \"última conexão\" gravada agora (as 24 h contam daqui).");
+  LOGM("[OFFLINE-IRRIG] Nuvem perdida: marca \"última conexão\" gravada agora (as 24 h contam daqui).");
 }
 
 // LIGAR da rega de emergência: as MESMAS travas do botão, mas recusa sem ACK (é a estação que
@@ -369,7 +369,7 @@ void offlineIrrigationTick(uint32_t nowMs, uint32_t bootOfflineMs) {
     s_emgLastLogMs = nowMs;
     const long semNuvemH = (in.haveLastCloud && in.epochValid && in.nowEp >= in.lastCloudEp)
                                ? static_cast<long>((in.nowEp - in.lastCloudEp) / 3600UL) : -1L;
-    LOGI("[OFFLINE-IRRIG] Rega de emergência: %s (sem a nuvem há %ld h; solo=%d%% falha=%d; meta < %d%%).",
+    LOGM("[OFFLINE-IRRIG] Rega de emergência: %s (sem a nuvem há %ld h; solo=%d%% falha=%d; meta < %d%%).",
          offirr::verdictName(v), semNuvemH, in.soilPct, static_cast<int>(in.soilFault), OFFLINE_IRRIG_SOIL_MAX_PCT);
   }
   if (v != offirr::Fire) return;
@@ -676,7 +676,7 @@ bool localControlsApplyConfig(JsonDocument& doc, const char** reasonOut, const c
     s_dispWake.store(true);
   }
   *reasonOut = (hasMode && hasBtn) ? "local_config_updated" : (hasMode ? "display_updated" : "buttons_updated");
-  LOGI("[LOCAL][CONFIG] %s (display_mode=%s minutos=%ld btn_irrig_min=%ld)", *reasonOut,
+  LOGM("[LOCAL][CONFIG] %s (display_mode=%s minutos=%ld btn_irrig_min=%ld)", *reasonOut,
        hasMode ? doc["display_mode"].as<const char*>() : "-", minutes, hasBtn ? btn : -1L);
   return true;
 }

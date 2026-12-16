@@ -6,6 +6,12 @@
  * REVISÃO: 2026-12-08 UTC (v5.30.5 FW-LOG-3: DNS do endpoint conferido antes do MQTT; log de quedas
  *          longas resumido — reinícios do rádio e "sem MQTT" — com core/log_gate.h)
  * REVISÃO ANTERIOR: 2026-12-06 UTC (v5.28.0)
+ * CHANGELOG 2026-12-14 (v5.34.0, só log e caixa-preta; nenhuma regra de rede mudou):
+ * - FW-LOG-NET-01: motivo da queda do Wi-Fi (evento do rádio: código + nome), RSSI antes da queda,
+ *   canal e quanto ficou conectado; linha NO INSTANTE em que a sessão MQTT cai (estado, session_seq,
+ *   duração); "fora por X" quando o Wi-Fi e o MQTT voltam.
+ * - FW-LOG-MASK-01: sem IP local e SSID como "***". FW-LOG-RBINTENT-01: reinícios por restartWithIntent().
+ * - FW-BLACKBOX-01: bbFlushTick() grava a caixa-preta em lote (esta tarefa é a dona do cartão).
  * PROPÓSITO: Implementação da taskNetworkStorage (dona exclusiva do PubSubClient e
  *            orquestradora de rede, persistência WAL no SD e ciclo OTA).
  * CHANGELOG 2026-12-12 (v5.33.0):
@@ -47,14 +53,17 @@
 #include "config/system_types.h"
 #include "core/ack_outbox.h"
 #include "core/command_parser.h"
+#include "core/log_format.h"
 #include "core/log_gate.h"
 #include "core/ota_approval.h"
 #include "core/tel_live_ring.h"
 #include "core/time_math.h"
 #include "core/valve_controller.h"
+#include "core/wifi_reason.h"
 #include "hal/nvs_store.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sd_telemetry_wal.h"
+#include "services/blackbox.h"
 #include "services/diagnostics_service.h"
 #include "services/local_controls.h"
 #include "services/logger.h"
@@ -66,6 +75,7 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
+#include <atomic>
 
 #if __has_include("secrets.h")
   #include "secrets.h"
@@ -98,8 +108,16 @@ static bool controlledRebootIfAllowed(const char* why) {
   LOGE("====================================================================");
   gracefulDrainBeforeOtaReboot(why);
   delay(300);
-  ESP.restart();
+  restartWithIntent(why);  // v5.34.0 (FW-LOG-RBINTENT-01)
   return true;
+}
+
+// v5.34.0 (FW-LOG-NET-01): motivo que o rádio informa a cada queda/tentativa que falha. O núcleo
+// chama isto na tarefa de eventos do Wi-Fi: só guarda o número (o log é feito pela tarefa de rede).
+static std::atomic<uint32_t> s_wifiLastReason{0};
+static void onWifiDisconnectedEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+  (void)event;
+  s_wifiLastReason.store(static_cast<uint32_t>(info.wifi_sta_disconnected.reason));
 }
 
 static void closeValveIfActiveByNetSupervisor() {
@@ -177,8 +195,17 @@ void taskNetworkStorage(void* pvParameters) {
   client.setBufferSize(MQTT_BUFFER_SIZE);
   client.setKeepAlive(static_cast<uint16_t>(MQTT_KEEPALIVE_S));  // v5.28.2: mesma base de TEL_CONFIRM_MS
   client.setSocketTimeout(10);
+  WiFi.onEvent(onWifiDisconnectedEvent, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);  // v5.34.0 (FW-LOG-NET-01)
 
   BackoffState wifiB, mqttB;
+  // v5.34.0 (FW-LOG-NET-01): estado só para o log da rede
+  uint32_t wifiDownSinceMs = 0;   // 0 = não estava fora (ou ainda não conectou nenhuma vez)
+  uint32_t mqttUpSinceMs = 0;     // 0 = sem sessão
+  uint32_t mqttDownSinceMs = 0;
+  uint32_t mqttDrops = 0;
+  int      lastRssi = 0;
+  long     wifiChannel = 0;
+  uint32_t lastRssiSampleMs = 0;
   uint32_t lastWifiBeginMs = msNow();
   uint32_t netDisconnectedSinceMs = msNow();
   uint32_t lastMqttStuckCheckMs = 0;   // v5.29.0 (FW-03)
@@ -206,6 +233,27 @@ void taskNetworkStorage(void* pvParameters) {
 #endif
 
     uint32_t nowLoopMs = msNow();
+
+    // v5.34.0 (FW-LOG-NET-01): linha no instante em que a sessão MQTT acaba (antes a 1a pista vinha
+    // 30 s depois, no aviso do supervisor).
+    if (mqttUpSinceMs != 0 && !(g_mqttConnected && client.connected())) {
+      const int st = client.state();
+      char dur[16];
+      logfmt::formatDuration(dur, sizeof(dur), static_cast<uint32_t>(nowLoopMs - mqttUpSinceMs) / 1000UL);
+      mqttDrops++;
+      const unsigned long seq = static_cast<unsigned long>(g_mqttSessionSeq.load());
+      if (WiFi.status() != WL_CONNECTED) {
+        LOGW("[AWS] Sessão MQTT caiu junto com o Wi-Fi | session_seq=%lu | durou %s | quedas do MQTT desde o boot=%lu",
+             seq, dur, static_cast<unsigned long>(mqttDrops));
+      } else if (st == -1) {  // MQTT_DISCONNECTED: a própria estação fechou (OTA, troca de sessão)
+        LOGM("[AWS] Sessão MQTT encerrada pela estação (OTA ou nova sessão) | session_seq=%lu | durou %s", seq, dur);
+      } else {
+        LOGW("[AWS] Sessão MQTT caiu: state=%d (%s) | session_seq=%lu | durou %s | Wi-Fi ok rssi=%d dBm | quedas do MQTT desde o boot=%lu",
+             st, mqttStateName(st), seq, dur, lastRssi, static_cast<unsigned long>(mqttDrops));
+      }
+      mqttUpSinceMs = 0;
+      mqttDownSinceMs = nowLoopMs != 0 ? nowLoopMs : 1;
+    }
 
     // 1. v5.25.0 (Fase 3B): aprova a partição só após 90s CONTÍNUOS de MQTT (sem aprovação local de 15s)
     otaObservationTick(g_mqttConnected && client.connected());
@@ -261,11 +309,13 @@ void taskNetworkStorage(void* pvParameters) {
         if (offlineElapsedMs >= NET_SUPERVISOR_FIRST_LOG_MS &&
             (lastSupervisorLogMs == 0 || elapsedAtLeast(nowLoopMs, lastSupervisorLogMs, supEveryMs))) {
           lastSupervisorLogMs = nowLoopMs;
-          LOGW("[NET][SUPERVISOR] Sem sessão MQTT há %lus (softReset=%lus | rebootFinal=%lus) | wifiStatus=%d freeHeap=%lu B maxBlock=%lu B",
+          const uint32_t lastWhy = s_wifiLastReason.load();  // v5.34.0 (FW-LOG-NET-01)
+          LOGW("[NET][SUPERVISOR] Sem sessão MQTT há %lus (softReset=%lus | rebootFinal=%lus) | wifiStatus=%d último motivo Wi-Fi=%lu (%s) | freeHeap=%lu B maxBlock=%lu B",
                static_cast<unsigned long>(offlineElapsedMs / 1000UL),
                static_cast<unsigned long>(NET_WIFI_SOFT_RESET_EVERY_MS / 1000UL),
                static_cast<unsigned long>(NET_SUPERVISOR_MAX_OFFLINE_MS / 1000UL),
-               static_cast<int>(WiFi.status()),
+               static_cast<int>(WiFi.status()), static_cast<unsigned long>(lastWhy),
+               wifireason::name(static_cast<uint16_t>(lastWhy)),
                static_cast<unsigned long>(esp_get_free_heap_size()),
                static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
         }
@@ -335,7 +385,7 @@ void taskNetworkStorage(void* pvParameters) {
           rbRecordReasonOnly("net_offline_6h");  // v5.31.0 (FW-LOG-6): o motivo aparece em sys.rb_why
           gracefulDrainBeforeOtaReboot("net_supervisor_auto_reboot");
           delay(300);
-          ESP.restart();
+          restartWithIntent("net_offline_6h");  // v5.34.0 (FW-LOG-RBINTENT-01)
         }
       }
     }
@@ -343,7 +393,20 @@ void taskNetworkStorage(void* pvParameters) {
     // 4. Máquina de Reconexão Wi-Fi Respeitando a Janela de Associação WPA2/DHCP (10s)
     if (WiFi.status() != WL_CONNECTED) {
       if (g_wifiConnected) {
-        LOGW("[NET] Wi-Fi desconectou (status=%d).", static_cast<int>(WiFi.status()));
+        // v5.34.0 (FW-LOG-NET-01): o evento do rádio pode chegar alguns ms depois do status
+        uint32_t why = s_wifiLastReason.load();
+        for (int i = 0; i < 5 && why == 0; i++) {
+          vTaskDelay(pdMS_TO_TICKS(10));
+          why = s_wifiLastReason.load();
+        }
+        char upFor[16];
+        logfmt::formatDuration(upFor, sizeof(upFor),
+                               g_wifiConnectedSinceMs ? static_cast<uint32_t>(msNow() - g_wifiConnectedSinceMs) / 1000UL : 0);
+        LOGW("[NET] Wi-Fi caiu: motivo=%lu (%s: %s) | status=%d | rssi_antes=%d dBm | canal=%ld | conectado por %s | quedas desde o boot=%lu",
+             static_cast<unsigned long>(why), wifireason::name(static_cast<uint16_t>(why)),
+             wifireason::hint(static_cast<uint16_t>(why)), static_cast<int>(WiFi.status()), lastRssi, wifiChannel, upFor,
+             static_cast<unsigned long>(g_wifiDisconnects.load() + 1U));
+        wifiDownSinceMs = msNow() != 0 ? msNow() : 1;
         g_wifiDisconnects++;
         client.disconnect();
         net.stop();
@@ -364,12 +427,16 @@ void taskNetworkStorage(void* pvParameters) {
         // v5.30.5 (FW-LOG-3): a recuperação é a mesma; o log de uma queda longa é resumido.
         uint32_t omitted = 0;
         if (loggate::hit(radioGate, lastWifiBeginMs, NET_LOG_BURST, NET_LOG_SUMMARY_EVERY_MS, omitted)) {
+          // v5.34.0: SSID não aparece nem em parte (FW-LOG-MASK-01); último motivo do rádio (FW-LOG-NET-01)
+          const uint32_t lastWhy = s_wifiLastReason.load();
           if (omitted == 0) {
-            LOGW("[NET] Reiniciando rádio Wi-Fi STA (SSID=%.3s***) | reinício %lu desta queda | próxima tentativa em %lu ms",
-                 WIFI_SSID, static_cast<unsigned long>(radioGate.total), static_cast<unsigned long>(waitMs));
+            LOGW("[NET] Reiniciando rádio Wi-Fi STA (SSID=***) | reinício %lu desta queda | último motivo=%lu (%s) | próxima tentativa em %lu ms",
+                 static_cast<unsigned long>(radioGate.total), static_cast<unsigned long>(lastWhy),
+                 wifireason::name(static_cast<uint16_t>(lastWhy)), static_cast<unsigned long>(waitMs));
           } else {
-            LOGW("[NET] Wi-Fi ainda fora: %lu reinícios do rádio nesta queda (%lu sem linha desde o último aviso) | próxima tentativa em %lu ms",
+            LOGW("[NET] Wi-Fi ainda fora: %lu reinícios do rádio nesta queda (%lu sem linha desde o último aviso) | último motivo=%lu (%s) | próxima tentativa em %lu ms",
                  static_cast<unsigned long>(radioGate.total), static_cast<unsigned long>(omitted),
+                 static_cast<unsigned long>(lastWhy), wifireason::name(static_cast<uint16_t>(lastWhy)),
                  static_cast<unsigned long>(waitMs));
           }
         }
@@ -380,16 +447,32 @@ void taskNetworkStorage(void* pvParameters) {
         g_wifiConnected = true;
         g_wifiConnectedSinceMs = msNow();
         uint32_t radioRestarts = loggate::reset(radioGate);  // v5.30.5 (FW-LOG-3)
-        if (radioRestarts > 0) {
-          LOGI("[NET] Wi-Fi conectado! RSSI=%d dBm (depois de %lu reinício(s) do rádio)", WiFi.RSSI(),
-               static_cast<unsigned long>(radioRestarts));
-        } else {
-          LOGI("[NET] Wi-Fi conectado! RSSI=%d dBm", WiFi.RSSI());
+        // v5.34.0 (FW-LOG-NET-01): marco com RSSI, canal e, depois de uma queda, quanto ficou fora
+        lastRssi = WiFi.RSSI();
+        wifiChannel = static_cast<long>(WiFi.channel());
+        lastRssiSampleMs = msNow();
+        const uint32_t lastWhy = s_wifiLastReason.exchange(0);
+        char extra[112] = "";
+        if (wifiDownSinceMs != 0) {
+          char outFor[16];
+          logfmt::formatDuration(outFor, sizeof(outFor), static_cast<uint32_t>(msNow() - wifiDownSinceMs) / 1000UL);
+          snprintf(extra, sizeof(extra), " | fora por %s | %lu reinício(s) do rádio | último motivo=%lu (%s)", outFor,
+                   static_cast<unsigned long>(radioRestarts), static_cast<unsigned long>(lastWhy),
+                   wifireason::name(static_cast<uint16_t>(lastWhy)));
+        } else if (radioRestarts > 0) {
+          snprintf(extra, sizeof(extra), " | depois de %lu reinício(s) do rádio", static_cast<unsigned long>(radioRestarts));
         }
-        LOGD("[NET] IP local=%s", WiFi.localIP().toString().c_str());
+        wifiDownSinceMs = 0;
+        LOGM("[NET] Wi-Fi conectado! RSSI=%d dBm canal=%ld%s", lastRssi, wifiChannel, extra);
+        LOGD("[NET] DHCP ok (o endereço local não é impresso: FW-LOG-MASK-01).");
         requestAsyncNTP();
         lastNtpRequestMs = msNow();
         ntpSyncInFlight = true;
+      }
+
+      if (elapsedAtLeast(msNow(), lastRssiSampleMs, NET_RSSI_SAMPLE_MS)) {  // v5.34.0 (FW-LOG-NET-01)
+        lastRssi = WiFi.RSSI();
+        lastRssiSampleMs = msNow();
       }
 
       if (ntpSyncInFlight && elapsedAtLeast(msNow(), lastNtpCheckMs, 2000)) {
@@ -418,6 +501,14 @@ void taskNetworkStorage(void* pvParameters) {
       uint32_t hkOff = 0;
       valveReadStateAtomic(hkValveOn, hkOff);
       sdHousekeepingRun(epochNow(), !hkValveOn && !g_otaInProgress);
+    }
+
+    // v5.34.0 (FW-BLACKBOX-01): caixa-preta em lote (barato quando não há o que gravar)
+    {
+      bool bbValveOn = false;
+      uint32_t bbOff = 0;
+      valveReadStateAtomic(bbValveOn, bbOff);
+      bbFlushTick(!g_otaInProgress, !bbValveOn && !g_otaInProgress);
     }
 
     // v5.29.0 (FW-MEM-1): memória fragmentada. Maior bloco livre abaixo de 16 KB por 5 min
@@ -537,13 +628,20 @@ void taskNetworkStorage(void* pvParameters) {
               netDisconnectedSinceMs = 0;
               lastSoftWifiResetMs = 0;
               valveOfflineFailsafeApplied = false;
-              LOGI("[AWS] MQTT conectado e inscrito em %s e %s! (session_seq=%lu | sessao_persistente=%d | buffer=%u B | heap=%lu B)",
+              // v5.34.0 (FW-LOG-NET-01 / MARK-01): marco, com "fora por" depois de uma queda
+              char outFor[16] = "-";
+              if (mqttDownSinceMs != 0) {
+                logfmt::formatDuration(outFor, sizeof(outFor), static_cast<uint32_t>(msNow() - mqttDownSinceMs) / 1000UL);
+              }
+              LOGM("[AWS] MQTT conectado e inscrito em %s e %s! (session_seq=%lu | sessao_persistente=%d | buffer=%u B | heap=%lu B | fora por %s)",
                    g_topicCommand,
                    g_topicAckReceipt,
                    static_cast<unsigned long>(nextSess),
                    MQTT_CLEAN_SESSION ? 0 : 1,
                    static_cast<unsigned>(client.getBufferSize()),
-                   static_cast<unsigned long>(esp_get_free_heap_size()));
+                   static_cast<unsigned long>(esp_get_free_heap_size()), outFor);
+              mqttUpSinceMs = msNow() != 0 ? msNow() : 1;
+              mqttDownSinceMs = 0;
 
               heapMinWatchTick("mqtt_connect");  // v5.29.1 (FW-MEM-3): pico do handshake TLS
               otaOnMqttConnected();

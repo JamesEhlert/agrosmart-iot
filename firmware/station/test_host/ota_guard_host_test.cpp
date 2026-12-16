@@ -5,11 +5,13 @@
 //  - FW-OTA-RACE-01: marca "preparando" desligada em toda saída (RAII).
 //  - FW-OTA-BUDGET-01: teto do OTA para começar tentativa e para o download em curso.
 //  - FW-OTA-DIAG-01: detalhe do OTA interrompido por reinício.
+//  - FW-OTA-BUDGET-02 (v5.33.3): prazo do download de 12 min, dentro do link e do aviso do site.
 // Compilar: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test_host/ota_guard_host_test.cpp -o t && ./t
 // =====================================================================================
 #include "core/ota_guard.h"
 #include "core/ota_probation.h"
 #include "core/reboot_guard.h"
+#include "core/ota_clean_boot.h"
 #include "config/app_config.h"
 #include <cstdio>
 #include <cstring>
@@ -125,6 +127,17 @@ int main() {
     CHECK(!canStartAttempt(dl - 1000u, dl, start, MIN));
     CHECK(!streamOverBudget(dl + 1000u, dl, start, GRACE));
     CHECK(streamOverBudget(dl + GRACE, dl, start, GRACE));
+  }
+
+  // ---------- prazo do download (FW-OTA-BUDGET-02, v5.33.3) ----------
+  {
+    using otaclean::budgetMs;
+    CHECK(OTA_RESUME_BUDGET_MS == 720000u);
+    CHECK(budgetMs(OTA_RESUME_BUDGET_MS, 893, OTA_URL_EXPIRY_MARGIN_S) == 720000u);   // link de 900 s (SendCommand 5.46.1)
+    CHECK(budgetMs(OTA_RESUME_BUDGET_MS, 593, OTA_URL_EXPIRY_MARGIN_S) == 573000u);   // link antigo de 600 s: vale o link
+    CHECK(budgetMs(OTA_RESUME_BUDGET_MS, otaclean::kUnknownLeft, OTA_URL_EXPIRY_MARGIN_S) == 720000u);
+    CHECK(OTA_RESUME_BUDGET_MS > 445600u * 3u / 2u);   // TB-42 (445,6 s) com 50 % de folga
+    CHECK(OTA_RESUME_BUDGET_MS + OTA_STREAM_GRACE_MS + 60000u <= 15u * 60u * 1000u);  // aviso do site (15 min)
   }
 
   // ---------- motivo do OTA interrompido (FW-OTA-DIAG-01) ----------

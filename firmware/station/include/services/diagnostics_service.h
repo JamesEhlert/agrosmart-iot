@@ -50,6 +50,14 @@ extern std::atomic<uint8_t>  g_wdtAddFail;  // v5.33.2 (FW-WDT-CHK-01)
  */
 bool wdtAddCurrentTask(const char* taskName);
 
+/**
+ * v5.34.0 (FW-LOG-RBINTENT-01): TODO reinício por software passa por aqui. Grava na memória RTC
+ * o motivo, o uptime, a hora e o boot_id (services/blackbox.h, restartIntentRecord) e reinicia.
+ * O boot seguinte explica: "[BOOT] reset=sw_reset intencao=<why> | boot anterior ...". Quem chama
+ * continua responsável por fechar a válvula e drenar a fila antes (como já fazia).
+ */
+void restartWithIntent(const char* why);
+
 // Diagnósticos de Boot
 extern uint32_t    g_bootCount;
 extern char        g_bootId[17];

@@ -662,7 +662,7 @@ bool sdBeginWithFreq(uint32_t freqHz) {
   SPI.begin(18, 19, 23, SD_CS_PIN);
   bool ok = SD.begin(SD_CS_PIN, SPI, freqHz, "/sd", SD_MAX_OPEN_FILES);  // v5.32.2 (FW-SD-RAM-01)
   if (ok && SD.cardType() != CARD_NONE) {
-    LOGI("[SD] OK (SPI=%lu Hz) type=%d", static_cast<unsigned long>(freqHz), static_cast<int>(SD.cardType()));
+    LOGM("[SD] OK (SPI=%lu Hz) type=%d", static_cast<unsigned long>(freqHz), static_cast<int>(SD.cardType()));
     return true;
   }
   LOGW("[SD] FAIL (SPI=%lu Hz)", static_cast<unsigned long>(freqHz));
@@ -718,7 +718,7 @@ bool sdInitBoot() {
     g_sdBootAttempts = i + 1;
     if (sdInit()) {
       if (i > 0) {
-        LOGI("[SD] Montado na tentativa %lu/%lu do boot.", static_cast<unsigned long>(i + 1),
+        LOGM("[SD] Montado na tentativa %lu/%lu do boot.", static_cast<unsigned long>(i + 1),
              static_cast<unsigned long>(SD_BOOT_MOUNT_ATTEMPTS));
       }
       return true;
@@ -756,7 +756,7 @@ void sdTryReinit() {
   }
   if (s_survivalLogged) {
     s_survivalLogged = false;
-    LOGI("[SURVIVAL] Modo seguro acabou: tentando montar o cartão de novo.");
+    LOGM("[SURVIVAL] Modo seguro acabou: tentando montar o cartão de novo.");
   }
   uint32_t cooldown = (now < SD_EARLY_WINDOW_MS) ? SD_REINIT_COOLDOWN_EARLY_MS : SD_REINIT_COOLDOWN_MS;
   if (!elapsedAtLeast(now, g_sdLastReinitMs, cooldown)) return;  // v5.33.0 (FW-WRAP-01)

@@ -6,6 +6,12 @@
  * REVISÃO: 2026-12-12 UTC (v5.33.0 FW-OTA-PROB-01: 24 h de experiência depois do OTA aprovado;
  *          FW-OTA-APPROVE-01: verificador reprovado nunca aprova, erro do bootloader segue pendente)
  * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.6 FW-MEM-3: OTA em boot limpo)
+ * CHANGELOG 2026-12-14 (v5.34.0, só log; nenhuma regra do OTA mudou):
+ * - FW-LOG-RBINTENT-01: os 5 reinícios daqui passam por restartWithIntent()/restartIntentRecord()
+ *   (motivo na memória RTC: ota_clean_boot, ota_memory_reboot, ota_success_reboot, probation_crash,
+ *   ota_rollback_<motivo>). FW-LOG-MASK-01: sem IP na linha da volta do Wi-Fi. FW-LOG-MARK-01:
+ *   9 linhas INF viram marco (LOGM: partição, agendado, início, sucesso, reinício, aprovação,
+ *   experiência), que vão para a caixa-preta.
  * CHANGELOG 2026-12-08 (v5.30.6):
  * - FW-MEM-3: por padrão o OTA reinicia a placa antes de baixar (job na NVS, download logo depois
  *   do Wi-Fi e antes do MQTT, com ~200 KB livres em vez de ~80 KB). Mais 1 reinício limpo se a RAM
@@ -73,6 +79,7 @@
 #include "hal/sd_telemetry_wal.h"
 #include "services/diagnostics_service.h"
 #include "services/logger.h"
+#include "services/blackbox.h"
 #include "services/mqtt_link.h"
 #include "tasks/rtos_sync.h"
 #include <Preferences.h>
@@ -133,6 +140,11 @@ void triggerEmergencyOtaRollbackAndReboot(const char* failReasonLog) {
   valveApplyCommand(false, 0);
 
   persistOtaRollbackReasonNVS(rbCode);
+  {  // v5.34.0 (FW-LOG-RBINTENT-01): vale também para o reinício feito pelo ESP-IDF logo abaixo
+    char why[32];
+    snprintf(why, sizeof(why), "ota_rollback_%s", rbCode);
+    restartIntentRecord(why);
+  }
   if (strcmp(rbCode, "crash_after_ota") == 0) {
     Preferences pt;
     if (pt.begin(NVS_NS, true)) {
@@ -170,7 +182,7 @@ void triggerEmergencyOtaRollbackAndReboot(const char* failReasonLog) {
   }
 
   delay(300);
-  ESP.restart();
+  ESP.restart();  // a intenção já foi gravada no começo da função
 }
 
 void inspectFlashPartitionsOnBoot() {
@@ -185,7 +197,7 @@ void inspectFlashPartitionsOnBoot() {
     if (err == ESP_OK && otaState == ESP_OTA_IMG_PENDING_VERIFY) {
       g_partitionNeedsVerify = true;
     }
-    LOGI("[FLASH][PART] Rodando em '%s' (addr=0x%06lx size=%lu KB) | hw_pending_verify=%d | ota_key_id=%s",
+    LOGM("[FLASH][PART] Rodando em '%s' (addr=0x%06lx size=%lu KB) | hw_pending_verify=%d | ota_key_id=%s",
          running->label,
          static_cast<unsigned long>(running->address),
          static_cast<unsigned long>(running->size / 1024UL),
@@ -218,7 +230,7 @@ bool approveHardwarePartitionIfStable() {
   }
   esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
   if (err == ESP_OK) {
-    LOGI("[OTA][SELF-TEST] Estabilidade local comprovada! Partição '%s' (FW v%s) marcada como válida no Bootloader.",
+    LOGM("[OTA][SELF-TEST] Estabilidade local comprovada! Partição '%s' (FW v%s) marcada como válida no Bootloader.",
          g_runningPartition, FW_VERSION);
   } else {
     // v5.33.0 (FW-OTA-APPROVE-01, F02): antes a pendência era apagada mesmo com erro (a placa dizia
@@ -264,7 +276,7 @@ static void otaProbationStart(const char* otaCmd) {
   p.end();
   s_probActive = true;
   s_probApprovedEpoch = nowEp;
-  LOGI("[OTA][PROBATION] v%s em experiência por %lu h: %u travamentos nesse período = volta para a versão anterior.",
+  LOGM("[OTA][PROBATION] v%s em experiência por %lu h: %u travamentos nesse período = volta para a versão anterior.",
        FW_VERSION, static_cast<unsigned long>(OTA_PROBATION_PERIOD_S / 3600UL),
        static_cast<unsigned>(OTA_PROBATION_CRASH_LIMIT));
 }
@@ -347,7 +359,7 @@ void otaProbationOnBoot() {
   LOGE("====================================================================");
   if (err != ESP_OK) return;  // não deu para trocar: segue nesta versão (modo seguro ativo)
   delay(300);
-  ESP.restart();
+  restartWithIntent("probation_crash");  // v5.34.0 (FW-LOG-RBINTENT-01)
 }
 
 void otaProbationTick(uint32_t nowMs) {
@@ -363,7 +375,7 @@ void otaProbationTick(uint32_t nowMs) {
   otaProbationClearKeys(p);
   p.end();
   s_probActive = false;
-  LOGI("[OTA][PROBATION] v%s passou pelas %lu h de experiência: versão definitiva.", FW_VERSION,
+  LOGM("[OTA][PROBATION] v%s passou pelas %lu h de experiência: versão definitiva.", FW_VERSION,
        static_cast<unsigned long>(OTA_PROBATION_PERIOD_S / 3600UL));
 }
 
@@ -396,7 +408,7 @@ void confirmOtaSelfTestAfterMqttConnected() {
     p.end();
 
     if (otaTarget.equalsIgnoreCase(FW_VERSION)) {
-      LOGI("[OTA][VERIFY] Boot pós-OTA confirmado na versão alvo v%s (cmd=%s)!",
+      LOGM("[OTA][VERIFY] Boot pós-OTA confirmado na versão alvo v%s (cmd=%s)!",
            FW_VERSION, otaCmd.c_str());
       otaProbationStart(otaCmd.c_str());  // v5.33.0 (FW-OTA-PROB-01)
     } else {
@@ -473,7 +485,7 @@ void otaObservationTick(bool mqttConnectedNow) {
     return;  // o prazo absoluto de 10 min continua valendo
   }
   s_otaObsActive = false;
-  LOGI("[OTA][OBSERVE] %lus continuos de MQTT (heap=%lu B). Aprovando particao.",
+  LOGM("[OTA][OBSERVE] %lus continuos de MQTT (heap=%lu B). Aprovando particao.",
        static_cast<unsigned long>(OTA_OBSERVATION_STABLE_MS / 1000UL),
        static_cast<unsigned long>(freeHeap));
   confirmOtaSelfTestAfterMqttConnected();
@@ -551,7 +563,7 @@ bool scheduleOtaJob(const char* cmdId, const char* version, const char* sha256,
   g_otaJob.pending = true;
 
   unlockSem(otaMutex);
-  LOGI("[OTA][SCHED] Job OTA agendado: cmd=%s target=v%s expectedSize=%lu B sha256=%.12s sig_len=%u",
+  LOGM("[OTA][SCHED] Job OTA agendado: cmd=%s target=v%s expectedSize=%lu B sha256=%.12s sig_len=%u",
        cmdId, version, static_cast<unsigned long>(fileSize), sha256,
        static_cast<unsigned>(sigB64 ? strlen(sigB64) : 0));
   return true;
@@ -573,8 +585,8 @@ bool waitWifiForOtaRetry(uint32_t maxWaitMs) {
     esp_task_wdt_reset();
 #endif
     if (WiFi.status() == WL_CONNECTED) {
-      LOGD("[OTA][NET-RECOVERY] Wi-Fi restabelecido em %lu ms! IP=%s RSSI=%d dBm",
-           static_cast<unsigned long>(msNow() - start), WiFi.localIP().toString().c_str(), WiFi.RSSI());
+      LOGD("[OTA][NET-RECOVERY] Wi-Fi restabelecido em %lu ms! RSSI=%d dBm",  // v5.34.0 (FW-LOG-MASK-01): sem IP
+           static_cast<unsigned long>(msNow() - start), WiFi.RSSI());
       return true;
     }
     uint32_t el = msNow() - start;
@@ -676,7 +688,7 @@ void executePendingOtaJobIfAny() {
   unlockSem(otaMutex);
 
   LOGI("====================================================================");
-  LOGI("[OTA][START] Iniciando procedimento OTA: cmd=%s | atual=v%s (%s) -> alvo=v%s",
+  LOGM("[OTA][START] Iniciando procedimento OTA: cmd=%s | atual=v%s (%s) -> alvo=v%s",
        cmdId, FW_VERSION, g_runningPartition, targetVer);
   LOGI("====================================================================");
 
@@ -802,7 +814,7 @@ void executePendingOtaJobIfAny() {
       valveApplyCommand(false, 0);
       gracefulDrainBeforeOtaReboot(lowMem ? "ota_memory_reboot" : "ota_clean_boot");
       delay(300);
-      ESP.restart();
+      restartWithIntent(lowMem ? "ota_memory_reboot" : "ota_clean_boot");  // v5.34.0 (FW-LOG-RBINTENT-01)
       return;
     }
     jobCopy.cleanBoots--;
@@ -951,7 +963,7 @@ void executePendingOtaJobIfAny() {
             valveApplyCommand(false, 0);
             gracefulDrainBeforeOtaReboot("ota_memory_reboot");
             delay(300);
-            ESP.restart();
+            restartWithIntent("ota_memory_reboot");  // v5.34.0 (FW-LOG-RBINTENT-01)
             return;
           }
           jobCopy.cleanBoots--;
@@ -1241,7 +1253,7 @@ void executePendingOtaJobIfAny() {
 
     otaSuccess = true;
     LOGI("====================================================================");
-    LOGI("[OTA][SUCCESS] Firmware v%s (%lu bytes) gravado e verificado em %lu ms (tentativa %lu)!",
+    LOGM("[OTA][SUCCESS] Firmware v%s (%lu bytes) gravado e verificado em %lu ms (tentativa %lu)!",
          targetVer, static_cast<unsigned long>(totalWritten),
          static_cast<unsigned long>(msNow() - tGlobalOtaStart), static_cast<unsigned long>(attempt));
     LOGI("====================================================================");
@@ -1307,7 +1319,7 @@ void executePendingOtaJobIfAny() {
 
   if (!drained) gracefulDrainBeforeOtaReboot("ota_success_reboot");
 
-  LOGI("[OTA][REBOOT] Reiniciando microcontrolador ESP32 para carregar a nova partição...");
+  LOGM("[OTA][REBOOT] Reiniciando microcontrolador ESP32 para carregar a nova partição...");
   delay(400);
-  ESP.restart();
+  restartWithIntent("ota_success_reboot");  // v5.34.0 (FW-LOG-RBINTENT-01)
 }

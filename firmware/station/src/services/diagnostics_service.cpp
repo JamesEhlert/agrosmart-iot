@@ -33,6 +33,7 @@
 #include "services/mqtt_link.h"
 #include "services/ota_manager.h"
 #include "services/logger.h"
+#include "services/blackbox.h"
 #include "tasks/rtos_sync.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -263,6 +264,12 @@ bool wdtAddCurrentTask(const char* taskName) {
 #endif
 }
 
+void restartWithIntent(const char* why) {
+  restartIntentRecord(why);
+  delay(50);  // deixa a linha [REBOOT] sair pela serial
+  ESP.restart();
+}
+
 void initBootDiagnostics() {
   g_resetReason = resetReasonName(esp_reset_reason());
   Preferences p;
@@ -277,7 +284,7 @@ void initBootDiagnostics() {
   uint32_t r2 = static_cast<uint32_t>(esp_random());
   snprintf(g_bootId, sizeof(g_bootId), "%08lX%08lX",
            static_cast<unsigned long>(r1), static_cast<unsigned long>(r2));
-  LOGI("[BOOT][DIAG] boot_id=%s | boot_count=%lu | reset_reason=%s",
+  LOGM("[BOOT][DIAG] boot_id=%s | boot_count=%lu | reset_reason=%s",
        g_bootId, static_cast<unsigned long>(g_bootCount), g_resetReason);
 }
 
@@ -523,6 +530,10 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   if (g_rbLastWhy[0]) sys["rb_why"] = static_cast<const char*>(g_rbLastWhy);
   teljson::setCounter(sys, "wdt_add_fail", g_wdtAddFail.load());  // v5.33.2 (FW-WDT-CHK-01): só aparece se > 0
   teljson::setCounter(sys, "rb_24h", g_rbCount24h);
+  // v5.34.0 (FW-BLACKBOX-01): caixa-preta (só aparecem quando > 0)
+  teljson::setCounter(sys, "bb_drop", bbDroppedLines());
+  teljson::setCounter(sys, "bb_cap", bbCapLines());
+  teljson::setCounter(sys, "bb_err", bbWriteErrors());
   if (lockSem(sdMutex, 20)) {
     sys["pending_bytes"] = pendSz;
     sys["pending_off"] = g_pendingOffset;

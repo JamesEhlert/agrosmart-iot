@@ -109,7 +109,7 @@ flowchart LR
 
 | Fronteira | O que cruza | Controle na entrada |
 |---|---|---|
-| TB1 → TB2 | Login, leituras do Firestore | Firebase Auth; **regras do Firestore** por papel (titular, convidado, intruso, anônimo), 51 testes no emulador |
+| TB1 → TB2 | Login, leituras do Firestore | Firebase Auth; **regras do Firestore** por papel (titular, convidado, intruso, anônimo), 60 testes no emulador |
 | TB1 → TB3 | Chamadas à API (`/command`, `/telemetry`, `/demo/claim`) | API Gateway regional com limites por rota, validador de pedido, autorizador (token do Firebase verificado por assinatura), CORS só para o domínio oficial; a Lambda confere **de novo** a posse da estação e o papel |
 | TB3 → TB4 | Comandos MQTT | Um certificado X.509 por estação (TLS mútuo); cada função só pode publicar no tópico de comando da estação ([ADR 0001](../adr/0001-mqtt-mutual-tls-per-station.md)) |
 | TB4 → TB3 | Leituras, confirmações, presença | Regras do IoT encaminham por tópico; as Lambdas validam o formato e descartam o que não reconhecem |
@@ -173,7 +173,7 @@ flowchart LR
 | D-02 | Desgaste do relé por LIGAR repetido | F10 | Rajada de 6 e depois 1 a cada 30 s, no servidor **e** no firmware; DESLIGAR nunca barrado | RN-006 | ✅ |
 | D-03 | Botão físico usado para encher a fila de confirmações | TB4 | Pausa de 30 s depois de 10 trocas em 60 s; um registro por rajada | CHANGELOG fw 5.30.4 | ✅ |
 | D-04 | Previsão do tempo fora do ar trava as agendas | Open-Meteo | Uma nova tentativa com prazo; se falhar, a agenda segue (as proteções são os sensores locais) | RN-032 | ✅ |
-| D-05 | Abuso vira fatura | Conta | Orçamento mensal de US$ 1 com aviso por e-mail; 8 alarmes com aviso (erros de qualquer Lambda, falhas das regras do IoT, 5XX e picos de 4XX da API, agendador parado, picos de recusas, estação sem telemetria) | Inventário; pacotes infra 1 e infra 4 (2026-12-09) | ✅ |
+| D-05 | Abuso vira fatura | Conta | Orçamento mensal de US$ 1 com aviso por e-mail; 9 alarmes com aviso (erros de qualquer Lambda, falhas das regras do IoT, 5XX e picos de 4XX da API, agendador parado, picos de recusas, estação sem telemetria, falhas tratadas e proteções em modo de emergência) | Inventário; pacotes infra 1, infra 4 (2026-12-09) e infra 5 (2026-12-14) | ✅ |
 | D-07 | Falha numa regra do IoT apaga leituras em silêncio | F11 | As 3 regras têm ação de erro que grava a mensagem original num log (30 dias), de onde ela pode ser reprocessada; um filtro de métrica conta cada falha e um alarme avisa por e-mail na primeira; reprocessamento no [RB-09](../operacao/runbooks/rb-09-reprocessar-regra-iot.md) | Inventário; pacote infra 1 (2026-12-09) | ✅ |
 | D-08 | Desconhecido trava o passe do convidado de propósito (30 códigos errados com o `device_id`, que é público) | F5 | Desde a função de comandos 5.46.0 o bloqueio só recusa códigos errados: o código certo sempre entra; o bloqueio vira sinal no log | RN-051; [`test_demo_passe_v546.py`](../../cloud/aws/tests/caracterizacao/test_demo_passe_v546.py) | ✅ no código (implantação pendente) |
 | D-09 | Convidado apaga a conta Demo compartilhada com o próprio token | F5 | Desde a função de comandos 5.46.0 o resgate recria a conta com o mesmo UID (no máximo 1 vez a cada 10 min) e registra um erro que vira alarme; desligar a exclusão pelo cliente no Firebase Auth fecha a porta de vez | [`test_demo_passe_v546.py`](../../cloud/aws/tests/caracterizacao/test_demo_passe_v546.py) | 🟡 recriação no código (implantação pendente); configuração do Firebase a conferir |

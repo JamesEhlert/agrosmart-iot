@@ -385,7 +385,7 @@ bool ackSaveTerminal(const char* commandId, const char* status, const char* acti
       if (p.isKey(K_ACTIVE_CMD) && p.getString(K_ACTIVE_CMD, "") == commandId) { p.remove(K_ACTIVE_CMD); g_hasActiveCmdInNvs = false; }
       p.end();
     }
-    LOGI("[ACK][DURABLE] cmd=%s status=%s reason=%s free=%u", commandId, status, reason ? reason : "-", freeNow);
+    LOGM("[ACK][DURABLE] cmd=%s status=%s reason=%s free=%u", commandId, status, reason ? reason : "-", freeNow);
   } else if (bestEffort) {
     LOGW("[ACK][BEST_EFFORT] cmd=%s status=%s reason=%s: sem vaga duravel (livres=%u, degradado=%d); envio pela RAM",
          commandId, status, reason ? reason : "-", freeNow, int(g_durableAcks.fault));
@@ -438,7 +438,7 @@ bool ackHandleReceipt(JsonDocument& doc) {
     }
     unlockSem(durableAckMutex);
   }
-  LOGI("[ACK][RECEIPT] cmd=%s event=%s persisted=%d disposition=%s", command, event, int(ok), disposition);
+  LOGM("[ACK][RECEIPT] cmd=%s event=%s persisted=%d disposition=%s", command, event, int(ok), disposition);
   return true;
 }
 

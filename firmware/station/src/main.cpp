@@ -5,6 +5,13 @@
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
  * ÚLTIMA ATUALIZAÇÃO: 2026-11-22 UTC
  * VERSÃO DO FIRMWARE: 5.24.0 (OTA Assinado ECDSA P-256 + Anti-Downgrade + Self-Test Robusto)
+ * CHANGELOG 2026-12-14 (v5.34.0, caixa-preta e logs):
+ * - FW-BLACKBOX-02: bbBootInit() logo depois do Serial.begin, antes de qualquer log (confere a memória
+ *   RTC: anel da caixa-preta e intenção de reinício; energia ligada = zera).
+ * - FW-LOG-RBINTENT-01: bbLogBootSummary() diz o reset E a intenção do boot anterior; o motivo vai para
+ *   sys.rb_why quando a NVS não tem um deste boot (bbFillRbWhy).
+ * - FW-LOG-FMT-01: o relógio do log é acertado pelo DS3231 válido (logClockSetUtcMs).
+ * - FW-LOG-MARK-01: banner do boot e "[BOOT] Todas as tasks" viram marco (LOGM).
  * CHANGELOG 2026-12-12 (v5.33.0 "de campo"):
  * - FW-OTA-PROB-01: otaProbationOnBoot() logo depois do contador de travamentos (volta para a versão
  *   anterior se a nova travar 3 vezes nas 24 h depois de aprovada).
@@ -70,6 +77,7 @@
 #include "hal/oled_display.h"
 #include "hal/i2c_bus.h"
 #include "services/logger.h"
+#include "services/blackbox.h"
 #include "services/diagnostics_service.h"
 #include "services/local_controls.h"
 #include "services/ota_manager.h"
@@ -141,6 +149,8 @@ void setup() {
 
   Serial.begin(115200);
   delay(800);
+  // v5.34.0 (FW-BLACKBOX-02): antes da 1a linha de log (o logger alimenta o anel da memória RTC)
+  bbBootInit(esp_reset_reason() == ESP_RST_POWERON);
 
 #ifdef ESP32
   const esp_err_t wdtErr = configureTaskWatchdog();
@@ -152,7 +162,8 @@ void setup() {
   otaProbationOnBoot();  // v5.33.0 (FW-OTA-PROB-01): pode voltar para a versão anterior e reiniciar
 
   Serial.println();
-  Serial.printf("=== AGROSMART V%s (AUTO-HEALING SUPERVISOR + FAST VALVE ACK + WAL SD) INICIANDO ===\n", FW_VERSION);
+  LOGM("[BOOT] === AGROSMART V%s (AUTO-HEALING SUPERVISOR + FAST VALVE ACK + WAL SD + CAIXA-PRETA) INICIANDO ===",
+       FW_VERSION);
 #ifdef ESP32
   // v5.32.0 (FW-SBOM-01): o que vai dentro do firmware, para conferir CVEs do núcleo pelo log.
   LOGI("[CORE] Arduino ESP32 %d.%d.%d | ESP-IDF %s | Mbed TLS %s",
@@ -205,6 +216,7 @@ void setup() {
     DateTime rtcNow = rtc.now();
     if (isValidEpoch(rtcNow.unixtime())) {
       g_timeSynced = true;
+      logClockSetUtcMs(static_cast<uint64_t>(rtcNow.unixtime()) * 1000ULL);  // v5.34.0 (FW-LOG-FMT-01)
       LOGI("[RTC] Relógio físico DS3231 válido (%04d-%02d-%02d %02d:%02d:%02d UTC).",
            rtcNow.year(), rtcNow.month(), rtcNow.day(),
            rtcNow.hour(), rtcNow.minute(), rtcNow.second());
@@ -223,10 +235,12 @@ void setup() {
 
   inspectFlashPartitionsOnBoot();
   initBootDiagnostics();
+  bbLogBootSummary(g_resetReason);  // v5.34.0 (FW-LOG-RBINTENT-01): reset + intenção do boot anterior
   ackInitAndRecover();
   loadFromNVSAndCheckCrashRecovery();
   otaLoadBootJobIfAny();  // v5.28.1: OTA que pediu reboot para baixar com memória limpa
   rbGuardLoad(g_rtcOk ? rtc.now().unixtime() : 0);  // v5.29.0: motivo do último reinício controlado
+  bbFillRbWhy(g_rbLastWhy, sizeof(g_rbLastWhy), g_resetReason, g_bootCount);  // v5.34.0 (FW-LOG-RBINTENT-01)
   localControlsInit();  // v5.27.0: depois do boot_id (eventos loc-) e antes das tasks
 
   // v5.33.0 (FW-SURVIVAL-01): no modo seguro por travamentos o cartão fica de fora (se o travamento
@@ -266,7 +280,7 @@ void setup() {
   configASSERT(rcValve == pdPASS);
   configASSERT(rcButtons == pdPASS);
 
-  LOGI("[BOOT] Todas as tasks iniciadas com sucesso (FW v%s | Partição=%s).",
+  LOGM("[BOOT] Todas as tasks iniciadas com sucesso (FW v%s | Partição=%s).",
        FW_VERSION, g_runningPartition);
 }
 

@@ -18,7 +18,7 @@ Atalhos para o código citado:
 | SendCommand | [`cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py`](../../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) |
 | Agendador | [`cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py`](../../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
 | Regras do Firestore | [`cloud/firebase/firestore.rules`](../../cloud/firebase/firestore.rules) |
-| Testes das regras | [`cloud/firebase/rules-tests/tests/firestore.rules.test.mjs`](../../cloud/firebase/rules-tests/tests/firestore.rules.test.mjs) (testes `R01`…`R51`) |
+| Testes das regras | [`cloud/firebase/rules-tests/tests/firestore.rules.test.mjs`](../../cloud/firebase/rules-tests/tests/firestore.rules.test.mjs) (testes `R01`…`R60`) |
 | Configuração do firmware | [`firmware/station/include/config/app_config.h`](../../firmware/station/include/config/app_config.h) |
 | Tarefa da válvula | [`firmware/station/src/tasks/task_valve_control.cpp`](../../firmware/station/src/tasks/task_valve_control.cpp) |
 
@@ -157,7 +157,7 @@ Garantido em: Regras do Firestore (`areAllowedSettingsFieldsValid`), SendCommand
 |---|---|---|---|
 | RN-080 | Só o titular atualiza. Só a versão **publicada** para a estação pode ser instalada; o cliente não escolhe o arquivo (o campo `s3_key` é recusado). | SendCommand (`action == "ota"`) | [`test_sendcommand_v5_32_0.py`](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_32_0.py) (`s3_key` recusado, versão publicada, convidado 403) |
 | RN-081 | Bloqueios: mesma versão, versão mais antiga (*downgrade*), versão atual desconhecida, estação não pronta (recém-ligada ou com reconexão recente). | SendCommand (`ota_same_version`, `ota_downgrade_blocked`, `_ota_station_not_ready`) | [`test_sendcommand_v5_32_0.py`](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_32_0.py) (mesma versão, *downgrade*, versão desconhecida, pré-lançamento) |
-| RN-082 | Toda imagem é assinada (ECDSA P-256) e conferida no servidor e na estação; o link de download vale 10 min; a estação confere tamanho, SHA-256 e assinatura antes de trocar de partição e volta sozinha para a versão anterior se a nova não se provar saudável. | SendCommand (`OTA_REQUIRE_SIGNATURE`, `OTA_PRESIGNED_URL_TTL_SEC`); firmware (`ota_signature`, `ota_manager`) — [ADR 0004](../adr/0004-signed-ota-without-secure-boot.md) | [`ota_robustez`](../../cloud/aws/tests/test_ota_robustez_v539.py) (servidor); bancada (3 de 3 imagens adulteradas recusadas); [`test_sendcommand_v5_32_0.py`](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_32_0.py) (assinatura ECDSA válida e adulterada, link nunca registrado em log) |
+| RN-082 | Toda imagem é assinada (ECDSA P-256) e conferida no servidor e na estação; o link de download vale 15 min (faixa 15–30 min no servidor); a estação confere tamanho, SHA-256 e assinatura antes de trocar de partição e volta sozinha para a versão anterior se a nova não se provar saudável. | SendCommand (`OTA_REQUIRE_SIGNATURE`, `OTA_PRESIGNED_URL_TTL_SEC`); firmware (`ota_signature`, `ota_manager`) — [ADR 0004](../adr/0004-signed-ota-without-secure-boot.md) | [`ota_robustez`](../../cloud/aws/tests/test_ota_robustez_v539.py) (servidor); bancada (3 de 3 imagens adulteradas recusadas); [`test_sendcommand_v5_32_0.py`](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_32_0.py) (assinatura ECDSA válida e adulterada, link nunca registrado em log) |
 
 ---
 
