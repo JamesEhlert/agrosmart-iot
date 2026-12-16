@@ -4,9 +4,37 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logi
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Limites das Agendas Demo)
 DATA DE CRIACAO: 2026-02-18 07:00
-ULTIMA ATUALIZACAO: 2026-12-12T02:00:00Z (UTC)
-VERSAO: v5.33.0 — Motivo do pulo em código estável e água não usada (WATER-04)
+ULTIMA ATUALIZACAO: 2026-12-14T19:00:00Z (UTC)
+VERSAO: v5.34.0 — Meta de umidade igual ao site, decisão relida na transação, erro sem detalhe
+        interno, água não usada sem soma dupla, limite de agendas por estação
 =====================================================================================
+CHANGELOG v5.34.0 (2026-12-14, pacote do agendador antes do jardim; backlog § 2.2 item 3):
+- SCH-TARGET-01: meta de umidade ausente ou inválida passa a valer 60 % (`DEFAULT_TARGET_SOIL_MOISTURE`,
+  o MESMO padrão do site em `device.schema.ts`), não mais 100 %. A tela e a decisão voltam a concordar.
+  O pulo/rega registra `extra.target_source="default"` e o log WARN `schedule_target_default_used`.
+  Escolha: sem meta a agenda CONTINUA regando com 60 % (o que o titular vê na tela). Pular a rega
+  pararia o jardim em silêncio, que é pior para a planta do que regar até a meta que o site mostra.
+- SCH-TOCTOU-01: a transação da reserva relê `owner_uid` e a meta e compara com os usados na decisão
+  "solo já úmido". Meta diferente -> `decision_changed`; o ciclo relê a estação e reavalia UMA vez
+  (sem HTTP dentro da transação; a telemetria é a mesma do ciclo). Dono diferente ou ausente -> aborta.
+- ERR-LEAK-01 (parte do agendador): `commands/{id}.error` grava só o código (`_safe_error_code`, igual à
+  SendCommand 5.45.0), nunca o texto da exceção (o botocore põe o endereço do IoT Core). O log também
+  sai mascarado (`_mask_error_text`).
+- WATER-AVOID-DUP-01: regravar o histórico da mesma ocorrência preserva `water_avoided_counted` e os
+  litros contados (`water_avoided_counted_l`/`_code`): úmido -> telemetria velha -> úmido soma 1 vez só.
+- SCH-01: (a) teto de `MAX_SCHEDULES_PER_DEVICE` (20) agendas por estação também no servidor: além
+  das 20 primeiras (ordem do ID), a agenda é pulada com `skip_code="schedule_limit"`; a contagem é feita
+  uma vez por estação no ciclo e só quando alguma agenda dela vai disparar. (b) `duration_s` só vale
+  na faixa das regras (10..900 s); fora dela cai nos minutos, como já acontecia com 0 ou 5000.
+- SCH-UNACK-01 (decisão do titular 14/12 22:00Z, depois da conferência do Firestore: 39 pendentes, ~16 manuais
+  antigos nunca marcados): a varredura dos manuais sem confirmação lia os 20 primeiros `pending` em ordem de ID
+  (aleatória) e os já marcados ocupavam as vagas para sempre. Agora lê só a janela `UNACKED_LOOKBACK_SEC` (6 h),
+  do mais novo para o mais velho, em páginas de 20 (até `UNACKED_MAX_PAGES`), com o índice composto
+  `commands (last_status ASC, created_epoch DESC)`. Sem o índice (FAILED_PRECONDITION) volta sozinha à consulta
+  antiga com WARN `unacked_sweep_window_fallback`: o deploy não depende da ordem. Marcação única dos antigos por
+  invocação manual com IAM `{"agrosmart_unacked_backfill": "DIAGNOSTICO"|"CONFIRMO"}` (janela de 90 dias); a marca
+  é a mesma da varredura (um ACK atrasado ainda corrige tudo).
+- Nada muda em: horários, fuso, convidado, previsão, OTA, idempotência, varredura de agendas e de OTA.
 CHANGELOG v5.33.0 (2026-12-12, WATER-04, roadmap docs/roadmap/consumo-de-agua.md, fase 2):
 - Todo registro `skipped` ganha `extra.skip_code` (código estável para BI; a mensagem em português
   continua igual): rain_forecast, rain_sensor, soil_wet, soil_fault, telemetry_stale, valve_busy,
@@ -202,6 +230,11 @@ TELEMETRY_MAX_AGE_SEC = int(os.getenv("TELEMETRY_MAX_AGE_SEC", "180"))
 MAX_FUTURE_CLOCK_SKEW_SEC = int(os.getenv("MAX_FUTURE_CLOCK_SKEW_SEC", "60"))
 MAX_VALVE_DURATION_S = int(os.getenv("MAX_VALVE_DURATION_S", "900"))
 MAX_SCHEDULES_PER_TICK = int(os.getenv("MAX_SCHEDULES_PER_TICK", "50"))
+# v5.34.0 (SCH-01): mesmos limites do site e das regras do Firestore
+MAX_SCHEDULES_PER_DEVICE = _env_int("MAX_SCHEDULES_PER_DEVICE", 20, min_val=1, max_val=200)
+MIN_SCHEDULE_DURATION_S = 10
+# v5.34.0 (SCH-TARGET-01): o mesmo padrão do site (`device.schema.ts`, `deviceRepository.ts`)
+DEFAULT_TARGET_SOIL_MOISTURE = 60.0
 WEATHER_FORECAST_WINDOW_HOURS = int(os.getenv("WEATHER_FORECAST_WINDOW_HOURS", "3"))
 RAIN_PROB_THRESHOLD_PCT = int(os.getenv("RAIN_PROB_THRESHOLD_PCT", "70"))
 COMMAND_TTL_SECONDS = int(os.getenv("COMMAND_TTL_SECONDS", "120"))
@@ -214,6 +247,11 @@ UNACKED_COMMAND_GRACE_SEC = _env_int("UNACKED_COMMAND_GRACE_SEC", 150, min_val=6
 UNACKED_SWEEP_EVERY_MIN = _env_int("UNACKED_SWEEP_EVERY_MIN", 5, min_val=1, max_val=60)
 UNACKED_MAX_DEVICES = _env_int("UNACKED_MAX_DEVICES", 25, min_val=1, max_val=200)
 UNACKED_MAX_PER_DEVICE = _env_int("UNACKED_MAX_PER_DEVICE", 20, min_val=1, max_val=200)
+# v5.34.0 (SCH-UNACK-01): janela da varredura (mais novo -> mais velho) e páginas por estação
+UNACKED_LOOKBACK_SEC = _env_int("UNACKED_LOOKBACK_SEC", 6 * 3600, min_val=600, max_val=7 * 86400)
+UNACKED_MAX_PAGES = _env_int("UNACKED_MAX_PAGES", 5, min_val=1, max_val=50)
+UNACKED_BACKFILL_LOOKBACK_SEC = 90 * 86400
+UNACKED_BACKFILL_MAX_PAGES = 20
 # v5.30.0 (BE-OTA-1): pedido de OTA sem resposta da estação
 OTA_NO_ACK_GRACE_SEC = _env_int("OTA_NO_ACK_GRACE_SEC", 120, min_val=60, max_val=3600)
 OTA_ACTIVE_TIMEOUT_SEC = _env_int("OTA_ACTIVE_TIMEOUT_SEC", 900, min_val=300, max_val=7200)
@@ -288,7 +326,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SchedulerLogic",
-        "fw_backend": "v5.33.0",
+        "fw_backend": "v5.34.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -569,10 +607,16 @@ def _evaluate_demo_schedule_limits(
 def _parse_schedule_duration_s(schedule_dict: Dict[str, Any]) -> int:
     """Duração da agenda em segundos, limitada a `[1, MAX_VALVE_DURATION_S]`.
 
-    v5.32.0: `duration_s` (int de verdade, 1..MAX) tem prioridade; senão `duration_minutes` * 60.
+    v5.32.0: `duration_s` (int de verdade) tem prioridade; senão `duration_minutes` * 60.
+    v5.34.0: `duration_s` só vale de `MIN_SCHEDULE_DURATION_S` (10) a 900, igual às regras.
     """
     raw_s = schedule_dict.get("duration_s")
-    if isinstance(raw_s, int) and not isinstance(raw_s, bool) and 1 <= raw_s <= MAX_VALVE_DURATION_S:
+    # v5.34.0 (SCH-01): mesma faixa das regras (10..900); fora dela cai nos minutos
+    if (
+        isinstance(raw_s, int)
+        and not isinstance(raw_s, bool)
+        and MIN_SCHEDULE_DURATION_S <= raw_s <= MAX_VALVE_DURATION_S
+    ):
         return raw_s
     raw_dur_min = schedule_dict.get("duration_minutes", 5)
     try:
@@ -583,6 +627,66 @@ def _parse_schedule_duration_s(schedule_dict: Dict[str, Any]) -> int:
         val_min = 5.0
     raw_duration_s = int(val_min) * 60
     return max(1, min(raw_duration_s, MAX_VALVE_DURATION_S))
+
+
+def _resolve_target_moisture(settings: Any) -> Tuple[float, str]:
+    """v5.34.0 (SCH-TARGET-01): meta de umidade (0..100) e de onde veio ("settings" ou "default").
+
+    Ausente, booleana, texto, NaN/infinito -> `DEFAULT_TARGET_SOIL_MOISTURE` (60, igual ao site).
+    Número fora de 0..100 (só um escritor administrativo consegue; as regras barram o cliente) é
+    limitado à faixa, como antes.
+    """
+    raw = settings.get("target_soil_moisture") if isinstance(settings, dict) else None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return DEFAULT_TARGET_SOIL_MOISTURE, "default"
+    val = float(raw)
+    if not math.isfinite(val):
+        return DEFAULT_TARGET_SOIL_MOISTURE, "default"
+    return max(0.0, min(100.0, val)), "settings"
+
+
+def _owner_of(device_data: Any) -> str:
+    if not isinstance(device_data, dict):
+        return ""
+    return str(device_data.get("owner_uid") or device_data.get("ownerUid") or "").strip()
+
+
+_SAFE_CODE_CHARS = "_.-"
+
+
+def _safe_error_code(exc: BaseException) -> str:
+    """v5.34.0 (ERR-LEAK-01): código curto e estável da exceção, seguro para o Firestore.
+
+    Mesmo contrato da SendCommand 5.45.0 (`sendcommand/requisicao.py`): nome da classe e, num
+    `ClientError`, o código da AWS (ex. `ClientError:ThrottlingException`). Nunca o texto: o botocore
+    põe ali o endereço do IoT Core, e `commands/{id}` é lido pelo site, inclusive pelo convidado.
+    """
+    nome = type(exc).__name__ if isinstance(exc, BaseException) else ""
+    nome = "".join(c for c in nome if c.isascii() and (c.isalnum() or c in _SAFE_CODE_CHARS))[:48] or "Erro"
+    codigo = ""
+    resposta = getattr(exc, "response", None)
+    if isinstance(resposta, dict):
+        erro = resposta.get("Error")
+        if isinstance(erro, dict):
+            codigo = str(erro.get("Code") or "")
+    codigo = "".join(c for c in codigo if c.isascii() and (c.isalnum() or c in _SAFE_CODE_CHARS))[:64]
+    return f"{nome}:{codigo}" if codigo else nome
+
+
+_URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"<>]+")
+_HOST_RE = re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.amazonaws\.com\b", re.IGNORECASE)
+_ARN_RE = re.compile(r"arn:aws[a-z-]*:[^\s'\"]+")
+_ACCOUNT_RE = re.compile(r"\b\d{12}\b")
+
+
+def _mask_error_text(text: Any, limit: int = 200) -> str:
+    """v5.34.0: texto de exceção para o LOG (CloudWatch) sem endereço, ARN nem número de conta."""
+    t = str(text or "")
+    t = _URL_RE.sub("<url>", t)
+    t = _HOST_RE.sub("<host-aws>", t)
+    t = _ARN_RE.sub("<arn>", t)
+    t = _ACCOUNT_RE.sub("<conta>", t)
+    return t[:limit]
 
 
 def _is_demo_schedule_expired_or_revoked(
@@ -1064,6 +1168,8 @@ def _atomic_reserve_and_create_scheduled_command(
     command_expires_epoch: Optional[int] = None,
     expected_tz_offset: Optional[int] = None,
     default_tz_offset: int = TZ_FALLBACK_OFFSET_HOURS,
+    expected_target_moisture: Optional[float] = None,
+    expected_owner_uid: Optional[str] = None,
 ) -> Tuple[str, Optional[str], int, int, int]:
     """
     Executa numa única Transação Atómica (`@firestore.transactional`):
@@ -1071,6 +1177,9 @@ def _atomic_reserve_and_create_scheduled_command(
          para confirmar que a agenda continua `enabled == True`, no mesmo horário/dia
          (SCH-1), que a estação continua no mesmo fuso (v5.28.0, `expected_tz_offset`)
          e que a sessão Demo segue ativa (F1.3);
+         v5.34.0 (SCH-TOCTOU-01): relê também o dono e a meta de umidade usados na decisão
+         "solo já úmido" (`expected_owner_uid`, `expected_target_moisture`); dono diferente ->
+         `owner_changed`, meta diferente -> `decision_changed` (o ciclo reavalia uma vez);
       2. Aplica teto de 300s para agendas Demo (`created_by_demo is True`);
       3. Verifica se `commands/{command_id}` já existe (permitindo retry de
          `publish_failed` sem cobrar novamente, CMD-2);
@@ -1132,6 +1241,15 @@ def _atomic_reserve_and_create_scheduled_command(
             fresh_offset = _device_tz_offset(dev_snap.to_dict() or {}, default_tz_offset)
             if fresh_offset != expected_tz_offset:
                 return ("schedule_disabled_or_changed", "timezone_changed", duration_s, now_epoch, default_expires_epoch)
+
+        # v5.34.0 (SCH-TOCTOU-01): dono e meta relidos dentro da transação
+        fresh_dev = dev_snap.to_dict() or {}
+        if expected_owner_uid is not None and _owner_of(fresh_dev) != expected_owner_uid:
+            return ("owner_changed", "owner_changed", duration_s, now_epoch, default_expires_epoch)
+        if expected_target_moisture is not None:
+            fresh_target, _ = _resolve_target_moisture(fresh_dev.get("settings") or {})
+            if fresh_target != expected_target_moisture:
+                return ("decision_changed", "target_changed", duration_s, now_epoch, default_expires_epoch)
 
         effective_duration_s = _parse_schedule_duration_s(fresh_sched)
         if is_demo_schedule:
@@ -1352,10 +1470,45 @@ def _atomic_reserve_and_create_scheduled_command(
     return _tx_schedule(tx)
 
 
+def _list_device_schedule_ids(device_ref: Any, limit: int) -> List[str]:
+    """IDs das agendas da estação em ordem de ID (padrão do Firestore), no máximo `limit`.
+
+    A projeção num campo só (`enabled`) traz cada documento sem o resto dos dados (agenda sem o
+    campo também volta). Custo: uma leitura por agenda, no máximo `limit`.
+    """
+    return [snap.id for snap in device_ref.collection("schedules").select(["enabled"]).limit(limit).stream()]
+
+
+def _schedule_ids_over_limit_guard(device_ref: Any, cache: Dict[str, Optional[List[str]]]) -> Optional[List[str]]:
+    """v5.34.0 (SCH-01): None = estação dentro do limite (todas valem); lista = só estas valem.
+
+    Lê no máximo `MAX_SCHEDULES_PER_DEVICE + 1` IDs, uma vez por estação no ciclo. Acima do limite
+    valem as `MAX_SCHEDULES_PER_DEVICE` primeiras em ordem de ID (determinístico). Falha na leitura
+    = não bloqueia (WARN): o limite protege contra excesso do próprio titular, e parar a rega do
+    jardim por uma falha de contagem seria pior.
+    """
+    key = device_ref.id
+    if key in cache:
+        return cache[key]
+    allowed: Optional[List[str]] = None
+    try:
+        ids = _list_device_schedule_ids(device_ref, MAX_SCHEDULES_PER_DEVICE + 1)
+        if len(ids) > MAX_SCHEDULES_PER_DEVICE:
+            allowed = ids[:MAX_SCHEDULES_PER_DEVICE]
+    except Exception as exc:
+        _log("WARN", "schedule_limit_count_failed", error_code=_safe_error_code(exc),
+             error=_mask_error_text(exc))
+    cache[key] = allowed
+    return allowed
+
+
 def _rollback_scheduled_lock_on_publish_error(
-    db: firestore.Client, device_ref: Any, command_id: str, error_msg: str
+    db: firestore.Client, device_ref: Any, command_id: str, error_code: str
 ) -> None:
-    """Registra erro MQTT, preservando a reserva nova quando a entrega é incerta."""
+    """Registra erro MQTT, preservando a reserva nova quando a entrega é incerta.
+
+    v5.34.0 (ERR-LEAK-01): `error_code` vem de `_safe_error_code` (nunca o texto da exceção).
+    """
     now_server = firestore.SERVER_TIMESTAMP
     cmd_ref = device_ref.collection("commands").document(command_id)
     demo_view_ref = device_ref.collection("demo_view").document("current")
@@ -1374,7 +1527,7 @@ def _rollback_scheduled_lock_on_publish_error(
                 "status": "publish_failed",
                 "last_status": "publish_failed",
                 "updated_at": now_server,
-                "error": error_msg[:500],
+                "error": str(error_code or "Erro")[:120],
             },
             merge=True,
         )
@@ -1399,7 +1552,8 @@ def _rollback_scheduled_lock_on_publish_error(
         tx = db.transaction()
         _tx_rollback(tx)
     except Exception as e:
-        _log("WARN", "rollback_scheduled_lock_failed", error=str(e))
+        _log("WARN", "rollback_scheduled_lock_failed", error_code=_safe_error_code(e),
+             error=_mask_error_text(e))
 
 
 def save_history_log(
@@ -1459,6 +1613,16 @@ def save_history_log(
         )
         if water and skip_code in WATER_AVOIDED_CODES:
             record["water_avoided_counted"] = True
+        # v5.34.0 (WATER-AVOID-DUP-01): a regravação da MESMA ocorrência (ex.: telemetria velha
+        # depois de um "solo úmido") não apaga a marca; sem ela, o 3º pulo somaria os litros de novo.
+        if history.get("water_avoided_counted") is True:
+            record["water_avoided_counted"] = True
+            for k in ("water_avoided_counted_l", "water_avoided_counted_code"):
+                if k in history:
+                    record[k] = history[k]
+        elif count_water:
+            record["water_avoided_counted_l"] = water["liters"]
+            record["water_avoided_counted_code"] = skip_code
         transaction.set(history_ref, record)
         if count_water:
             transaction.set(
@@ -1755,20 +1919,64 @@ def _expire_stale_ota(db, now_epoch: int, dry_run: bool = False) -> Tuple[int, i
 _LAST_DRYRUN_IDS: List[str] = []
 
 
-def _expire_unacked_manual_commands(db, now_epoch: int, dry_run: bool = False) -> Tuple[int, int]:
+def _pending_commands_window(dev_ref: Any, low_epoch: int, high_epoch: int, max_pages: int) -> List[Any]:
+    """v5.34.0 (SCH-UNACK-01): `pending` criados em [low, high], do mais novo para o mais velho, paginado.
+
+    Precisa do índice composto `commands (last_status ASC, created_epoch DESC)`; sem ele o Firestore recusa
+    (FAILED_PRECONDITION) e quem chama volta à consulta antiga. Junta as páginas ANTES de devolver, para a
+    falha aparecer aqui e não no meio da marcação.
+    """
+    base = (
+        dev_ref.collection("commands")
+        .where("last_status", "==", "pending")
+        .where("created_epoch", ">=", int(low_epoch))
+        .where("created_epoch", "<=", int(high_epoch))
+        .order_by("created_epoch", direction="DESCENDING")
+        .limit(UNACKED_MAX_PER_DEVICE)
+    )
+    out: List[Any] = []
+    last = None
+    for _ in range(max(1, int(max_pages))):
+        page = list((base.start_after(last) if last is not None else base).stream())
+        out.extend(page)
+        if len(page) < UNACKED_MAX_PER_DEVICE:
+            break
+        last = page[-1]
+    return out
+
+
+def _pending_commands_legacy(dev_ref: Any) -> List[Any]:
+    """Consulta da v5.27.0 (só igualdade, índice automático): os 20 primeiros `pending` em ordem de ID."""
+    return list(
+        dev_ref.collection("commands")
+        .where("last_status", "==", "pending")
+        .limit(UNACKED_MAX_PER_DEVICE)
+        .stream()
+    )
+
+
+def _expire_unacked_manual_commands(
+    db, now_epoch: int, dry_run: bool = False, *,
+    lookback_sec: Optional[int] = None, max_pages: Optional[int] = None,
+) -> Tuple[int, int]:
     """E4: varre os comandos `pending` de cada estação. Retorna (marcados, falhas).
-    Com dry_run=True só conta os candidatos (nada é gravado)."""
+    Com dry_run=True só conta os candidatos (nada é gravado).
+    v5.34.0 (SCH-UNACK-01): janela `lookback_sec` (padrão `UNACKED_LOOKBACK_SEC`) em páginas; sem o índice,
+    a consulta antiga (WARN `unacked_sweep_window_fallback`)."""
     cutoff = now_epoch - UNACKED_COMMAND_GRACE_SEC
+    janela = int(lookback_sec or UNACKED_LOOKBACK_SEC)
+    paginas = int(max_pages or UNACKED_MAX_PAGES)
     marked = 0
     failures = 0
     ids: List[str] = []
     for dev_snap in db.collection("devices").select(["owner_uid"]).limit(UNACKED_MAX_DEVICES).stream():
-        query = (
-            dev_snap.reference.collection("commands")
-            .where("last_status", "==", "pending")
-            .limit(UNACKED_MAX_PER_DEVICE)
-        )
-        for snap in query.stream():
+        try:
+            snaps = _pending_commands_window(dev_snap.reference, cutoff - janela, cutoff, paginas)
+        except Exception as win_exc:
+            _log("WARN", "unacked_sweep_window_fallback", error_code=_safe_error_code(win_exc),
+                 error=_mask_error_text(win_exc))
+            snaps = _pending_commands_legacy(dev_snap.reference)
+        for snap in snaps:
             if not _is_unacked_manual_candidate(snap.to_dict() or {}, cutoff):
                 continue
             if dry_run:
@@ -1782,7 +1990,7 @@ def _expire_unacked_manual_commands(db, now_epoch: int, dry_run: bool = False) -
             except Exception as item_exc:
                 failures += 1
                 _log("WARN", "unacked_command_mark_failed", cmd_path=snap.reference.path,
-                     error=str(item_exc)[:200])
+                     error_code=_safe_error_code(item_exc), error=_mask_error_text(item_exc))
     if (marked or failures) and not dry_run:
         _log("INFO", "unacked_command_sweep", marked=marked, failures=failures,
              command_ids=ids[:20])
@@ -1855,6 +2063,21 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         _log("INFO", "unacked_command_dryrun", candidates=found)
         return {"dry_run": True, "unacked_candidates": found, "command_ids": list(_LAST_DRYRUN_IDS),
                 "grace_sec": UNACKED_COMMAND_GRACE_SEC}
+    # v5.34.0 (SCH-UNACK-01): marcação única dos manuais antigos que a varredura nunca alcançou. Só por
+    # invocação manual com IAM (CloudShell); o EventBridge nunca manda esta chave. DIAGNOSTICO só conta.
+    if isinstance(event, dict) and "agrosmart_unacked_backfill" in event:
+        modo = event.get("agrosmart_unacked_backfill")
+        if modo not in ("DIAGNOSTICO", "CONFIRMO"):
+            return {"backfill": "recusado", "motivo": "use DIAGNOSTICO ou CONFIRMO"}
+        seco = modo != "CONFIRMO"
+        found, falhas = _expire_unacked_manual_commands(
+            get_firestore_client(), now_epoch, dry_run=seco,
+            lookback_sec=UNACKED_BACKFILL_LOOKBACK_SEC, max_pages=UNACKED_BACKFILL_MAX_PAGES,
+        )
+        _log("INFO", "unacked_backfill", mode=modo, candidates=found, failures=falhas)
+        return {"backfill": modo, "unacked_candidates" if seco else "marked": found, "failures": falhas,
+                "command_ids": list(_LAST_DRYRUN_IDS) if seco else None,
+                "lookback_days": UNACKED_BACKFILL_LOOKBACK_SEC // 86400}
 
     default_offset = _default_tz_offset_hours(now_utc)
 
@@ -1921,6 +2144,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         duplicates = 0
         errors = 0
         demo_auth_cache: Dict[str, Dict[str, Any]] = {}
+        sched_limit_cache: Dict[str, Optional[List[str]]] = {}
 
         try:
             errors += _expire_scheduled_confirmations(db, now_epoch)
@@ -2017,9 +2241,28 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                     )
                     continue
 
-                owner_uid = str(device_data.get("owner_uid") or device_data.get("ownerUid") or "").strip()
+                owner_uid = _owner_of(device_data)
                 if not owner_uid:
                     _log("WARN", "schedule_skipped_unowned_device")
+                    skipped += 1
+                    continue
+
+                # v5.34.0 (SCH-01): no máximo MAX_SCHEDULES_PER_DEVICE agendas por estação no servidor
+                allowed_ids = _schedule_ids_over_limit_guard(device_ref, sched_limit_cache)
+                if allowed_ids is not None and schedule_id not in allowed_ids:
+                    save_history_log(
+                        db,
+                        device_id,
+                        "skipped",
+                        "schedule",
+                        f"Ignorado: a estação passou do limite de {MAX_SCHEDULES_PER_DEVICE} agendas.",
+                        schedule_id=schedule_id,
+                        schedule_label=label,
+                        command_id=command_id,
+                        extra={"schedule_id": schedule_id, "max_schedules": MAX_SCHEDULES_PER_DEVICE},
+                        skip_code="schedule_limit",
+                    )
+                    _log("WARN", "schedule_over_device_limit", max_schedules=MAX_SCHEDULES_PER_DEVICE)
                     skipped += 1
                     continue
 
@@ -2105,13 +2348,10 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                         skipped += 1
                         continue
 
-                try:
-                    target_moisture = float(settings.get("target_soil_moisture", 100))
-                    if not math.isfinite(target_moisture):
-                        target_moisture = 100.0
-                    target_moisture = max(0.0, min(100.0, target_moisture))
-                except Exception:
-                    target_moisture = 100.0
+                # v5.34.0 (SCH-TARGET-01): sem meta válida vale 60 %, igual ao site (antes: 100 %)
+                target_moisture, target_source = _resolve_target_moisture(settings)
+                if target_source == "default":
+                    _log("WARN", "schedule_target_default_used", target_moisture=target_moisture)
 
                 enable_weather = bool(settings.get("enable_weather_control", False))
                 try:
@@ -2189,6 +2429,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                         extra={
                             "soil_moisture": current_moisture,
                             "target_moisture": target_moisture,
+                            **({"target_source": "default"} if target_source == "default" else {}),
                         },
                         skip_code="soil_wet",
                         water=water_avoided,
@@ -2221,26 +2462,90 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                 now_ts = int(time.time())
                 initial_expires_at = now_ts + COMMAND_TTL_SECONDS
 
+                def _reserve(expected_target: float):
+                    return _atomic_reserve_and_create_scheduled_command(
+                        db=db,
+                        device_ref=device_ref,
+                        command_id=command_id,
+                        duration_s=duration_s,
+                        schedule_ref=schedule_ref,
+                        schedule_label=label,
+                        now_local=now_local,
+                        expected_sched_time=sched_time_str,
+                        expected_day_flutter=current_day_flutter,
+                        command_expires_epoch=initial_expires_at,
+                        expected_tz_offset=slot["tz_offset"],
+                        default_tz_offset=default_offset,
+                        expected_target_moisture=expected_target,
+                        expected_owner_uid=owner_uid,
+                    )
+
                 (
                     tx_status,
                     tx_detail,
                     effective_duration_s,
                     effective_issued_at,
                     effective_expires_at,
-                ) = _atomic_reserve_and_create_scheduled_command(
-                    db=db,
-                    device_ref=device_ref,
-                    command_id=command_id,
-                    duration_s=duration_s,
-                    schedule_ref=schedule_ref,
-                    schedule_label=label,
-                    now_local=now_local,
-                    expected_sched_time=sched_time_str,
-                    expected_day_flutter=current_day_flutter,
-                    command_expires_epoch=initial_expires_at,
-                    expected_tz_offset=slot["tz_offset"],
-                    default_tz_offset=default_offset,
-                )
+                ) = _reserve(target_moisture)
+
+                # v5.34.0 (SCH-TOCTOU-01): a meta mudou entre a decisão e a reserva -> reavalia UMA vez
+                if tx_status == "decision_changed":
+                    old_target = target_moisture
+                    fresh_doc = device_ref.get()
+                    fresh_data = (fresh_doc.to_dict() or {}) if fresh_doc.exists else {}
+                    target_moisture, target_source = _resolve_target_moisture(fresh_data.get("settings") or {})
+                    _log("INFO", "schedule_decision_reevaluated", command_id=command_id,
+                         old_target=old_target, new_target=target_moisture)
+                    if current_moisture >= target_moisture:
+                        save_history_log(
+                            db,
+                            device_id,
+                            "skipped",
+                            "schedule",
+                            f"Ignorado: Solo já húmido em {int(current_moisture)}% (Meta: {int(target_moisture)}%)",
+                            schedule_id=schedule_id,
+                            schedule_label=label,
+                            command_id=command_id,
+                            extra={
+                                "soil_moisture": current_moisture,
+                                "target_moisture": target_moisture,
+                                "target_changed_from": old_target,
+                                **({"target_source": "default"} if target_source == "default" else {}),
+                            },
+                            skip_code="soil_wet",
+                            water=water_avoided,
+                            water_day=water_day,
+                        )
+                        skipped += 1
+                        continue
+                    (
+                        tx_status,
+                        tx_detail,
+                        effective_duration_s,
+                        effective_issued_at,
+                        effective_expires_at,
+                    ) = _reserve(target_moisture)
+                    if tx_status == "decision_changed":
+                        save_history_log(
+                            db,
+                            device_id,
+                            "skipped",
+                            "schedule",
+                            "Ignorado: a meta de umidade mudou duas vezes durante a decisão; a próxima agenda usa a meta nova.",
+                            schedule_id=schedule_id,
+                            schedule_label=label,
+                            command_id=command_id,
+                            extra={"schedule_id": schedule_id, "reason": "target_changed"},
+                            skip_code="settings_changed",
+                        )
+                        _log("WARN", "schedule_decision_changed_twice", command_id=command_id)
+                        skipped += 1
+                        continue
+
+                if tx_status == "owner_changed":
+                    skipped += 1
+                    _log("WARN", "schedule_aborted_owner_changed", command_id=command_id)
+                    continue
 
                 if tx_status in ("schedule_disabled_or_changed", "demo_schedule_expired"):
                     skipped += 1
@@ -2317,10 +2622,12 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                     publish_iot_command(device_id, payload)
                 except Exception as pub_err:
                     errors += 1
+                    pub_code = _safe_error_code(pub_err)
                     _rollback_scheduled_lock_on_publish_error(
-                        db, device_ref, command_id, str(pub_err)
+                        db, device_ref, command_id, pub_code
                     )
-                    _log("WARN", "schedule_publish_error", command_id=command_id, error=str(pub_err))
+                    _log("WARN", "schedule_publish_error", command_id=command_id,
+                         error_code=pub_code, error=_mask_error_text(pub_err))
                     _update_schedule_confirmation(
                         db, device_ref.collection("commands").document(command_id), "publish_error"
                     )
@@ -2345,7 +2652,8 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                     "ERROR",
                     "schedule_item_processing_failed",
                     error_type=type(item_err).__name__,
-                    error=str(item_err),
+                    error_code=_safe_error_code(item_err),
+                    error=_mask_error_text(item_err, 300),
                 )
 
         _current_device_id.set(None)
@@ -2399,6 +2707,6 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:  # noqa: F811
             estado = "ok" if get_firestore_client() is not None else "sem_cliente"
         except Exception as e:  # nunca falha o aquecimento
             estado = "erro:" + type(e).__name__
-        return {"warmup": "ok", "firestore": estado, "version": "5.33.0",
+        return {"warmup": "ok", "firestore": estado, "version": "5.34.0",
                 "ms": int((time.perf_counter() - t0) * 1000)}
     return _agrosmart_handler_original(event, context)

@@ -20,6 +20,77 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.82.0] — Unreleased
+
+### Fixed
+- **Late confirmations survive a page reload.** When the station does not answer within 20 s but the server accepted
+  the command, the web app keeps listening for that same command for up to 65 minutes. Reloading the tab used to drop
+  that listener (the "not confirmed" warning stayed, but a confirmation arriving later never cleared it). The command
+  being listened to is now kept in the tab's session storage, bound to the station, the action, the deadline and the
+  signed-in user and guest session, and the listener resumes after a reload. It only listens: the command is never
+  sent again.
+- **OTA footer.** "Verified: vX" only appears when X is the target version; during an update it shows the version
+  the station reports on connection.
+- **Firmware version source.** The station health card says whether the version came from the latest reading or from
+  the connection, and shows both when they differ.
+- **Guest pass duration.** The owner can create passes of up to 4 hours, the documented limit (RN-050); a refusal for
+  duration is shown in plain Portuguese without the field name.
+- **Small screens and accessibility.** The calibration save button stacks under the text on 320 px screens and has
+  enough contrast; pagination arrows have accessible names on mobile; the pressure column uses a text colour with a
+  dark-theme variant.
+
+## [sched 5.34.0] — 2026-12-16
+
+Scheduler hardening before the field install. Only the `AgroSmart_Scheduler_Logic` function changes; times, time
+zone, guest rules, forecast, OTA, idempotency and sweeps stay the same.
+
+### Fixed
+- **Default moisture target.** Without a stored target the scheduler used 100 % (always watered) while the web app
+  showed 60 %. Both now use 60 %; the history records `target_source="default"` and a warning is logged.
+- **Settings changed during the decision.** The reservation transaction re-reads the owner and the target. A
+  different target triggers one re-evaluation; a second change skips with `skip_code="settings_changed"`; a different
+  owner aborts. No HTTP call runs inside the transaction.
+- **Error details.** A failed command stores only an error code; logs mask URLs, AWS host names, ARNs and account
+  numbers.
+- **Water counted twice.** Rewriting the same occurrence keeps the litres already counted.
+
+### Changed
+- **Server-side schedule limit.** At most 20 schedules per station (`skip_code="schedule_limit"`; a failed count
+  never stops watering) and `duration_s` only from 10 to 900 s, matching the Firestore rules.
+- **Unacknowledged command sweep.** The sweep looks only at the last 6 hours, newest first, in pages, using a
+  composite index on `commands (last_status ASC, created_epoch DESC)`; without the index it falls back to the old
+  query with a warning. A one-off manual invocation marks older commands that were never acknowledged.
+
+## [fw 5.34.0] — 2026-12-16
+
+Station firmware with an on-card black box and a new serial log format. Installed over the air on 2026-12-16
+(bench test TB-46: five connection drops during the download, finished in 587 s of the 720 s budget, approved after
+the self-test). Valve, schedules, telemetry and cloud behaviour are unchanged.
+
+### Added
+- **Black box on the SD card.** Warnings, errors and milestones are written to one file per UTC day (`/bb/YYYYMMDD.txt`),
+  keeping 7 days, capped at 1 MB per day and 8 MB in total. A 2 KB ring in RTC memory with a CRC survives panics,
+  watchdog resets and software restarts, and whatever is left in it is written on the next boot. Writes happen in
+  batches every 5 s from the network task, never during an OTA update, with low memory or while the card is busy.
+- **Restart intent.** Every software restart records its reason in RTC memory, and the boot line shows
+  `reset=... intencao=...` and how long the previous boot lasted.
+
+### Changed
+- **Serial log format.** Every line carries the board's own UTC time, uptime, level and task. Levels are
+  separated (errors, warnings, info, debug) plus a milestone level for boot, network, command, valve, OTA, card and
+  time events.
+- **Masking.** A central filter replaces URLs, signed-URL parameters, AWS host names, IPv4 addresses and long base64
+  strings with `<mascarado>` before anything reaches USB or the card.
+- **Network lines.** A Wi-Fi drop shows the radio's reason code, RSSI and channel; an MQTT session drop is logged
+  immediately with its duration, and the reconnect line says how long the station was away.
+
+### Known issues (fixed in 5.34.1)
+- With the station idle, the SD flush summary is logged every 15 s at info level (about 280 lines per hour on the
+  serial monitor; target 30). It does not reach the black box.
+- Host tests built with GCC 15 under the sanitizers fail on two `-Wformat-truncation` warnings in the log time
+  formatter and the black box file name; values are bounded at run time, the fix makes the bounds visible to the
+  compiler.
+
 ## [sup 1.0.0] — Unreleased
 
 ### Added

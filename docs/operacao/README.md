@@ -24,6 +24,7 @@ Esta pasta responde a duas perguntas de quem opera o sistema:
 | [RB-10 Chave que assina o firmware](runbooks/rb-10-chave-do-ota.md) | A chave do OTA foi perdida, pode ter vazado, ou para treinar a troca |
 | [RB-13 Trocar a placa da estação no campo](runbooks/rb-13-trocar-a-placa-no-campo.md) | A placa queimou ou vai para a bancada e uma reserva fica no lugar |
 | [RB-14 Aviso de orçamento ou custo fora do normal](runbooks/rb-14-estouro-do-orcamento.md) | Chegou o aviso de 80 % / previsão de 100 % do orçamento, ou a fatura veio alta |
+| [RB-15 Estação roubada, perdida ou violada](runbooks/rb-15-estacao-violada.md) | A estação sumiu ou a caixa foi aberta sem você |
 
 O guia de [solução de problemas](../solucao-de-problemas.md) é o complemento para quem **usa** o
 sistema: ele parte do sintoma que a pessoa vê. Os runbooks partem do que o **operador** precisa fazer.

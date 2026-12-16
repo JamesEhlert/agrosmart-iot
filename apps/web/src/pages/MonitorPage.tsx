@@ -225,6 +225,7 @@ export function MonitorPage() {
           <StationHealthCard
             telemetry={telemetry ?? null}
             timezoneOffset={tzOffset}
+            connectionFw={selectedDevice.currentFw}
           />
         </div>
       </div>

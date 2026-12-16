@@ -46,12 +46,37 @@ interface DemoAccessManagerCardProps {
   device: DeviceModel;
 }
 
-const DURATION_PRESETS = [
+// web 5.82.0 (WEB-DEMO-TTL-01): a tela oferecia 24 h, mas o contrato (RN-050, OpenAPI) e o padrão
+// do servidor são 240 min; com o padrão no ar, o titular recebia a recusa com o nome do campo.
+// A tela agora oferece só o que o contrato garante (até 4 h) e traduz a recusa se o servidor
+// estiver configurado com um teto menor.
+export const DEMO_PASS_MAX_MINUTES_CONTRACT = 240;
+export const DURATION_PRESETS = [
   { minutes: 30, label: '30 Minutos (Teste Rápido)' },
   { minutes: 60, label: '1 Hora (Teste Completo)' },
   { minutes: 120, label: '2 Horas (Sessão Estendida)' },
-  { minutes: 1440, label: '24 Horas (Acesso Diário)' },
+  { minutes: 240, label: '4 Horas (Sessão Longa)' },
 ] as const;
+
+function formatPassDuration(minutes: number): string {
+  if (minutes % 60 === 0) {
+    const h = minutes / 60;
+    return h === 1 ? '1 hora' : `${h} horas`;
+  }
+  return `${minutes} minutos`;
+}
+
+/**
+ * web 5.82.0 (WEB-DEMO-TTL-01): recusa do servidor por duração fora da faixa
+ * ("duration_minutes deve estar entre 5 e 240.") vira uma frase sem nome de campo.
+ */
+export function demoPassDurationMessage(serverMessage: string | null | undefined): string | null {
+  const m = /duration_minutes[^0-9]*entre\s+(\d+)\s+e\s+(\d+)/i.exec(serverMessage ?? '');
+  if (!m) return null;
+  const max = Number(m[2]);
+  if (!Number.isFinite(max) || max <= 0) return null;
+  return `Neste ambiente o passe de convidado dura no máximo ${formatPassDuration(max)}. Escolha um tempo menor.`;
+}
 
 const LOCK_COUNTDOWN_REFRESH_MS = 30_000;
 const BRASILIA_OFFSET_SEC = -3 * 3600;
@@ -248,9 +273,10 @@ export function DemoAccessManagerCard({ device }: DemoAccessManagerCardProps) {
         message: `Passe "${res.plainCode}" gerado no servidor! O hash SHA-256 foi isolado em private/demo_auth (inacessível a clientes). Copie o código agora para enviar ao avaliador.${pausedSuffix}`,
       });
     } catch (err: unknown) {
+      const durationMsg = demoPassDurationMessage(err instanceof Error ? err.message : null);
       setFeedback({
         type: 'error',
-        message: userFacingError(err, 'Falha ao gerar passe temporário no servidor.'),
+        message: durationMsg ?? userFacingError(err, 'Falha ao gerar passe temporário no servidor.'),
       });
     } finally {
       setIsUpdating(false);

@@ -444,8 +444,9 @@ export function NvsCalibrationCard({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-3 pt-2">
-          <span className="text-xs font-medium text-ink-muted flex items-center gap-1.5">
+        {/* web 5.82.0 (WEB-CAL-03): empilha em tela estreita (a 320 px passava 39 px da tela) */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2">
+          <span className="text-xs font-medium text-ink-muted flex items-center gap-1.5 min-w-0">
             <Cpu className="w-3.5 h-3.5 text-brand" />
             Diferença entre seco e encharcado: <strong>{soilDry - soilWet}</strong> (mínimo 100)
           </span>
@@ -453,7 +454,7 @@ export function NvsCalibrationCard({
           <button
             type="submit"
             disabled={disabled || isBusy || !device.isOnline}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F57C00] hover:bg-amber-700 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50"
+            className="inline-flex w-full sm:w-auto justify-center items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50"
           >
             {isBusy ? (
               <Loader2 className="w-4 h-4 animate-spin" />

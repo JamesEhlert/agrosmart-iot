@@ -65,6 +65,7 @@ import {
 } from '../../irrigation/api/commandApi';
 import { translateEventReason, translateOtaStatus } from '../../events/model/event.types';
 import { Button, Dialog } from '../../../shared/ui';
+import { otaFooterVersionText } from '../model/otaFooter';
 
 interface OtaExecutivePanelProps {
   device: DeviceModel;
@@ -283,7 +284,7 @@ export function OtaExecutivePanel({
             <p className="text-xs text-ink-muted">
               Versão na estação:{' '}
               <strong className="text-brand-strong">
-                {device.currentFw ? `v${device.currentFw}` : 'ainda não informada'}
+                {device.currentFw ? `v${device.currentFw}` : 'aguardando a estação informar na conexão'}
                 {device.currentPartition ? ` (${device.currentPartition})` : ''}
               </strong>
             </p>
@@ -502,10 +503,13 @@ export function OtaExecutivePanel({
           </div>
           {device.otaStatus.targetVersion && (
             <span className="font-mono font-bold">
-              Alvo: v{device.otaStatus.targetVersion}
-              {device.otaStatus.verifiedFw
-                ? ` • Verificado: v${device.otaStatus.verifiedFw}`
-                : ''}
+              {/* web 5.82.0 (WEB-OTA-VERIFIED-01): "Verificado" só quando é a própria versão alvo. */}
+              {otaFooterVersionText({
+                targetVersion: device.otaStatus.targetVersion,
+                verifiedFw: device.otaStatus.verifiedFw,
+                currentFw: device.currentFw,
+                inProgress: stateTone === 'active',
+              })}
             </span>
           )}
         </div>

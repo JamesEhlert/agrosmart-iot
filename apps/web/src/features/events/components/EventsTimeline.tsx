@@ -846,8 +846,9 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
               disabled={!browser.hasPrev}
               onClick={() => browser.goToPage(browser.pageIndex - 1)}
               className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-line bg-surface text-xs font-bold text-ink hover:bg-sunken disabled:opacity-35"
+              aria-label="Página anterior"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">Anterior</span>
             </button>
             <span className="px-2 text-xs font-bold text-ink whitespace-nowrap" aria-live="polite">
@@ -858,9 +859,10 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
               disabled={!browser.hasNext || (browser.loading && browser.mode === 'server')}
               onClick={() => browser.goToPage(browser.pageIndex + 1)}
               className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-brand bg-surface text-xs font-bold text-brand hover:bg-brand-soft/30 disabled:opacity-35 disabled:border-line disabled:text-ink-muted"
+              aria-label="Próxima página"
             >
               <span className="hidden sm:inline">Próxima</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
             {browser.mode !== 'server' && (
               <button

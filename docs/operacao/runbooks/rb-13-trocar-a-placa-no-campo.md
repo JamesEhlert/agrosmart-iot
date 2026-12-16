@@ -5,7 +5,7 @@
 - a placa vai para a bancada (diagnóstico, gravação pelo USB) e uma reserva fica no lugar.
 
 **Falha relacionada:** FM-17 e os modos de falha de hardware nos [modos de falha](../modos-de-falha.md). Se a placa
-foi **levada** ou a caixa violada, use o RB-15 (estação roubada ou violada), que troca também o certificado pelo
+foi **levada** ou a caixa violada, use o [RB-15 (estação roubada ou violada)](rb-15-estacao-violada.md), que troca também o certificado pelo
 [RB-07](rb-07-troca-de-certificado.md).
 
 **Tempo:** cerca de 1 h (30 min na bancada + 30 min no jardim). **Impacto:** a estação fica offline durante a troca;

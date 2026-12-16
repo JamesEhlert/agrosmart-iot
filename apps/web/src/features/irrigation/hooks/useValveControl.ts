@@ -5,7 +5,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Recusas 400/403/429 e Teto Demo)
  * DATA DE ATUALIZAÇÃO: 2026-11-23T21:00:00Z (UTC)
- * VERSÃO: v5.81.3 (o estado do comando vale para a tela inteira: WEB-NOW-UNCERT-01); v5.81.2 (confirmação atrasada depois do prazo: WEB-LATE-ACK-01); v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
+ * VERSÃO: v5.82.0 (a escuta tardia sobrevive ao recarregar: WEB-LATE-ACK-02); v5.81.3 (o estado do comando vale para a tela inteira: WEB-NOW-UNCERT-01); v5.81.2 (confirmação atrasada depois do prazo: WEB-LATE-ACK-01); v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
  * PROPÓSITO: Hook que gerencia o acionamento/parada da válvula, o cronômetro regressivo
  *            de 1 segundo e grava as transições de fase em UTC (diagnostics.ts).
  * CHANGELOG:
@@ -56,6 +56,7 @@ import {
 } from '../model/command.types';
 import { formatManualDuration, resolveManualValveSeconds } from '../model/manualDuration';
 import { readUncertainty, setValveCommandBusy, storeUncertainty } from '../model/valveCommandStatus';
+import { clearPendingLateAck, lateAckOwner, loadPendingLateAck, savePendingLateAck } from '../model/lateAckResume';
 
 export type ValvePhase = 'idle' | 'sending_http' | 'waiting_ack';
 
@@ -320,7 +321,11 @@ export function useValveControl(
   device: DeviceModel,
   onTelemetryRefreshRequested: () => void,
 ) {
-  const { isDemoUser } = useAuth();
+  const { isDemoUser, user, demoSessionId } = useAuth();
+  // web 5.82.0 (WEB-LATE-ACK-02): dono da escuta guardada (conta + sessão de convidado).
+  const lateOwner = lateAckOwner(user?.uid, demoSessionId);
+  const lateOwnerRef = useRef<string | null>(lateOwner);
+  lateOwnerRef.current = lateOwner;
   const [phase, setPhase] = useState<ValvePhase>('idle');
   const [cooldownSec, setCooldownSec] = useState<number>(0);
   const [feedback, setFeedback] = useState<{
@@ -352,17 +357,29 @@ export function useValveControl(
   const refreshRef = useRef(onTelemetryRefreshRequested);
   refreshRef.current = onTelemetryRefreshRequested;
 
-  const startLateAckWatch = (targetDeviceId: string, commandId: string, action: 'on' | 'off') => {
+  const startLateAckWatch = (
+    targetDeviceId: string,
+    commandId: string,
+    action: 'on' | 'off',
+    resumeUntilMs?: number,
+  ) => {
     lateAbortRef.current?.abort();
     const ctrl = new AbortController();
     lateAbortRef.current = ctrl;
+    // web 5.82.0 (WEB-LATE-ACK-02): a escuta fica guardada na sessão; recarregar a aba retoma a
+    // ESCUTA do mesmo command_id (nunca reenvia o pedido) até o mesmo prazo de 65 min.
+    const untilMs = resumeUntilMs ?? Date.now() + LATE_ACK_WATCH_MS;
+    const owner = lateOwnerRef.current;
+    if (owner && resumeUntilMs === undefined) {
+      savePendingLateAck({ v: 1, deviceId: targetDeviceId, commandId, action, owner, untilMs });
+    }
     waitForCommandAck({
       deviceId: targetDeviceId,
       commandId,
       expectedAction: action,
       targetStatuses: action === 'off' ? ['done', 'failed', 'error', 'publish_failed'] : ['started', 'done', 'failed', 'error', 'publish_failed'],
-      timeoutMs: LATE_ACK_WATCH_MS,
-      serverCheckFirstMs: LATE_ACK_SERVER_CHECK_MS,
+      timeoutMs: Math.max(1_000, untilMs - Date.now()),
+      serverCheckFirstMs: resumeUntilMs === undefined ? LATE_ACK_SERVER_CHECK_MS : 1_000,
       serverCheckEveryMs: LATE_ACK_SERVER_CHECK_MS,
       logScope: 'ack.late',
       signal: ctrl.signal,
@@ -370,6 +387,7 @@ export function useValveControl(
       .then((ack) => {
         if (ctrl.signal.aborted || lateAbortRef.current !== ctrl || isBusyRef.current) return;
         lateAbortRef.current = null;
+        clearPendingLateAck(targetDeviceId);
         const out = resolveLateAck(ack, action);
         logWebDiagnostic('INFO', 'ui.valve.late_ack_applied', {
           device_id: targetDeviceId,
@@ -381,6 +399,7 @@ export function useValveControl(
           ack_evidence: ack.evidence ?? null,
           terminal_event_id: ack.terminalEventId ?? null,
           clears_uncertainty: out.clearUncertain,
+          resumed_after_reload: resumeUntilMs !== undefined,
         });
         if (out.clearUncertain) {
           storeUncertainty(targetDeviceId, false);
@@ -395,6 +414,8 @@ export function useValveControl(
       })
       .catch(() => {
         // Prazo de 65 min ou escuta cancelada: a tela continua em "Estado não confirmado".
+        // Cancelada por sair da tela ou recarregar: a escuta guardada fica para a retomada.
+        if (!ctrl.signal.aborted || Date.now() >= untilMs) clearPendingLateAck(targetDeviceId);
         if (lateAbortRef.current === ctrl) lateAbortRef.current = null;
       });
   };
@@ -476,6 +497,26 @@ export function useValveControl(
     };
   }, [device.id]);
 
+  // web 5.82.0 (WEB-LATE-ACK-02): ao abrir a tela (ou recarregar a aba) com um comando ainda sem
+  // confirmação, retoma a escuta guardada. Só escuta; o pedido nunca é reenviado.
+  useEffect(() => {
+    if (lateAbortRef.current || isBusyRef.current) return;
+    if (!readUncertainty(device.id)) {
+      clearPendingLateAck(device.id);
+      return;
+    }
+    const pending = loadPendingLateAck(device.id, lateOwner);
+    if (!pending) return;
+    logWebDiagnostic('INFO', 'ui.valve.late_ack_resumed', {
+      device_id: device.id,
+      command_id: pending.commandId,
+      intended_action: pending.action,
+      remaining_s: Math.round((pending.untilMs - Date.now()) / 1000),
+    });
+    startLateAckWatch(device.id, pending.commandId, pending.action, pending.untilMs);
+    // startLateAckWatch lê só refs e setters estáveis (fora das dependências de propósito).
+  }, [device.id, lateOwner]);
+
   // web 5.81.3 (WEB-NOW-UNCERT-01): o topo do Monitor sabe que há um comando a caminho.
   useEffect(() => {
     setValveCommandBusy(device.id, phase !== 'idle' ? busyActionRef.current ?? 'on' : null);
@@ -536,6 +577,7 @@ export function useValveControl(
     // web 5.81.2: um comando novo encerra a escuta do comando anterior.
     lateAbortRef.current?.abort();
     lateAbortRef.current = null;
+    clearPendingLateAck(device.id);
     setLateConfirmation(null);
 
     abortControllerRef.current?.abort();

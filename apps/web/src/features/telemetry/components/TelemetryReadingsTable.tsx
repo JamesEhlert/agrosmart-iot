@@ -818,8 +818,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                     </td>
                     {pageHasPressure ? (
                       <td
-                        className="py-3.5 px-4 whitespace-nowrap font-bold tabular-nums"
-                        style={{ color: AgroColors.sensorPressure }}
+                        className="py-3.5 px-4 whitespace-nowrap font-bold tabular-nums text-[#D81B60]"
                         title={stationHasBarometer(item) ? undefined : 'Leitura sem barômetro (firmware anterior à 5.31.0); a luminosidade continua no CSV e nos gráficos'}
                       >
                         {formatPressureCell(item.pressureHpa)}
@@ -869,8 +868,9 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
               disabled={pageIndex === 0}
               onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
               className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-line bg-surface text-xs font-bold text-ink hover:bg-sunken disabled:opacity-35"
+              aria-label="Página anterior"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">Anterior</span>
             </button>
             <span className="px-2 text-xs font-bold text-ink whitespace-nowrap" aria-live="polite">
@@ -882,9 +882,10 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
               disabled={!hasNext || isLoading}
               onClick={() => setPageIndex((p) => p + 1)}
               className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-brand bg-surface text-xs font-bold text-brand hover:bg-brand-soft/30 disabled:opacity-35 disabled:border-line disabled:text-ink-muted"
+              aria-label="Próxima página"
             >
               <span className="hidden sm:inline">Próxima</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </nav>
         </div>

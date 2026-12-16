@@ -51,6 +51,27 @@ import { formatAge } from '../../../shared/lib/relativeTime';
 interface StationHealthCardProps {
   telemetry: TelemetryModel | null;
   timezoneOffset: number;
+  /** web 5.82.0 (WEB-FW-SRC-01): versão que a estação informou na conexão (a que o OTA usa). */
+  connectionFw?: string | null;
+}
+
+/**
+ * web 5.82.0 (WEB-FW-SRC-01): a saúde mostrava a versão da última leitura e a aba Firmware a da
+ * conexão; com dado incompleto uma dizia "v5.32.2" e a outra "ainda não informada", sem dizer de
+ * onde vinha cada uma. Agora o card diz a fonte e, se as duas divergirem, mostra as duas.
+ */
+export function firmwareTileText(
+  telemetryFw: string | null | undefined,
+  connectionFw: string | null | undefined,
+  partition: string | null | undefined,
+): { v: string; sub: string } {
+  const tel = (telemetryFw ?? '').trim().replace(/^[vV]/, '');
+  const con = (connectionFw ?? '').trim().replace(/^[vV]/, '');
+  const part = (partition ?? '').trim();
+  if (tel && con && tel !== con) return { v: `v${tel}`, sub: `última leitura; a conexão informou v${con}` };
+  if (tel) return { v: `v${tel}`, sub: part ? `partição ${part} (última leitura)` : 'informada na última leitura' };
+  if (con) return { v: `v${con}`, sub: 'informada na conexão' };
+  return { v: '--', sub: 'aguardando a estação informar' };
 }
 
 /** AGRO_E1: capacidade da caixa de confirmações (ACK) do firmware 5.26.0. */
@@ -94,6 +115,7 @@ function toneClass(tone: HealthTone): string {
 export function StationHealthCard({
   telemetry,
   timezoneOffset,
+  connectionFw = null,
 }: StationHealthCardProps) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
@@ -187,7 +209,7 @@ export function StationHealthCard({
               { icon: <Wifi className="w-4 h-4" />, k: 'Wi-Fi', v: rssiInfo.label, sub: telemetry.rssi !== null ? `${telemetry.rssi} dBm` : 'sem sinal', cls: rssiBadgeClass, tip: 'rssi' as const },
               { icon: <HardDrive className="w-4 h-4" />, k: 'Cartão', v: sdText, sub: telemetry.sdOk ? 'gravando leituras' : sdPaused ? 'modo seguro: direto para a nuvem' : 'sem gravação local', cls: walBadgeClass, tip: 'cartaoMemoria' as const },
               { icon: <UploadCloud className="w-4 h-4" />, k: 'Fila de envio', v: queueText, sub: sdPaused ? 'volta quando o modo seguro acabar' : 'à espera da nuvem', cls: walBadgeClass, tip: 'wal' as const },
-              { icon: <Cpu className="w-4 h-4" />, k: 'Firmware', v: telemetry.fw ? `v${telemetry.fw}` : '--', sub: telemetry.part ? `partição ${telemetry.part}` : 'instalado', cls: 'bg-brand/10 text-brand', tip: 'firmware' as const },
+              { icon: <Cpu className="w-4 h-4" />, k: 'Firmware', ...firmwareTileText(telemetry.fw, connectionFw, telemetry.part), cls: 'bg-brand/10 text-brand', tip: 'firmware' as const },
             ].map((t) => (
               <div key={t.k} className="p-2.5 rounded-xl bg-sunken/60 border border-line flex items-center gap-2.5 min-w-0">
                 <div className={`p-1.5 rounded-lg shrink-0 ${t.cls}`} aria-hidden="true">{t.icon}</div>
