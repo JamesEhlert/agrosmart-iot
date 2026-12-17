@@ -20,6 +20,15 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.16.13] — 2026-12-17 (written on this date; published with the next release, no tag of its own)
+
+### Security
+- **Vite 6.4.5 → 6.4.6** in the web app's development tooling (`apps/web/package.json` and lock file), fixing
+  CVE-2026-140097 / GHSA-p4f5-76q4-ffq7 (critical: a development server exposed on the network allows remote code
+  execution; affected `>= 4.0.0, < 6.4.6`). Development scope only: the deployed site is static files built by Vite
+  and never runs its server; the dev server and the E2E server bind to `localhost`. Unit tests (694), type check and
+  the production build pass with the new version; the build budget is unchanged.
+
 ## [cmd 5.47.0] — 2026-12-17
 
 Findings from the 2026-12-16 bench OTA test (router switched off on purpose during the download).
