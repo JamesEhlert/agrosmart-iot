@@ -13,9 +13,11 @@
  * =====================================================================================
  */
 
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Activity, X } from 'lucide-react';
-import { DiagnosticsPanel } from './DiagnosticsPanel';
+
+// v5.83.0 (PERF-01): o painel só é baixado quando alguém abre o diagnóstico (sai da primeira tela)
+const DiagnosticsPanel = lazy(() => import('./DiagnosticsPanel').then((m) => ({ default: m.DiagnosticsPanel })));
 import { DiagnosticsSummary, subscribeWebDiagnostics } from '../../shared/lib/diagnostics';
 
 const DIAG_FLAG_KEY = 'agrosmart.diag';
@@ -103,7 +105,9 @@ export function DiagnosticsLauncher({ isDemoUser, buttonClassName = '' }: { isDe
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <DiagnosticsPanel />
+            <Suspense fallback={<p className="text-xs text-ink-muted" role="status">Abrindo o registro…</p>}>
+              <DiagnosticsPanel />
+            </Suspense>
           </div>
         </div>
       )}

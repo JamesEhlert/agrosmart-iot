@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { ArrowDown, BookOpen, RotateCcw, ShieldCheck } from 'lucide-react';
 import { repoDoc } from './engineeringDocs';
 import { usePrefersReducedMotion } from './usePrefersReducedMotion';
+import { InteractiveHint } from './InteractiveHint';
 
 export type ScenarioActor = 'estacao' | 'nuvem' | 'site' | 'pessoa';
 
@@ -125,14 +126,20 @@ export function FailureScenarios() {
   const [run, setRun] = useState(0);
   const sc = FAILURE_SCENARIOS.find((s) => s.id === id) ?? FAILURE_SCENARIOS[0];
 
+  // v5.83.0 (UX-33): aviso de "escolha uma falha" que para de chamar atenção depois do 1º toque
+  const [touched, setTouched] = useState(false);
   const pick = (next: string) => {
     setId(next);
     setRun((r) => r + 1);
+    setTouched(true);
   };
 
   return (
     <div className="space-y-4" data-testid="failure-scenarios">
       <style>{`@keyframes agro-step-in { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }`}</style>
+      <InteractiveHint done={touched} testId="failure-hint">
+        Toque numa falha para ver, passo a passo, o que o sistema faz sozinho.
+      </InteractiveHint>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Escolha uma falha">
         {FAILURE_SCENARIOS.map((s) => (
           <button
@@ -141,7 +148,7 @@ export function FailureScenarios() {
             aria-pressed={s.id === id}
             aria-controls="failure-detail"
             onClick={() => pick(s.id)}
-            className={`px-3 py-2 rounded-xl border text-xs font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
+            className={`px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition motion-safe:hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
               s.id === id ? 'bg-brand border-brand text-white' : 'bg-surface border-line text-ink hover:bg-brand-tint'
             }`}
           >

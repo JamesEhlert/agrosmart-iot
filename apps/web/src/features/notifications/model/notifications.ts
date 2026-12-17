@@ -4,13 +4,14 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.67.0 (chuva provável: pressão da estação x previsão); v5.57.0 (âncoras); v5.42.0
+ * VERSÃO: v5.83.0 (dispensar e limpar avisos, grupos novas/lidas); v5.67.0 (chuva provável: pressão da estação x previsão); v5.57.0 (âncoras); v5.42.0
  * PROPÓSITO: Central de notificações (regras puras, testáveis). Junta o que o site JÁ lê,
  *            sem consulta nova cara: estado da estação (presença), última leitura (sensores,
  *            cartão SD, botão travado, memória de confirmações), firmware disponível,
  *            agendas (sobrepostas, repetidas, sem dias), previsão de chuva e o histórico
  *            das últimas 24 h (regas puladas, falhas, sem confirmação, alertas de segurança).
- *            "Lida" fica neste navegador (localStorage), nada é gravado no servidor.
+ *            "Lida" e "dispensada" ficam neste navegador (localStorage), nada é gravado no servidor:
+ *            o registro oficial continua sendo a tela de Logs, que o sino não apaga.
  * =====================================================================================
  */
 
@@ -304,9 +305,14 @@ export function buildNotifications(input: NotificationInput): AppNotification[] 
   return [...state, ...events];
 }
 
-// ---------- "lida" (por navegador e por estação) ----------
+// ---------- "lida" e "dispensada" (por navegador e por estação) ----------
 export interface ReadState {
   ids: string[];
+  /**
+   * v5.83.0 (UX-32): avisos que a pessoa tirou do painel (X ou "Limpar tudo"). Opcional para
+   * continuar lendo o que a 5.82 gravou (`{ ids }`). Fica só neste navegador, como o "lida".
+   */
+  dismissed?: string[];
 }
 
 export const READ_CAP = 300;
@@ -315,12 +321,16 @@ export function storageKey(deviceId: string): string {
   return `agrosmart.notif.read.${deviceId}`;
 }
 
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((x: unknown): x is string => typeof x === 'string').slice(-READ_CAP) : [];
+}
+
 export function loadReadState(deviceId: string, storage: Pick<Storage, 'getItem'> | null): ReadState {
   try {
     const raw = storage?.getItem(storageKey(deviceId));
     const parsed = raw ? JSON.parse(raw) : null;
-    const ids = Array.isArray(parsed?.ids) ? parsed.ids.filter((x: unknown) => typeof x === 'string') : [];
-    return { ids: ids.slice(-READ_CAP) };
+    const dismissed = stringList(parsed?.dismissed);
+    return dismissed.length ? { ids: stringList(parsed?.ids), dismissed } : { ids: stringList(parsed?.ids) };
   } catch {
     return { ids: [] };
   }
@@ -328,22 +338,73 @@ export function loadReadState(deviceId: string, storage: Pick<Storage, 'getItem'
 
 export function saveReadState(deviceId: string, state: ReadState, storage: Pick<Storage, 'setItem'> | null): void {
   try {
-    storage?.setItem(storageKey(deviceId), JSON.stringify({ ids: state.ids.slice(-READ_CAP) }));
+    const dismissed = (state.dismissed ?? []).slice(-READ_CAP);
+    storage?.setItem(
+      storageKey(deviceId),
+      JSON.stringify(dismissed.length ? { ids: state.ids.slice(-READ_CAP), dismissed } : { ids: state.ids.slice(-READ_CAP) }),
+    );
   } catch {
     /* sem armazenamento: vale só nesta aba */
   }
 }
 
 /**
- * Mantém só as marcas de "lida" que ainda existem: quando um problema some e volta depois
- * (ex.: estação offline de novo), ele aparece outra vez como não lido.
+ * Mantém só as marcas de "lida" e "dispensada" que ainda existem: quando um problema some e
+ * volta depois (ex.: estação offline de novo), ele aparece outra vez, como não lido.
  */
 export function pruneRead(state: ReadState, current: AppNotification[]): ReadState {
   const live = new Set(current.map((n) => n.id));
-  return { ids: state.ids.filter((id) => live.has(id)) };
+  const ids = state.ids.filter((id) => live.has(id));
+  const dismissed = (state.dismissed ?? []).filter((id) => live.has(id));
+  return dismissed.length ? { ids, dismissed } : { ids };
 }
 
 export function unreadCount(list: AppNotification[], state: ReadState): number {
   const read = new Set(state.ids);
-  return list.filter((n) => !read.has(n.id) && n.severity !== 'success').length;
+  const gone = new Set(state.dismissed ?? []);
+  return list.filter((n) => !read.has(n.id) && !gone.has(n.id) && n.severity !== 'success').length;
+}
+
+/** Quantas marcas existem ao todo (para saber se a limpeza mudou alguma coisa). */
+export function readStateSize(state: ReadState): number {
+  return state.ids.length + (state.dismissed?.length ?? 0);
+}
+
+export interface NotificationGroups {
+  /** Ainda não vistas: aparecem primeiro, com destaque. */
+  fresh: AppNotification[];
+  /** Já vistas (clicadas ou "Marcar todas como lidas"). */
+  seen: AppNotification[];
+  /** Tiradas do painel; voltam com "Mostrar dispensados" ou se o problema acontecer de novo. */
+  dismissed: AppNotification[];
+}
+
+/**
+ * v5.83.0 (UX-32): divide a lista em novas, lidas e dispensadas, mantendo a ordem de
+ * `buildNotifications` (situação atual por gravidade, depois os eventos do mais novo ao mais antigo).
+ */
+export function groupNotifications(list: AppNotification[], state: ReadState): NotificationGroups {
+  const read = new Set(state.ids);
+  const gone = new Set(state.dismissed ?? []);
+  const out: NotificationGroups = { fresh: [], seen: [], dismissed: [] };
+  for (const n of list) {
+    if (gone.has(n.id)) out.dismissed.push(n);
+    else if (read.has(n.id)) out.seen.push(n);
+    else out.fresh.push(n);
+  }
+  return out;
+}
+
+/** Dispensar também marca como lido (não volta a contar no sino se for restaurado). */
+export function dismissIds(state: ReadState, ids: string[]): ReadState {
+  return {
+    ids: [...new Set([...state.ids, ...ids])],
+    dismissed: [...new Set([...(state.dismissed ?? []), ...ids])],
+  };
+}
+
+export function restoreIds(state: ReadState, ids: string[]): ReadState {
+  const back = new Set(ids);
+  const dismissed = (state.dismissed ?? []).filter((id) => !back.has(id));
+  return dismissed.length ? { ids: state.ids, dismissed } : { ids: state.ids };
 }

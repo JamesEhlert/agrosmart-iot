@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-11T07:10:00Z (UTC)
- * VERSÃO: v5.81.3 (site 620+); v5.81.2 (site 600+); v5.80.1 (site 580+); v5.79.0 (site 560+); v5.78.0 (regras 60/60); v5.76.0 (números de 11/12: site 540+); v5.68.0
+ * VERSÃO: v5.83.0 (aviso de clicável, seta em cada peça, ficha logo abaixo da peça no celular); v5.81.3 (site 620+); v5.81.2 (site 600+); v5.80.1 (site 580+); v5.79.0 (site 560+); v5.78.0 (regras 60/60); v5.76.0 (números de 11/12: site 540+); v5.68.0
  * PROPÓSITO: Explorador interativo da arquitetura (substitui as "4 camadas" estáticas).
  *            Cada peça do sistema é um botão; ao escolher uma, o painel mostra o que ela
  *            faz, a tecnologia, as proteções, uma prova medida, a documentação e com quem
@@ -13,9 +13,10 @@
  * =====================================================================================
  */
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { BookOpen, CircleCheck, ShieldCheck } from 'lucide-react';
+import { BookOpen, ChevronRight, CircleCheck, ShieldCheck } from 'lucide-react';
+import { InteractiveHint } from './InteractiveHint';
 import { repoDoc } from './engineeringDocs';
 import { usePrefersReducedMotion } from './usePrefersReducedMotion';
 
@@ -57,8 +58,8 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     group: 'campo',
     title: 'Estação ESP32',
     tech: 'C++ · FreeRTOS · PlatformIO',
-    role: 'Mede 7 grandezas a cada 30 s, controla a válvula e guarda as leituras num cartão SD enquanto a internet estiver fora.',
-    safeguards: ['Teto de 15 min por acionamento na própria placa', 'Sem nuvem por 3 min com a válvula aberta: fecha sozinha', 'Recusa comando vencido, repetido ou forjado', 'Só aceita firmware assinado e volta sozinha se o novo falhar'],
+    role: 'Mede 7 grandezas (a cada 30 s na bancada, a cada 15 min no jardim), controla a válvula e guarda as leituras num cartão SD enquanto a internet estiver fora.',
+    safeguards: ['Teto de 15 min por acionamento na própria placa', 'Sem nuvem por 3 min com a válvula aberta: fecha sozinha', 'Recusa comando vencido, repetido ou forjado', 'Só aceita firmware assinado e volta sozinha se o novo falhar', 'Supervisor externo, sem rádio, reinicia a estação se ela travar'],
     proof: '12,3 h sem internet: 1.528 de 1.528 leituras entregues, nenhuma repetida.',
     doc: { label: 'Hardware e esquema elétrico', path: 'docs/hardware/README.md' },
     talksTo: ['iot'],
@@ -80,7 +81,7 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     title: 'Leituras (DynamoDB)',
     tech: 'Regra do IoT · DynamoDB',
     role: 'Cada leitura vai direto da regra do IoT para o banco de séries temporais, sem servidor no meio. O site consulta por estação e período, em páginas com cursor assinado.',
-    safeguards: ['Recuperação a qualquer ponto no tempo (PITR) ligada', 'Leitura que falha ao gravar fica guardada 30 dias', 'E-mail se a estação passar 15 min sem mandar leituras'],
+    safeguards: ['Recuperação a qualquer ponto no tempo (PITR) ligada', 'Leitura que falha ao gravar fica guardada 30 dias', 'E-mail se a estação parar de mandar leituras, e outro quando voltar'],
     proof: 'Alarme de estação offline testado: e-mail de alarme e de volta ao normal.',
     doc: { label: 'Modelo de dados', path: 'docs/especificacao/modelo-de-dados.md' },
     talksTo: ['iot', 'api'],
@@ -169,7 +170,7 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     tech: 'React · TypeScript · Vite',
     role: 'Painel em tempo real, comandos com confirmação, agendas, histórico com CSV e esta apresentação.',
     safeguards: ['Política de conteúdo (CSP) e cabeçalhos de segurança', 'Nenhum segredo no código', 'Segundo caminho de confirmação se a rede bloquear o tempo real'],
-    proof: 'Mais de 680 testes automáticos e orçamento de peso conferido a cada versão.',
+    proof: 'Mais de 700 testes automáticos e orçamento de peso conferido a cada versão.',
     doc: { label: 'Arquitetura (arc42)', path: 'docs/arquitetura/README.md' },
     talksTo: ['api', 'firestore', 'auth'],
   },
@@ -186,27 +187,106 @@ export function nextArchIndex(i: number, key: string, total: number): number {
   return i;
 }
 
+/** Tela estreita (uma ou duas colunas): a ficha abre logo abaixo da peça tocada. */
+function useIsNarrow(): boolean {
+  const query = '(max-width: 1023px)';
+  const read = () => {
+    try { return window.matchMedia(query).matches; } catch { return false; }
+  };
+  const [narrow, setNarrow] = useState<boolean>(read);
+  useEffect(() => {
+    let mq: MediaQueryList | null = null;
+    try { mq = window.matchMedia(query); } catch { return undefined; }
+    const onChange = () => setNarrow(Boolean(mq?.matches));
+    mq.addEventListener?.('change', onChange);
+    return () => mq?.removeEventListener?.('change', onChange);
+  }, []);
+  return narrow;
+}
+
+function ArchDetail({ node, onChoose, inline }: { node: ArchNode; onChoose: (id: string) => void; inline: boolean }) {
+  const style = GROUP_STYLE[node.group];
+  return (
+    <div
+      id="arch-detail"
+      aria-live="polite"
+      data-testid="arch-detail"
+      className={`rounded-2xl border bg-surface space-y-3 ${inline ? 'border-brand p-3.5 mt-1.5 anim-pop' : 'border-line p-4 lg:p-5'}`}
+    >
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className="text-base font-extrabold text-ink">{node.title}</h3>
+        <span className={`text-xs font-bold ${style.head}`}>{node.tech}</span>
+      </div>
+      <p className="text-sm text-ink-soft leading-relaxed">{node.role}</p>
+      <div className="grid md:grid-cols-2 gap-3">
+        <div>
+          <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-ink-muted mb-1.5">
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Proteções
+          </p>
+          <ul className="space-y-1">
+            {node.safeguards.map((s) => (
+              <li key={s} className="flex items-start gap-1.5 text-xs text-ink-soft leading-relaxed">
+                <span className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
+                {s}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="space-y-3">
+          <div className="rounded-xl bg-brand-tint/60 border border-brand-soft p-3">
+            <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-brand-strong">
+              <CircleCheck className="w-3.5 h-3.5" aria-hidden="true" /> Provado
+            </p>
+            <p className="text-xs text-ink-soft mt-1 leading-relaxed">{node.proof}</p>
+          </div>
+          <a
+            href={repoDoc(node.doc.path)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:text-brand-strong underline underline-offset-2"
+          >
+            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            {node.doc.label}
+          </a>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+        <span className="text-xs font-bold text-ink-muted">Conversa com (toque para seguir):</span>
+        {node.talksTo.map((id) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onChoose(id)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sunken text-xs font-bold text-ink hover:bg-brand-soft/60 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          >
+            {NODE_BY_ID[id].title}
+            <ChevronRight className="w-3 h-3" aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ArchitectureExplorer() {
   const [selected, setSelected] = useState<string>('estacao');
+  // v5.83.0 (UX-33): até o primeiro toque, o aviso e os pontos das peças vizinhas chamam atenção
+  const [touched, setTouched] = useState(false);
   const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
-  const detail = useRef<HTMLDivElement | null>(null);
   const reduced = usePrefersReducedMotion();
+  const narrow = useIsNarrow();
   const node = NODE_BY_ID[selected];
-  const style = GROUP_STYLE[node.group];
 
   const choose = (id: string, focus = false) => {
     setSelected(id);
-    if (focus) {
-      buttons.current[id]?.focus();
-      return;
-    }
-    // Em tela estreita a ficha fica abaixo de todas as peças: rola só o necessário para ela aparecer.
-    try {
-      if (window.matchMedia('(max-width: 1023px)').matches) {
-        requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' }));
-      }
-    } catch {
-      /* navegador sem matchMedia: segue sem rolar */
+    setTouched(true);
+    if (focus || narrow) {
+      // Tela estreita: a ficha abre logo abaixo da peça; garante que a peça (e a ficha) fiquem à vista.
+      requestAnimationFrame(() => {
+        const el = buttons.current[id];
+        if (focus) el?.focus({ preventScroll: narrow });
+        if (narrow) el?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+      });
     }
   };
 
@@ -221,10 +301,10 @@ export function ArchitectureExplorer() {
 
   return (
     <div className="space-y-4" data-testid="architecture-explorer">
-      <p className="text-xs text-ink-muted leading-relaxed">
-        Escolha uma peça para ver o que ela faz, como se protege e a prova. As peças marcadas com um ponto conversam com a escolhida:
-        clique nelas para seguir o caminho dos dados.
-      </p>
+      <InteractiveHint done={touched} testId="arch-hint">
+        Toque numa peça para ver o que ela faz, como se protege e a prova. As peças com um ponto conversam com a escolhida:
+        toque nelas para seguir o caminho dos dados.
+      </InteractiveHint>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {ARCH_GROUPS.map((g) => (
           <div key={g.id} className="rounded-2xl border border-line bg-subtle p-3 space-y-2">
@@ -242,17 +322,30 @@ export function ArchitectureExplorer() {
                       type="button"
                       ref={(el) => { buttons.current[n.id] = el; }}
                       aria-pressed={active}
+                      aria-expanded={narrow ? active : undefined}
                       aria-controls="arch-detail"
                       onClick={() => choose(n.id)}
                       onKeyDown={(e) => onKeyDown(e, n.id)}
-                      className={`w-full text-left rounded-xl border px-3 py-2 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${active ? GROUP_STYLE[n.group].active : GROUP_STYLE[n.group].idle}`}
+                      className={`group w-full scroll-mt-28 text-left rounded-xl border px-3 py-2 cursor-pointer transition motion-safe:hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${active ? GROUP_STYLE[n.group].active : GROUP_STYLE[n.group].idle}`}
                     >
                       <span className="flex items-center justify-between gap-2">
                         <span className="text-sm font-extrabold leading-tight">{n.title}</span>
-                        {linked && <span className={`w-2 h-2 rounded-full shrink-0 ${GROUP_STYLE[node.group].dot}`} aria-label="conversa com a peça escolhida" />}
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          {linked && (
+                            <span className="relative flex w-2 h-2" aria-label="conversa com a peça escolhida">
+                              {!touched && !reduced && <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${GROUP_STYLE[node.group].dot}`} />}
+                              <span className={`relative inline-flex w-2 h-2 rounded-full ${GROUP_STYLE[node.group].dot}`} />
+                            </span>
+                          )}
+                          <ChevronRight
+                            aria-hidden="true"
+                            className={`w-4 h-4 transition-transform ${narrow && active ? 'rotate-90' : ''} ${active ? 'opacity-90' : 'opacity-50 group-hover:opacity-100 motion-safe:group-hover:translate-x-0.5'}`}
+                          />
+                        </span>
                       </span>
                       <span className={`block text-[11px] mt-0.5 ${active ? 'text-white/85' : 'opacity-75'}`}>{n.tech}</span>
                     </button>
+                    {narrow && active && <ArchDetail node={node} onChoose={(id) => choose(id, true)} inline />}
                   </li>
                 );
               })}
@@ -261,58 +354,7 @@ export function ArchitectureExplorer() {
         ))}
       </div>
 
-      <div id="arch-detail" ref={detail} aria-live="polite" className="rounded-2xl border border-line bg-surface p-4 lg:p-5 space-y-3">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h3 className="text-base font-extrabold text-ink">{node.title}</h3>
-          <span className={`text-xs font-bold ${style.head}`}>{node.tech}</span>
-        </div>
-        <p className="text-sm text-ink-soft leading-relaxed">{node.role}</p>
-        <div className="grid md:grid-cols-2 gap-3">
-          <div>
-            <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-ink-muted mb-1.5">
-              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Proteções
-            </p>
-            <ul className="space-y-1">
-              {node.safeguards.map((s) => (
-                <li key={s} className="flex items-start gap-1.5 text-xs text-ink-soft leading-relaxed">
-                  <span className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
-                  {s}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="space-y-3">
-            <div className="rounded-xl bg-brand-tint/60 border border-brand-soft p-3">
-              <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-brand-strong">
-                <CircleCheck className="w-3.5 h-3.5" aria-hidden="true" /> Provado
-              </p>
-              <p className="text-xs text-ink-soft mt-1 leading-relaxed">{node.proof}</p>
-            </div>
-            <a
-              href={repoDoc(node.doc.path)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:text-brand-strong underline underline-offset-2"
-            >
-              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              {node.doc.label}
-            </a>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          <span className="text-xs font-bold text-ink-muted">Conversa com:</span>
-          {node.talksTo.map((id) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => choose(id, true)}
-              className="px-2.5 py-1 rounded-lg bg-sunken text-xs font-bold text-ink hover:bg-brand-soft/60 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-            >
-              {NODE_BY_ID[id].title}
-            </button>
-          ))}
-        </div>
-      </div>
+      {!narrow && <ArchDetail node={node} onChoose={(id) => choose(id, true)} inline={false} />}
     </div>
   );
 }

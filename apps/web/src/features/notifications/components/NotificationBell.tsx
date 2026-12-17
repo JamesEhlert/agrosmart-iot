@@ -3,39 +3,58 @@
  * ARQUIVO: src/features/notifications/components/NotificationBell.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.57.0 (links levam ao cartão certo, com destaque); v5.42.0
- * PROPÓSITO: Sino do cabeçalho com contador e painel de notificações ("Agora" = situação
- *            atual; "Últimas 24 horas" = o que aconteceu). Clicar num aviso marca como lido
- *            e leva à tela certa. Acessível: Esc fecha, foco visível, contador lido pelo
- *            leitor de tela. No celular o painel ocupa a largura da tela.
+ * DATA DE ATUALIZAÇÃO: 2026-12-17T17:30:00Z (UTC)
+ * VERSÃO: v5.83.0 (novas x lidas à vista, dispensar, limpar tudo, botão de ir ao problema);
+ *         v5.57.0 (links levam ao cartão certo, com destaque); v5.42.0
+ * PROPÓSITO: Sino do cabeçalho com contador e painel de notificações.
+ *            - "Novas" (com fundo e barra na cor da gravidade) e "Lidas" (apagadas): marcar como
+ *              lida muda o aviso de grupo, então dá para VER que funcionou (relato de 17/12:
+ *              "clico em marcar todas e não acontece nada"; só o contador mudava).
+ *            - X em cada aviso tira do painel; "Limpar tudo" tira todos; "Mostrar dispensados"
+ *              traz de volta. Um problema dispensado que acontecer de novo reaparece sozinho.
+ *            - Cada aviso tem um botão com o destino escrito ("Ver nos logs"), além de a linha
+ *              inteira ser clicável: marca como lido, troca de tela e pisca o cartão certo.
+ *            - Nada é apagado no servidor: o registro oficial é a tela de Logs.
+ *            Acessível: Esc fecha, foco visível, contador e mudanças lidos pelo leitor de tela.
+ *            No celular o painel ocupa a largura da tela.
  * =====================================================================================
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertOctagon, AlertTriangle, Bell, BellRing, CheckCheck, CheckCircle2, Info, PartyPopper, X } from 'lucide-react';
+import { AlertOctagon, AlertTriangle, ArrowRight, Bell, BellRing, CheckCheck, CheckCircle2, Info, PartyPopper, RotateCcw, Trash2, X } from 'lucide-react';
 import type { DeviceModel } from '../../devices/model/device.types';
 import { useNotifications } from '../hooks/useNotifications';
 import type { AppNotification, NotificationSeverity } from '../model/notifications';
 import { formatAge } from '../../../shared/lib/relativeTime';
 import { revealAnchor } from '../../../shared/lib/revealAnchor';
 
-const SEVERITY_STYLE: Record<NotificationSeverity, { icon: typeof Info; box: string; dot: string }> = {
-  critical: { icon: AlertOctagon, box: 'bg-red-50 text-danger', dot: 'bg-danger' },
-  warning: { icon: AlertTriangle, box: 'bg-amber-50 text-warning', dot: 'bg-[#F57C00]' },
-  info: { icon: Info, box: 'bg-info-tint text-info', dot: 'bg-info' },
-  success: { icon: CheckCircle2, box: 'bg-brand-tint text-brand', dot: 'bg-brand' },
+const SEVERITY_STYLE: Record<NotificationSeverity, { icon: typeof Info; box: string; bar: string; label: string }> = {
+  critical: { icon: AlertOctagon, box: 'bg-red-50 text-danger', bar: 'bg-danger', label: 'Crítico' },
+  warning: { icon: AlertTriangle, box: 'bg-amber-50 text-warning', bar: 'bg-[#F57C00]', label: 'Atenção' },
+  info: { icon: Info, box: 'bg-info-tint text-info', bar: 'bg-info', label: 'Informação' },
+  success: { icon: CheckCircle2, box: 'bg-brand-tint text-brand', bar: 'bg-brand', label: 'Concluído' },
 };
+
+/** Quanto tempo a frase de retorno ("2 avisos marcados como lidos") fica na tela. */
+export const NOTIFICATION_FEEDBACK_MS = 3500;
+
+export function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
 
 interface Props {
   device: DeviceModel | null;
   isDemo: boolean;
 }
 
+type RowMode = 'fresh' | 'seen' | 'dismissed';
+
 export function NotificationBell({ device, isDemo }: Props) {
-  const { list, unread, isRead, markRead, markAllRead } = useNotifications(device, isDemo);
+  const { groups, unread, markRead, markAllRead, dismiss, restore, dismissAll, restoreAll } = useNotifications(device, isDemo);
   const [open, setOpen] = useState(false);
+  const [showDismissed, setShowDismissed] = useState(false);
+  const [feedback, setFeedback] = useState('');
   const boxRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
@@ -57,9 +76,15 @@ export function NotificationBell({ device, isDemo }: Props) {
     };
   }, [open]);
 
-  const hasCritical = list.some((n) => n.severity === 'critical' && !isRead(n.id));
-  const state = list.filter((n) => n.kind === 'state');
-  const events = list.filter((n) => n.kind === 'event');
+  useEffect(() => {
+    if (!feedback) return undefined;
+    const id = window.setTimeout(() => setFeedback(''), NOTIFICATION_FEEDBACK_MS);
+    return () => window.clearTimeout(id);
+  }, [feedback]);
+
+  const { fresh, seen, dismissed } = groups;
+  const visibleCount = fresh.length + seen.length;
+  const hasCritical = fresh.some((n) => n.severity === 'critical');
   const BellIcon = unread > 0 ? BellRing : Bell;
 
   const go = (n: AppNotification) => {
@@ -72,37 +97,94 @@ export function NotificationBell({ device, isDemo }: Props) {
     if (n.link.anchors?.length) void revealAnchor(n.link.anchors);
   };
 
-  const renderItem = (n: AppNotification) => {
+  const onMarkAll = () => {
+    const n = fresh.length;
+    markAllRead();
+    setFeedback(`${plural(n, 'aviso marcado como lido', 'avisos marcados como lidos')}.`);
+  };
+  const onDismissAll = () => {
+    const n = visibleCount;
+    dismissAll();
+    setShowDismissed(false);
+    setFeedback(`${plural(n, 'aviso dispensado', 'avisos dispensados')}. Use "Mostrar dispensados" para trazer de volta.`);
+  };
+  const onDismiss = (n: AppNotification) => {
+    dismiss([n.id]);
+    setFeedback(`"${n.title}" dispensado.`);
+  };
+  const onRestore = (n: AppNotification) => {
+    restore([n.id]);
+    setFeedback(`"${n.title}" voltou para a lista.`);
+  };
+
+  const renderItem = (n: AppNotification, mode: RowMode) => {
     const st = SEVERITY_STYLE[n.severity];
     const Icon = st.icon;
-    const read = isRead(n.id);
+    const isFresh = mode === 'fresh';
     return (
-      <li key={n.id}>
+      <li
+        key={n.id}
+        data-testid="notification-item"
+        data-state={mode}
+        className={`group/item relative flex items-stretch rounded-xl overflow-hidden transition ${
+          isFresh ? 'bg-subtle border border-line' : 'border border-transparent'
+        }`}
+      >
+        <span aria-hidden="true" className={`w-1 shrink-0 ${isFresh ? st.bar : 'bg-transparent'}`} />
         <button
           type="button"
           onClick={() => go(n)}
-          className={`w-full text-left flex gap-3 px-3 py-2.5 rounded-xl transition hover:bg-[#EEF2F5] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E7D32] ${
-            read ? 'opacity-70' : ''
+          className={`min-w-0 flex-1 text-left flex gap-3 pl-2.5 pr-1 py-2.5 transition hover:bg-sunken focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${
+            isFresh ? '' : 'opacity-75'
           }`}
         >
           <span className={`shrink-0 w-8 h-8 rounded-lg flex items-center justify-center ${st.box}`}>
-            <Icon className="w-4 h-4" />
+            <Icon className="w-4 h-4" aria-hidden="true" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="flex items-start gap-1.5">
-              <span className="text-[13px] font-extrabold text-ink leading-snug flex-1">{n.title}</span>
-              {!read && <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${st.dot}`} aria-label="não lida" />}
+            <span className={`block text-[13px] text-ink leading-snug ${isFresh ? 'font-extrabold' : 'font-semibold'}`}>
+              <span className="sr-only">{isFresh ? 'Novo aviso. ' : mode === 'seen' ? 'Aviso lido. ' : 'Aviso dispensado. '}{st.label}: </span>
+              {n.title}
             </span>
             <span className="block text-xs text-ink-soft leading-snug mt-0.5 line-clamp-3">{n.body}</span>
-            <span className="flex items-center justify-between gap-2 mt-1">
-              <span className="text-[11px] font-semibold text-ink-muted">{n.at ? formatAge(n.at) : 'agora'}</span>
-              {n.link && <span className="text-xs font-bold text-brand">{n.link.label} →</span>}
+            <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mt-1.5">
+              <span className="text-[11px] font-semibold text-ink-muted">{n.at ? formatAge(n.at) : 'acontecendo agora'}</span>
+              {n.link && (
+                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-brand-tint text-brand-strong text-xs font-bold group-hover/item:bg-brand-soft">
+                  {n.link.label} <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </span>
+              )}
             </span>
           </span>
         </button>
+        {mode === 'dismissed' ? (
+          <button
+            type="button"
+            onClick={() => onRestore(n)}
+            aria-label={`Trazer de volta: ${n.title}`}
+            title="Trazer de volta para a lista"
+            data-testid="notification-restore"
+            className="shrink-0 self-start m-1.5 w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:bg-sunken hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onDismiss(n)}
+            aria-label={`Dispensar: ${n.title}`}
+            title="Dispensar este aviso"
+            data-testid="notification-dismiss"
+            className="shrink-0 self-start m-1.5 w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:bg-sunken hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        )}
       </li>
     );
   };
+
+  const groupTitle = 'px-1 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider text-ink-muted';
 
   return (
     <div className="relative" ref={boxRef}>
@@ -133,66 +215,109 @@ export function NotificationBell({ device, isDemo }: Props) {
         <div
           role="dialog"
           aria-label="Notificações"
-          className="fixed sm:absolute left-2 right-2 sm:left-auto sm:right-0 top-[64px] sm:top-auto sm:mt-2 sm:w-[380px] max-h-[75vh] flex flex-col rounded-2xl border border-line bg-surface text-ink shadow-2xl z-50 overflow-hidden anim-pop origin-top-right"
+          className="fixed sm:absolute left-2 right-2 sm:left-auto sm:right-0 top-[64px] sm:top-auto sm:mt-2 sm:w-[400px] max-h-[75vh] flex flex-col rounded-2xl border border-line bg-surface text-ink shadow-2xl z-50 overflow-hidden anim-pop origin-top-right"
         >
-          <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-line">
+          <div className="flex items-start justify-between gap-2 px-4 pt-3 pb-2">
             <div>
               <p className="text-sm font-extrabold">Notificações</p>
-              <p className="text-xs text-ink-muted">{unread > 0 ? `${unread} não lida(s)` : 'Tudo em dia'}</p>
+              <p className="text-xs text-ink-muted" data-testid="notification-summary">
+                {unread > 0 ? plural(unread, 'nova', 'novas') : visibleCount > 0 ? 'Nenhuma nova' : 'Tudo em dia'}
+              </p>
             </div>
-            <div className="flex items-center gap-1">
-              {unread > 0 && (
-                <button
-                  type="button"
-                  onClick={markAllRead}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-brand hover:bg-brand-tint"
-                >
-                  <CheckCheck className="w-3.5 h-3.5" /> Marcar todas
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label="Fechar notificações"
-                className="p-1.5 rounded-lg text-ink-muted hover:bg-sunken"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Fechar notificações"
+              className="p-1.5 rounded-lg text-ink-muted hover:bg-sunken"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
+          {visibleCount > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-4 pb-3 border-b border-line">
+              <button
+                type="button"
+                onClick={onMarkAll}
+                disabled={fresh.length === 0}
+                data-testid="notification-mark-all"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line text-xs font-bold text-brand-strong hover:bg-brand-tint disabled:opacity-50 disabled:hover:bg-transparent disabled:cursor-default"
+              >
+                <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" /> Marcar todas como lidas
+              </button>
+              <button
+                type="button"
+                onClick={onDismissAll}
+                data-testid="notification-clear-all"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line text-xs font-bold text-ink-muted hover:bg-sunken hover:text-ink"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" /> Limpar tudo
+              </button>
+            </div>
+          )}
+          {visibleCount === 0 && <div className="border-b border-line" />}
+
+          <p role="status" aria-live="polite" data-testid="notification-feedback"
+            className={feedback ? 'px-4 py-2 text-xs font-bold text-brand-strong bg-brand-tint' : 'sr-only'}>
+            {feedback}
+          </p>
+
           <div className="overflow-y-auto p-2" data-testid="notification-panel">
-            {list.length === 0 ? (
-              <div className="flex flex-col items-center text-center px-6 py-10">
+            {visibleCount === 0 && (
+              <div className="flex flex-col items-center text-center px-6 py-8">
                 <span className="w-12 h-12 rounded-2xl bg-brand-tint text-brand flex items-center justify-center">
                   <PartyPopper className="w-6 h-6" />
                 </span>
-                <p className="mt-3 text-sm font-extrabold">Tudo certo por aqui</p>
+                <p className="mt-3 text-sm font-extrabold">{dismissed.length > 0 ? 'Painel limpo' : 'Tudo certo por aqui'}</p>
                 <p className="text-xs text-ink-muted mt-1">
-                  Avisos de sensores, agendas, chuva, firmware e falhas aparecem neste painel.
+                  {dismissed.length > 0
+                    ? 'Você dispensou os avisos. Um problema que acontecer de novo volta a aparecer aqui.'
+                    : 'Avisos de sensores, agendas, chuva, firmware e falhas aparecem neste painel.'}
                 </p>
               </div>
-            ) : (
+            )}
+            {fresh.length > 0 && (
               <>
-                {state.length > 0 && (
-                  <>
-                    <p className="px-3 pt-1.5 pb-1 text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">Agora</p>
-                    <ul>{state.map(renderItem)}</ul>
-                  </>
-                )}
-                {events.length > 0 && (
-                  <>
-                    <p className="px-3 pt-3 pb-1 text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">
-                      Últimas 24 horas
-                    </p>
-                    <ul>{events.map(renderItem)}</ul>
-                  </>
-                )}
+                <p className={groupTitle}>Novas</p>
+                <ul className="space-y-1.5" data-testid="notification-fresh">{fresh.map((n) => renderItem(n, 'fresh'))}</ul>
               </>
+            )}
+            {seen.length > 0 && (
+              <>
+                <p className={`${groupTitle} ${fresh.length > 0 ? 'mt-2' : ''}`}>Lidas</p>
+                <ul className="space-y-0.5" data-testid="notification-seen">{seen.map((n) => renderItem(n, 'seen'))}</ul>
+              </>
+            )}
+            {dismissed.length > 0 && (
+              <div className="mt-2 pt-2 border-t border-line">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowDismissed((v) => !v)}
+                    aria-expanded={showDismissed}
+                    data-testid="notification-toggle-dismissed"
+                    className="text-xs font-bold text-brand hover:text-brand-strong underline underline-offset-2 py-1"
+                  >
+                    {showDismissed ? 'Ocultar dispensados' : `Mostrar ${plural(dismissed.length, 'dispensado', 'dispensados')}`}
+                  </button>
+                  {showDismissed && (
+                    <button
+                      type="button"
+                      onClick={() => { const n = dismissed.length; restoreAll(); setShowDismissed(false); setFeedback(`${plural(n, 'aviso voltou', 'avisos voltaram')} para a lista.`); }}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-ink-muted hover:text-ink py-1"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Trazer todos de volta
+                    </button>
+                  )}
+                </div>
+                {showDismissed && (
+                  <ul className="mt-1 space-y-0.5" data-testid="notification-dismissed">{dismissed.map((n) => renderItem(n, 'dismissed'))}</ul>
+                )}
+              </div>
             )}
           </div>
           <p className="px-4 py-2 border-t border-line text-[11px] text-ink-muted">
-            Atualiza sozinho a cada poucos minutos. "Lida" fica salvo só neste navegador.
+            Lidas e dispensadas ficam salvas só neste navegador. O registro completo está em Logs &amp; auditoria.
           </p>
         </div>
       )}

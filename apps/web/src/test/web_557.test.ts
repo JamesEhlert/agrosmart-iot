@@ -19,7 +19,7 @@ vi.mock('firebase/firestore', async (orig) => {
   };
 });
 
-import { SITE_TESTS_FLOOR, TCC_URL } from '../pages/AboutProjectPage';
+import { ROADMAP_FUTURE, ROADMAP_NEXT, ROADMAP_NOW, SITE_TESTS_FLOOR, TCC_URL } from '../pages/AboutProjectPage';
 import { AUTHOR_SOCIAL } from '../features/about/AuthorContact';
 import { setDeviceSchedulesEnabled, SCHEDULE_BATCH_MAX } from '../features/schedules/api/scheduleRepository';
 import { buildNotifications } from '../features/notifications/model/notifications';
@@ -58,14 +58,22 @@ describe('WEB-557 página Sobre', () => {
     expect(about).toMatch(/when: '2024',\s*title: 'TCC em Análise e Desenvolvimento de Sistemas/);
     expect(about).toContain("title: 'Experiência do convidado'");
     expect(about).toContain("title: 'Confirmação que resiste a rede bloqueada'");
-    expect(about).toContain('MILESTONES[i - 1].when !== m.when');
+    // v5.83.0 (DOC-ABOUT-04): a lista passa pelo ShowMore (fechada mostra os marcos mais recentes)
+    expect(about).toContain('milestones[i - 1].when !== m.when');
   });
 
   it('WEB-557-04 "Próximos passos" sem item repetido e sem item já concluído', () => {
     const about = src('pages/AboutProjectPage.tsx');
     const bloco = about.slice(about.indexOf('const ROADMAP'), about.indexOf('export function AboutProjectPage'));
-    const itens = [...bloco.matchAll(/items: \[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1].toLowerCase()));
-    expect(itens.length).toBe(11); // v5.76.0: + calibração do solo no jardim e botão da estação em segundos
+    // v5.83.0 (DOC-ABOUT-05): as colunas são listas exportadas; "Agora" tem duas versões (bancada e jardim)
+    for (const agora of [ROADMAP_NOW.bancada, ROADMAP_NOW.jardim]) {
+      const lista = [...agora, ...ROADMAP_NEXT, ...ROADMAP_FUTURE].map((i) => i.toLowerCase());
+      expect(lista.length).toBe(11);
+      expect(new Set(lista).size).toBe(lista.length);
+      // feitos: teste de ponta a ponta do convidado (web 5.81.0); o sensor de vazão não é mais "versão 6"
+      expect(lista.filter((i) => i.includes('ponta a ponta') || i.includes('versão 6'))).toEqual([]);
+    }
+    const itens = [...ROADMAP_NOW.bancada, ...ROADMAP_NEXT, ...ROADMAP_FUTURE].map((i) => i.toLowerCase());
     // v5.68.0: o CI no GitHub e a recuperação automática de falhas já foram feitos (dez/2026)
     expect(itens.filter((i) => i.includes('(ci)') || i.includes('recuperação automática'))).toEqual([]);
     expect(new Set(itens).size).toBe(itens.length);

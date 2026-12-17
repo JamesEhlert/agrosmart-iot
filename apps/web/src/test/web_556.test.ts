@@ -19,7 +19,8 @@ describe('WEB-556 navegação do celular', () => {
 
   it('WEB-556-02 folha "Mais": lista enxuta com Logs, Configurações e Sobre; ferramentas numa linha', () => {
     const more = src('app/layouts/MobileMoreSheet.tsx');
-    expect(more).toContain("{ to: '/logs', label: 'Logs & Auditoria'");
+    // v5.83.0 (UX-34): mesmo nome do título da página ("Logs & auditoria")
+    expect(more).toContain("{ to: '/logs', label: 'Logs & auditoria'");
     expect(more).not.toContain("to: '/readings'");
     expect(more).toContain('className="mt-4 grid grid-cols-3 gap-2" aria-label="Ferramentas" role="group"');
     expect(more).toContain('data-testid="more-logout"');

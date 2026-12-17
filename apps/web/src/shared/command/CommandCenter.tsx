@@ -1,6 +1,6 @@
 /**
  * =====================================================================================
- * ARQUIVO: src/shared/command/CommandCenter.tsx — v5.46.0
+ * ARQUIVO: src/shared/command/CommandCenter.tsx — v5.83.0 (recolher o menu lateral); v5.46.0
  * Paleta de comandos (Ctrl+K / ⌘K), atalhos em sequência (G M, G L…) e a lista de atalhos
  * (tecla ?). Sem biblioteca: usa o Dialog acessível do design system e o padrão ARIA
  * "combobox + listbox" (setas ↑ ↓, Enter executa, Esc fecha).
@@ -15,13 +15,14 @@ import { cn } from '../ui/cn';
 import { useTheme } from '../theme/ThemeProvider';
 import { useToast } from '../ui/Feedback.providers';
 import { filterCommands, isTypingTarget, resolveSequence, SHORTCUT_HELP, type CommandItem } from './commands';
+import { requestSidebarToggle } from '../lib/sidebarState';
 
 const NAV: (CommandItem & { to: string })[] = [
   { id: 'nav-monitor', label: 'Monitoramento', group: 'Ir para', to: '/monitor', keywords: 'inicio painel sensores valvula irrigar', shortcut: ['G', 'M'] },
   { id: 'nav-charts', label: 'Gráficos analíticos', group: 'Ir para', to: '/charts', keywords: 'grafico historico tendencia', shortcut: ['G', 'G'] },
   { id: 'nav-readings', label: 'Histórico de leituras', group: 'Ir para', to: '/readings', keywords: 'leituras csv exportar tabela', shortcut: ['G', 'R'] },
   { id: 'nav-schedules', label: 'Agendamentos', group: 'Ir para', to: '/schedules', keywords: 'agenda rotina horario rega', shortcut: ['G', 'A'] },
-  { id: 'nav-logs', label: 'Logs & Auditoria', group: 'Ir para', to: '/logs', keywords: 'eventos historico ack comandos', shortcut: ['G', 'L'] },
+  { id: 'nav-logs', label: 'Logs & auditoria', group: 'Ir para', to: '/logs', keywords: 'eventos historico ack comandos', shortcut: ['G', 'L'] },
   { id: 'nav-settings', label: 'Configurações', group: 'Ir para', to: '/settings', keywords: 'firmware atualizar calibracao display botoes passe convidado', shortcut: ['G', 'C'] },
   { id: 'nav-about', label: 'Sobre o projeto', group: 'Ir para', to: '/about', keywords: 'arquitetura seguranca contato', shortcut: ['G', 'S'] },
   { id: 'nav-design', label: 'Design system', group: 'Ir para', to: '/design', keywords: 'cores componentes paleta', shortcut: ['G', 'D'] },
@@ -32,6 +33,7 @@ const EXTRA: CommandItem[] = [
   { id: 'theme-dark', label: 'Tema escuro', group: 'Aparência', keywords: 'lua noite preto' },
   { id: 'theme-system', label: 'Tema automático (segue o sistema)', group: 'Aparência', keywords: 'sistema' },
   { id: 'refresh', label: 'Atualizar dados da tela', group: 'Ações', keywords: 'recarregar sincronizar' },
+  { id: 'sidebar', label: 'Recolher ou abrir o menu lateral', group: 'Ações', keywords: 'menu lateral barra recolher expandir largura tela cheia', shortcut: ['['] },
   { id: 'help', label: 'Ver atalhos de teclado', group: 'Ajuda', keywords: 'teclado ajuda', shortcut: ['?'] },
 ];
 
@@ -88,6 +90,7 @@ export function CommandCenter() {
     if (item.id === 'theme-dark') setMode('dark');
     if (item.id === 'theme-system') setMode('system');
     if (item.id === 'refresh') { qc.invalidateQueries().catch(() => undefined); toast({ tone: 'info', title: 'Atualizando os dados da tela…' }); }
+    if (item.id === 'sidebar') requestSidebarToggle();
     if (item.id === 'help') setHelp(true);
   };
 

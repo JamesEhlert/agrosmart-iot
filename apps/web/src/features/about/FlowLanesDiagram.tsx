@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T22:30:00Z (UTC)
- * VERSÃO: v5.40.0
+ * VERSÃO: v5.83.0 (aviso de clicável antes do diagrama, realce ao passar o mouse); v5.40.0
  * PROPÓSITO: Diagrama animado da arquitetura em "raias" (WEB-16): cada raia é um fluxo
  *            (telemetria, comando, confirmação, agenda) e pontos coloridos percorrem o
  *            caminho. SVG puro + animateMotion: sem biblioteca, poucos KB. Com "reduzir
@@ -14,6 +14,7 @@
 
 import { useState } from 'react';
 import { usePrefersReducedMotion } from './usePrefersReducedMotion';
+import { InteractiveHint } from './InteractiveHint';
 
 type NodeKey =
   | 'esp'
@@ -82,11 +83,19 @@ const TOP = 30;
 export function FlowLanesDiagram() {
   const reduced = usePrefersReducedMotion();
   const [selected, setSelected] = useState<NodeKey>('esp');
+  // v5.83.0 (UX-33): o aviso de "toque numa caixa" vem ANTES do diagrama e para de chamar atenção depois do 1º toque
+  const [touched, setTouched] = useState(false);
+  const pick = (n: NodeKey) => { setSelected(n); setTouched(true); };
   const height = TOP + LANES.length * LANE_H;
 
   return (
-    <div className="space-y-3">
-      <div className="overflow-x-auto rounded-xl border border-line bg-subtle">
+    <div className="space-y-3" data-testid="flow-lanes">
+      <style>{`.flow-box { cursor: pointer; outline: none } .flow-box:hover rect, .flow-box:focus-visible rect { stroke-width: 3.5 } .flow-box:focus-visible rect { stroke-dasharray: 4 3 }`}</style>
+      <InteractiveHint done={touched} testId="flow-hint">
+        Toque numa caixa do diagrama: a explicação logo abaixo muda.
+        <span className="sm:hidden"> Deslize o diagrama para o lado para ver o caminho inteiro.</span>
+      </InteractiveHint>
+      <div className="overflow-x-auto scroll-x-contained rounded-xl border border-line bg-subtle">
         <svg viewBox={`0 0 ${W} ${height}`} className="min-w-[720px] w-full h-auto" role="img" aria-labelledby="flow-title flow-desc">
           <title id="flow-title">Fluxos de dados do AgroSmart</title>
           <desc id="flow-desc">
@@ -125,14 +134,15 @@ export function FlowLanesDiagram() {
                       role="button"
                       tabIndex={0}
                       aria-label={`${SHORT[n]}: ver detalhes`}
-                      onClick={() => setSelected(n)}
+                      aria-pressed={active}
+                      onClick={() => pick(n)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setSelected(n);
+                          pick(n);
                         }
                       }}
-                      style={{ cursor: 'pointer' }}
+                      className="flow-box"
                     >
                       <rect
                         x={x}
@@ -165,7 +175,6 @@ export function FlowLanesDiagram() {
       <div className="rounded-xl bg-surface border border-line p-3.5" aria-live="polite">
         <p className="text-sm font-extrabold text-ink">{NODE_INFO[selected].title}</p>
         <p className="text-xs text-ink-muted mt-1 leading-relaxed">{NODE_INFO[selected].text}</p>
-        <p className="text-xs text-ink-muted mt-2">Clique numa caixa do diagrama para ver o que ela faz.</p>
       </div>
     </div>
   );

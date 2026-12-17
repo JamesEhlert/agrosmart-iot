@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T01:05:00-03:00
- * VERSÃO: v5.56.1 (sondagem do tempo real); v5.54.0 (despedida do convidado ao sair); v5.53.0 (faixa e tour do convidado;
+ * VERSÃO: v5.83.0 (menu lateral recolhível, "Nova Estação" dentro do seletor); v5.56.1 (sondagem do tempo real); v5.54.0 (despedida do convidado ao sair); v5.53.0 (faixa e tour do convidado;
  *          faixas do topo num bloco só); v5.52.0 (aviso
  *          "Nova versão disponível"); v5.47.0 (celular: cabeçalho compacto e barra de 5 itens + Mais; título da aba,
  *          rolagem ao topo, foco no conteúdo e "Pular para o conteúdo"; proteção por tela)
@@ -12,6 +12,9 @@
  *            lg:h-screen`), isolamento de montagem por estação (`key`) e acesso livre
  *            ao Guia & Simulador Gêmeo Digital (`/about`) mesmo sem placa vinculada.
  * CHANGELOG:
+ * - v5.83.0 (UX-31/UX-34): menu lateral do computador vira faixa de ícones (72 px) pelo botão do topo ou pela
+ *            tecla "["; a escolha fica neste navegador. "Nova Estação" saiu do topo: está no seletor de estação.
+ *            Nomes do menu iguais aos títulos das páginas.
  * - v5.47.0: MOB-01/MOB-02 e itens da pesquisa "o que as IAs esquecem" (WEB-36..44).
  * - v5.39.0 (F1.4): menu "Guia & Simulador" passa a "Sobre o Projeto".
  * - v5.38.0 (F1.1): botão "Diagnóstico" do titular no cabeçalho (DiagnosticsLauncher).
@@ -26,7 +29,7 @@
  * =====================================================================================
  */
 
-import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -48,6 +51,8 @@ import {
   ScrollText,
   Search,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../../features/auth/hooks/useAuth';
 import { NotificationBell } from '../../features/notifications/components/NotificationBell';
@@ -55,7 +60,6 @@ import { ThemeToggle } from '../../shared/theme/ThemeToggle';
 import { logoutUser } from '../../features/auth/api/authService';
 import { useSelectedDevice } from '../../features/devices/hooks/useSelectedDevice';
 import { DeviceSelectorModal } from '../../features/devices/components/DeviceSelectorModal';
-import { LinkDeviceModal } from '../../features/devices/components/LinkDeviceModal';
 import { AppFooter } from './AppFooter';
 import { DiagnosticsLauncher } from './DiagnosticsLauncher';
 import { preloadHandlers, preloadRoute } from '../router/lazyPages';
@@ -72,15 +76,20 @@ import { PageErrorBoundary } from './PageErrorBoundary';
 import { MobileMoreSheet } from './MobileMoreSheet';
 import { settingsHref } from '../../features/station-settings/model/settingsTabs';
 import { isMoreRoute, MOBILE_PRIMARY_ROUTES, pageTitle } from '../router/routeMeta';
+import { isSidebarToggleKey, useSidebarCollapsed } from '../../shared/lib/sidebarState';
+import { isTypingTarget } from '../../shared/command/commands';
+
+// v5.83.0 (PERF-01): a janela de vincular estação é rara; só é baixada quando alguém a abre
+const LinkDeviceModal = lazy(() => import('../../features/devices/components/LinkDeviceModal').then((m) => ({ default: m.LinkDeviceModal })));
 
 const NAV_ITEMS = [
   { to: '/monitor', label: 'Monitoramento', shortLabel: 'Monitor', icon: LayoutDashboard },
-  { to: '/charts', label: 'Gráficos Analíticos', shortLabel: 'Gráficos', icon: LineChart },
-  { to: '/readings', label: 'Histórico de Leituras', shortLabel: 'Leituras', icon: List },
+  { to: '/charts', label: 'Gráficos analíticos', shortLabel: 'Gráficos', icon: LineChart },
+  { to: '/readings', label: 'Histórico de leituras', shortLabel: 'Leituras', icon: List },
   { to: '/schedules', label: 'Agendamentos', shortLabel: 'Agenda', icon: CalendarClock },
-  { to: '/logs', label: 'Logs & Auditoria', shortLabel: 'Logs', icon: ScrollText },
+  { to: '/logs', label: 'Logs & auditoria', shortLabel: 'Logs', icon: ScrollText },
   { to: '/settings', label: 'Configurações', shortLabel: 'Config', icon: Settings },
-  { to: '/about', label: 'Sobre o Projeto', shortLabel: 'Sobre', icon: BookOpen },
+  { to: '/about', label: 'Sobre o projeto', shortLabel: 'Sobre', icon: BookOpen },
 ] as const;
 
 /** v5.46.0: painéis de dados aproveitam telas grandes (até 1.440 px); o resto fica em 1.280 px. */
@@ -122,6 +131,20 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   useRouteChangeEffects(mainRef);
+  // v5.83.0 (UX-31): menu lateral recolhível (só no computador; o celular usa a barra de baixo)
+  const { collapsed: navCollapsed, toggle: toggleNav } = useSidebarCollapsed();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isSidebarToggleKey(e) || isTypingTarget(e.target)) return;
+      // janela aberta: atalhos de uma tecla param (mesma regra da paleta de comandos)
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+      if (!window.matchMedia?.('(min-width: 1024px)').matches) return;
+      e.preventDefault();
+      toggleNav();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleNav]);
 
   // v5.46.0: encerrar a sessão sempre pergunta antes (o botão fica perto de outros e é fácil
   // tocar sem querer). Para o convidado, lembra que precisará do código do passe de novo.
@@ -188,33 +211,67 @@ export function AppShell() {
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[90] focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-surface focus:text-ink focus:text-sm focus:font-bold focus:shadow-xl focus:border focus:border-line">
         Pular para o conteúdo
       </a>
-      {/* 1. SIDEBAR 100% FIXA NA TELA PARA DESKTOP (`lg:sticky lg:top-0 lg:h-screen`) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-72 lg:sticky lg:top-0 lg:h-screen lg:h-dvh bg-surface border-r border-line shrink-0 shadow-sm z-30">
-        <div className="h-20 px-6 flex items-center gap-3.5 border-b border-line shrink-0">
-          <div className="p-2.5 rounded-2xl bg-gradient-to-br from-brand to-brand-strong text-white shadow-md">
+      {/* 1. SIDEBAR 100% FIXA NA TELA PARA DESKTOP (`lg:sticky lg:top-0 lg:h-screen`)
+          v5.83.0 (UX-31): aberta (288 px) ou faixa de ícones (72 px); o nome de cada item aparece ao lado
+          ao passar o mouse ou chegar pelo teclado. */}
+      <aside
+        id="menu-lateral"
+        data-testid="sidebar"
+        data-collapsed={navCollapsed ? 'true' : 'false'}
+        className={`hidden lg:flex lg:flex-col ${navCollapsed ? 'lg:w-[72px]' : 'lg:w-72'} lg:sticky lg:top-0 lg:h-screen lg:h-dvh bg-surface border-r border-line shrink-0 shadow-sm z-30 motion-safe:transition-[width] motion-safe:duration-200`}
+      >
+        <div className={`h-20 flex items-center border-b border-line shrink-0 ${navCollapsed ? 'justify-center px-0' : 'gap-3.5 px-6'}`}>
+          <div className="p-2.5 rounded-2xl bg-gradient-to-br from-brand to-brand-strong text-white shadow-md" title={navCollapsed ? 'AgroSmart V5' : undefined}>
             <Sprout className="w-6 h-6" />
           </div>
-          <div>
-            <span className="font-extrabold text-lg text-ink tracking-tight block leading-none">
-              AgroSmart V5
-            </span>
-            <span className="text-xs font-semibold text-brand uppercase tracking-wider mt-1 block">
-              Precision IoT Cloud
-            </span>
-          </div>
+          {!navCollapsed && (
+            <div className="min-w-0">
+              <span className="font-extrabold text-lg text-ink tracking-tight block leading-none">
+                AgroSmart V5
+              </span>
+              <span className="text-xs font-semibold text-brand uppercase tracking-wider mt-1 block">
+                Precision IoT Cloud
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="px-5 pt-5 pb-2 shrink-0">
-          <span className="text-[11px] font-extrabold uppercase tracking-widest text-ink-muted">
-            Navegação Principal
-          </span>
-        </div>
-
-        <nav aria-label="Navegação principal" className="flex-1 px-4 space-y-1 overflow-y-auto">
+        <nav
+          aria-label="Navegação principal"
+          className={`flex-1 space-y-1 ${navCollapsed ? 'px-3 pt-4' : 'px-4 pt-4 overflow-y-auto'}`}
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const showOtaBadge =
               item.to === '/settings' && selectedDevice?.hasUpdateAvailable;
+            if (navCollapsed) {
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  {...preloadHandlers(item.to)}
+                  aria-label={showOtaBadge ? `${item.label} (atualização de firmware disponível)` : item.label}
+                  className={({ isActive }) =>
+                    `group relative flex items-center justify-center h-11 rounded-xl transition-all ${
+                      isActive
+                        ? 'bg-gradient-to-r from-brand to-brand-strong text-white shadow-md'
+                        : 'text-ink-muted hover:bg-sunken hover:text-ink'
+                    }`
+                  }
+                >
+                  <Icon className="w-5 h-5" aria-hidden="true" />
+                  {showOtaBadge && (
+                    <span className="absolute top-1.5 right-2.5 w-2.5 h-2.5 rounded-full bg-accent ring-2 ring-white" aria-hidden="true" />
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2.5 py-1.5 rounded-lg bg-surface text-ink border border-line shadow-lg text-xs font-bold whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 motion-safe:transition-opacity z-40"
+                  >
+                    {item.label}
+                  </span>
+                </NavLink>
+              );
+            }
             return (
               <NavLink
                 key={item.to}
@@ -242,42 +299,63 @@ export function AppShell() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-line space-y-2.5 bg-subtle shrink-0">
+        <div className={`border-t border-line space-y-2.5 bg-subtle shrink-0 ${navCollapsed ? 'p-3' : 'p-4'}`}>
           {isDemoUser ? (
-            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center gap-2">
-              <Lock className="w-4 h-4 text-warning shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold text-warning truncate">
-                  Modo Usuário Teste
-                </p>
-                <p className="text-[11px] text-ink-muted truncate">
-                  Exclusões e OTA bloqueados
-                </p>
+            navCollapsed ? (
+              <div
+                className="h-10 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-center"
+                title="Modo Usuário Teste: exclusões e OTA bloqueados"
+              >
+                <Lock className="w-4 h-4 text-warning" aria-hidden="true" />
+                <span className="sr-only">Modo Usuário Teste: exclusões e OTA bloqueados</span>
               </div>
-            </div>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center gap-2">
+                <Lock className="w-4 h-4 text-warning shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-warning truncate">
+                    Modo Usuário Teste
+                  </p>
+                  <p className="text-[11px] text-ink-muted truncate">
+                    Exclusões e OTA bloqueados
+                  </p>
+                </div>
+              </div>
+            )
           ) : null /* v5.79.0 (UX-22): o selo "Zero-Trust / JWT / mTLS" saiu do menu; a explicação fica na Sobre */}
 
           {/* v5.45.0 (WEB-31): sem e-mail na tela (aparece em compartilhamento de tela);
               mostra iniciais, nome e o papel da conta. */}
-          <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-surface border border-line shadow-sm">
-            <span className="shrink-0 w-8 h-8 rounded-full bg-brand-tint text-brand-strong text-xs font-extrabold flex items-center justify-center" aria-hidden="true">
-              {userInitials(displayName)}
-            </span>
-            <div className="min-w-0">
-              <p className="text-xs font-extrabold text-ink truncate">
-                {displayName}
-              </p>
-              <p className="text-xs text-ink-muted truncate">{roleLabel}</p>
+          {navCollapsed ? (
+            <div className="flex justify-center" title={`${displayName} · ${roleLabel}`}>
+              <span className="w-9 h-9 rounded-full bg-brand-tint text-brand-strong text-xs font-extrabold flex items-center justify-center" aria-hidden="true">
+                {userInitials(displayName)}
+              </span>
+              <span className="sr-only">{displayName}, {roleLabel}</span>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-surface border border-line shadow-sm">
+              <span className="shrink-0 w-8 h-8 rounded-full bg-brand-tint text-brand-strong text-xs font-extrabold flex items-center justify-center" aria-hidden="true">
+                {userInitials(displayName)}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-ink truncate">
+                  {displayName}
+                </p>
+                <p className="text-xs text-ink-muted truncate">{roleLabel}</p>
+              </div>
+            </div>
+          )}
 
           <button
             type="button"
             onClick={askLogout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-danger bg-red-50/70 hover:bg-red-100 border border-red-200/60 transition"
+            aria-label={navCollapsed ? 'Encerrar sessão' : undefined}
+            title={navCollapsed ? 'Encerrar sessão' : undefined}
+            className={`w-full flex items-center justify-center gap-2 rounded-xl text-xs font-bold text-danger bg-red-50/70 hover:bg-red-100 border border-red-200/60 transition ${navCollapsed ? 'h-10 px-0' : 'px-3 py-2'}`}
           >
-            <LogOut className="w-4 h-4" />
-            <span>Encerrar sessão</span>
+            <LogOut className="w-4 h-4" aria-hidden="true" />
+            {!navCollapsed && <span>Encerrar sessão</span>}
           </button>
         </div>
       </aside>
@@ -288,6 +366,20 @@ export function AppShell() {
             tema, diagnóstico e sair ficam na folha "Mais". Anel de foco branco sobre o verde. */}
         <header className="h-14 lg:h-20 [--focus-ring:255_255_255] bg-gradient-to-r from-brand-strong via-brand to-brand-strong dark:from-[#0F2E13] dark:via-[#17421C] dark:to-[#0F2E13] dark:border-b dark:border-white/10 text-white px-3 sm:px-4 lg:px-8 gap-2 flex items-center justify-between shadow-md sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
+            {/* v5.83.0 (UX-31): recolhe ou abre o menu lateral (só no computador) */}
+            <button
+              type="button"
+              onClick={toggleNav}
+              aria-label={navCollapsed ? 'Abrir o menu lateral' : 'Recolher o menu lateral'}
+              aria-expanded={!navCollapsed}
+              aria-controls="menu-lateral"
+              aria-keyshortcuts="["
+              title={navCollapsed ? 'Abrir o menu (tecla [)' : 'Recolher o menu para dar mais espaço à tela (tecla [)'}
+              data-testid="sidebar-toggle"
+              className="hidden lg:inline-flex shrink-0 items-center justify-center w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white transition"
+            >
+              {navCollapsed ? <PanelLeftOpen className="w-[18px] h-[18px]" aria-hidden="true" /> : <PanelLeftClose className="w-[18px] h-[18px]" aria-hidden="true" />}
+            </button>
             {hasDevices && selectedDevice ? (
               <button
                 type="button"
@@ -387,17 +479,7 @@ export function AppShell() {
 
             <DiagnosticsLauncher isDemoUser={isDemoUser} buttonClassName="hidden lg:inline-flex" />
 
-            {!isDemoUser && (
-              <button
-                type="button"
-                onClick={() => setIsLinkModalOpen(true)}
-                title="Vincular outra estação ESP32"
-                className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-bold transition"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span className="hidden xl:inline">Nova Estação</span>
-              </button>
-            )}
+            {/* v5.83.0 (UX-34): "Nova Estação" saiu do topo (quase nunca usado); fica no seletor de estação */}
 
           </div>
         </header>
@@ -564,12 +646,14 @@ export function AppShell() {
         onClose={() => setIsSelectorOpen(false)}
       />
 
-      {!isDemoUser && (
-        <LinkDeviceModal
-          isOpen={isLinkModalOpen}
-          onClose={() => setIsLinkModalOpen(false)}
-          onLinked={(newId) => selectDevice(newId)}
-        />
+      {!isDemoUser && isLinkModalOpen && (
+        <Suspense fallback={null}>
+          <LinkDeviceModal
+            isOpen
+            onClose={() => setIsLinkModalOpen(false)}
+            onLinked={(newId) => selectDevice(newId)}
+          />
+        </Suspense>
       )}
     </div>
   );

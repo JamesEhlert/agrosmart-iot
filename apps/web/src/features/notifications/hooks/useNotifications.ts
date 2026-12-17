@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.67.0 (tendência da pressão, mesma consulta do Monitor); v5.42.0
+ * VERSÃO: v5.83.0 (dispensar/restaurar avisos; nenhuma consulta nova); v5.67.0 (tendência da pressão, mesma consulta do Monitor); v5.42.0
  * PROPÓSITO: Dados da central de notificações com custo baixo:
  *            - tendência da pressão (v5.67.0): ~40 leituras de 3 h atrás a cada 10 min, só
  *              com barômetro; mesma chave de cache do card do Monitor;
@@ -28,9 +28,13 @@ import { usePressureTrend } from '../../telemetry/hooks/usePressureTrend';
 import {
   AppNotification,
   buildNotifications,
+  dismissIds,
+  groupNotifications,
   loadReadState,
   pruneRead,
   ReadState,
+  readStateSize,
+  restoreIds,
   saveReadState,
   unreadCount,
 } from '../model/notifications';
@@ -114,17 +118,17 @@ export function useNotifications(device: DeviceModel | null, isDemo: boolean) {
     const ready = recentLogs !== undefined && schedules !== null && telemetry !== undefined && (!hasGps || forecast !== undefined);
     if (!deviceId || !ready) return;
     const pruned = pruneRead(read, list);
-    if (pruned.ids.length !== read.ids.length) {
+    if (readStateSize(pruned) !== readStateSize(read)) {
       setRead(pruned);
       saveReadState(deviceId, pruned, storage());
     }
   }, [deviceId, list, read, recentLogs, schedules, telemetry, forecast, hasGps]);
 
-  const markRead = useCallback(
-    (ids: string[]) => {
+  const update = useCallback(
+    (change: (prev: ReadState) => ReadState) => {
       if (!deviceId) return;
       setRead((prev) => {
-        const next = { ids: [...new Set([...prev.ids, ...ids])] };
+        const next = change(prev);
         saveReadState(deviceId, next, storage());
         return next;
       });
@@ -132,12 +136,26 @@ export function useNotifications(device: DeviceModel | null, isDemo: boolean) {
     [deviceId],
   );
 
+  const markRead = useCallback(
+    (ids: string[]) => update((prev) => ({ ...prev, ids: [...new Set([...prev.ids, ...ids])] })),
+    [update],
+  );
+  // v5.83.0 (UX-32): tirar do painel (X / "Limpar tudo") e trazer de volta ("Mostrar dispensados")
+  const dismiss = useCallback((ids: string[]) => update((prev) => dismissIds(prev, ids)), [update]);
+  const restore = useCallback((ids: string[]) => update((prev) => restoreIds(prev, ids)), [update]);
+
   const readSet = useMemo(() => new Set(read.ids), [read]);
+  const groups = useMemo(() => groupNotifications(list, read), [list, read]);
   return {
     list,
+    groups,
     unread: unreadCount(list, read),
     isRead: (id: string) => readSet.has(id),
     markRead,
     markAllRead: () => markRead(list.map((n) => n.id)),
+    dismiss,
+    restore,
+    dismissAll: () => dismiss([...groups.fresh, ...groups.seen].map((n) => n.id)),
+    restoreAll: () => restore(groups.dismissed.map((n) => n.id)),
   };
 }

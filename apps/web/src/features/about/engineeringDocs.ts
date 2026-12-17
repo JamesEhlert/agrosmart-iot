@@ -34,6 +34,6 @@ export const ENGINEERING_DOCS: ReadonlyArray<EngineeringDoc> = [
   { title: 'Esquema elétrico', text: 'Todas as ligações da estação, conferidas automaticamente contra a pinagem do firmware.', path: 'docs/hardware/esquema-eletrico.svg' },
   { title: 'Regras de negócio', text: 'Cada regra numerada, com o lugar no código e o teste que a prova (ou a lacuna).', path: 'docs/especificacao/regras-de-negocio.md' },
   { title: 'Contratos da API e do MQTT', text: 'OpenAPI e AsyncAPI conferidos contra o código a cada mudança.', path: 'docs/contratos/README.md' },
-  { title: 'Decisões de arquitetura (ADRs)', text: 'Dez decisões registradas: contexto, alternativas e consequências.', path: 'docs/adr/README.md' },
+  { title: 'Decisões de arquitetura (ADRs)', text: 'Quinze decisões registradas: contexto, alternativas e consequências.', path: 'docs/adr/README.md' },
   { title: 'Privacidade (LGPD)', text: 'Que dado pessoal existe, para quê, onde fica, por quanto tempo e como apagar.', path: 'docs/seguranca/privacidade-lgpd.md' },
 ];

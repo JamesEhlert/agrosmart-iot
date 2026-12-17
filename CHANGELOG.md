@@ -20,6 +20,32 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.83.0] — 2026-12-17
+
+### Added
+- **Collapsible side menu on desktop.** A button in the top bar, the `[` key, or the command palette folds the menu
+  into a 72 px icon rail (names show on hover and keyboard focus, and stay available to screen readers). The choice is
+  remembered in the browser; with no saved choice, 1024–1279 px screens start folded. The menu never folds by itself
+  when changing pages. On a 1440 px screen the charts gain 216 px of width.
+- **A notification panel you can act on.** Notifications are grouped into new and read, each one can be dismissed,
+  "Clear all" empties the panel, dismissed ones can be brought back, and every action says what it did (announced to
+  screen readers). Each notification shows where it leads. Read and dismissed marks live only in the browser: no new
+  route, rule, or server data, and the audit log remains the record.
+- **The About page says its diagrams are interactive.** An "Interactive" badge, a hint above each diagram that
+  bounces until the first tap (honouring reduced motion), a chevron on every piece, and on phones the detail card opens
+  right under the tapped piece.
+
+### Changed
+- **About page refreshed and shorter.** Long lists show the essentials with "Show all / Hide" (about 25 % shorter on a
+  phone), and the content now covers the external ESP32-C3 supervisor, the 24-hour observation after an update, the
+  emergency watering rule, and the fifteen architecture decision records.
+- "New station" moved from the top bar into the station picker; menu labels now match page titles.
+- The diagnostics panel and the "link a station" dialog are downloaded only when opened; the first screen stays at
+  286 KB gzip (budget 300).
+
+### Tests
+- 19 unit tests and 3 end-to-end scenarios (notification panel, side menu, About page) on desktop and mobile.
+
 ## [repo 1.16.13] — 2026-12-17 (written on this date; published with the next release, no tag of its own)
 
 ### Security

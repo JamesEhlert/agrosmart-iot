@@ -39,7 +39,8 @@ describe('5.43.0 — páginas sob demanda e 404', () => {
     const navTargets = [...shell.matchAll(/\{ to: '(\/[a-z]+)'/g)].map((m) => m[1]);
     expect(navTargets.length).toBeGreaterThanOrEqual(7);
     for (const to of navTargets) expect(ROUTE_PAGES).toHaveProperty(to);
-    expect(shell.match(/\{\.\.\.preloadHandlers\(item\.to\)\}/g)?.length).toBe(2);
+    // v5.83.0 (UX-31): menu lateral aberto, menu lateral recolhido (faixa de ícones) e barra inferior do celular
+    expect(shell.match(/\{\.\.\.preloadHandlers\(item\.to\)\}/g)?.length).toBe(3);
     expect(Object.keys(preloadHandlers('/logs')).sort()).toEqual(['onFocus', 'onMouseEnter', 'onTouchStart']);
   });
   it('WEB-543-03 aba antiga após deploy recarrega uma vez (no máximo a cada 60 s)', () => {

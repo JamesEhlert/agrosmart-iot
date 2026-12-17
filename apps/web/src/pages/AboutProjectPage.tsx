@@ -3,8 +3,9 @@
  * ARQUIVO: src/pages/AboutProjectPage.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-12-11T07:10:00Z (UTC)
- * VERSÃO: v5.76.0 (conteúdo de 11/12/2026: firmware 5.32.2 por OTA, telas mais simples, erros claros);
+ * DATA DE ATUALIZAÇÃO: 2026-12-17T18:00:00Z (UTC)
+ * VERSÃO: v5.83.0 (diagramas com cara de clicável, listas longas com "Ver tudo", conteúdo de 17/12/2026);
+ *         v5.76.0 (conteúdo de 11/12/2026: firmware 5.32.2 por OTA, telas mais simples, erros claros);
  *         v5.68.0 (arquitetura interativa, "E se…?", documentação técnica, conteúdo de dez/2026);
  *         v5.57.0 (TCC, resumo em 30 s, linha do tempo datada, números atualizados);
  *         v5.55.0 (sem App Check, desligado por decisão do titular); v5.41.0
@@ -14,6 +15,12 @@
  *            Não publica identificadores internos (contas, ARNs, e-mails, UIDs, IPs,
  *            regras completas, limiares de alarme, nomes de chaves).
  * CHANGELOG:
+ * - v5.83.0 (UX-33, DOC-ABOUT-04, DOC-ABOUT-05): selo "Interativo" nos três diagramas clicáveis; fluxos, segurança,
+ *   robustez, decisões e linha do tempo mostram o essencial com "Ver tudo / Ocultar" (a página tinha ~28 telas de
+ *   altura no celular); conteúdo conferido em 17/12/2026 (firmware de campo com experiência de 24 h e rega de
+ *   emergência, caixa-preta, consumo de água estimado, supervisor externo, 15 ADRs, nuvem 400+ testes; intervalo das
+ *   leituras e aviso de estação calada sem número que envelhece). `STATION_IN_GARDEN` troca, numa linha, os textos
+ *   que dependem de a estação já estar no jardim.
  * - v5.76.0: linha do tempo, decisões, provas, segurança, robustez e próximos passos com o que
  *   mudou até 11/12/2026 (firmware 5.32.2 instalado só por OTA, com retomada do download;
  *   sensor de solo que explica a falha; telas mais simples; erros sem detalhe interno; testes com
@@ -84,6 +91,8 @@ import { AuthorContact } from '../features/about/AuthorContact';
 import { ArchitectureExplorer } from '../features/about/ArchitectureExplorer';
 import { FailureScenarios } from '../features/about/FailureScenarios';
 import { ENGINEERING_DOCS, REPO_URL, repoDoc } from '../features/about/engineeringDocs';
+import { InteractiveBadge } from '../features/about/InteractiveHint';
+import { ShowMore } from '../features/about/ShowMore';
 
 /** v5.57.0: TCC (2024) — página do acervo da biblioteca do IFSul (endereço estável; o link
  *  direto do PDF é um token longo que pode mudar se o sistema da biblioteca for atualizado). */
@@ -95,13 +104,20 @@ export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação 
  * O teste WEB-557 falha se ele passar do total real ou ficar mais de 10% abaixo — assim o
  * número não envelhece em silêncio (a página dizia 270 com 367 testes).
  */
-export const SITE_TESTS_FLOOR = 680;  // v5.82.1: 694 testes (piso honesto, até 10% abaixo); v5.81.3: 670
+/**
+ * v5.83.0 (DOC-ABOUT-05): a estação já está instalada no jardim? Enquanto for `false`, a página
+ * diz "em bancada" e lista a instalação em "Agora". Depois da instalação, trocar para `true`
+ * (uma linha) muda os textos de hardware, a coluna "Agora" e acrescenta o marco na linha do tempo.
+ */
+export const STATION_IN_GARDEN = false;
+
+export const SITE_TESTS_FLOOR = 700;  // v5.83.0: 713 testes; v5.82.1: 694 testes (piso honesto, até 10% abaixo); v5.81.3: 670
 
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },
   { id: 'resumo', label: 'Em 30 segundos' },
   { id: 'como', label: 'Como funciona' },
-  { id: 'arquitetura', label: 'Arquitetura interativa' },
+  { id: 'arquitetura', label: 'Arquitetura' },
   { id: 'diagrama', label: 'Fluxos animados' },
   { id: 'comando', label: 'Um comando' },
   { id: 'fluxos', label: 'Fluxos' },
@@ -119,12 +135,14 @@ const SECTIONS = [
   { id: 'contato', label: 'Contato' },
 ] as const;
 
-function Section({ id, title, icon, children }: { id: string; title: string; icon: ReactNode; children: ReactNode }) {
+function Section({ id, title, icon, interactive = false, children }: { id: string; title: string; icon: ReactNode; interactive?: boolean; children: ReactNode }) {
   return (
     <section id={id} className="scroll-mt-28 bg-surface rounded-2xl border border-line p-5 lg:p-6 shadow-sm space-y-4">
-      <h2 className="flex items-center gap-2.5 text-base font-extrabold text-ink">
+      <h2 className="flex flex-wrap items-center gap-2.5 text-base font-extrabold text-ink">
         <span className="p-2 rounded-xl bg-brand-soft/60 text-brand-strong">{icon}</span>
         {title}
+        {/* v5.83.0 (UX-33): quem bate o olho no título já sabe que a seção é de clicar */}
+        {interactive && <InteractiveBadge />}
       </h2>
       {children}
     </section>
@@ -195,7 +213,7 @@ const FLOWS: ReadonlyArray<{ title: string; icon: ReactNode; steps: string[]; no
     title: 'Atualização de firmware (OTA)',
     icon: <Download className="w-4 h-4" />,
     steps: ['Versão assinada no computador do titular', 'Publicação na nuvem', 'Estação confere a assinatura antes de baixar', 'Confere de novo antes de gravar', 'Observa 90 s antes de aprovar'],
-    note: 'A assinatura é conferida em 5 pontos. Se a rede cair no meio, o download continua de onde parou. Se a versão nova falhar, a placa volta sozinha para a anterior (rollback).',
+    note: 'A assinatura é conferida em 5 pontos. Se a rede cair no meio, o download continua de onde parou. Se a versão nova falhar, a placa volta sozinha para a anterior (rollback); depois de aprovada, ela ainda fica 24 h em experiência.',
   },
   {
     title: 'Acesso de convidado (Demo)',
@@ -262,10 +280,61 @@ const DECISIONS: ReadonlyArray<{ problem: string; decision: string; why: string 
     why: 'Toda falha passa por uma função que devolve uma frase clara em português; um teste automático impede que alguém volte a mostrar a mensagem bruta.',
   },
   {
+    problem: 'Uma versão nova pode travar só depois de horas ligada',
+    decision: 'Período de experiência de 24 h depois de cada atualização',
+    why: 'Se a versão nova travar 3 vezes nesse período, a estação fecha a válvula, volta sozinha para a anterior e avisa o motivo. Queda de energia não conta como travamento.',
+  },
+  {
+    problem: 'Sem internet por dias, as agendas da nuvem não chegam e o jardim seca',
+    decision: 'Rega de emergência decidida na própria estação',
+    why: 'Depois de 24 h sem a nuvem, com o solo seco de verdade, sem chuva e com o relógio certo, a estação rega uma vez por dia, com as mesmas travas do botão. O registro chega quando a internet volta.',
+  },
+  {
+    problem: 'Um travamento total do chip não é visto pelos vigias de dentro dele',
+    decision: 'Um segundo microcontrolador, sem rádio, vigiando de fora',
+    why: 'A estação manda um sinal de vida a cada 10 s; se ele parar, o supervisor a reinicia, e reiniciar sempre fecha a válvula. Ele não tem rede nem fio até o relé: não pode ser atacado nem abrir a água.',
+  },
+  {
     problem: 'Código feito com apoio de IA pode esconder falhas',
     decision: 'Revisão de segurança em camadas, testes automáticos e mudanças pequenas',
     why: 'Cada versão passa por testes, conferência de segredos e backup antes de ir ao ar, com caminho de volta.',
   },
+];
+
+const SECURITY_POINTS: ReadonlyArray<string> = [
+  'Toda chamada à API exige login, e o servidor confere se o usuário é dono da estação (nada depende só da tela).',
+  'Regras do banco de dados cobertas por testes automáticos no emulador (titular, convidado, intruso e anônimo).',
+  'A estação tem um certificado só dela e não consegue publicar comandos: comando forjado vira alerta de segurança.',
+  'Convidados com passe temporário, expiração, revogação, limites de uso e sessão isolada.',
+  'Segredos guardados criptografados na nuvem; nada sensível no código, nos registros ou no navegador.',
+  'Firmware assinado: uma versão adulterada é recusada pela placa antes de ser gravada.',
+  'Origem do site restrita (CORS), cabeçalhos de segurança e política de conteúdo (CSP) no Hosting.',
+  'Verificação de segredos antes de cada commit e dependências sem vulnerabilidades conhecidas.',
+  'Alertas de segurança protegidos contra exclusão por 30 dias; ninguém edita a auditoria.',
+  'Exportação CSV protegida contra “CSV injection” (fórmulas maliciosas no Excel).',
+  'O endereço IP de quem resgata um passe só é guardado como impressão com chave secreta (LGPD).',
+  'Código público gerado por um exportador que barra segredos; cada versão publicada com proveniência assinada.',
+  'Erros na tela sempre em português e sem detalhe interno (nome de serviço, de tabela ou mensagem bruta), também para o convidado.',
+  'Proteções da API “falham fechadas”: uma configuração errada mantém a checagem de posse ligada e nunca libera qualquer site (CORS).',
+];
+
+const ROBUSTNESS_POINTS: ReadonlyArray<string> = [
+  'Válvula com tempo máximo de abertura na própria placa: mesmo sem internet, ela fecha sozinha.',
+  'Ao religar após queda de energia, a válvula começa fechada (estado seguro).',
+  'Confirmações (ACK) gravadas na memória da placa até a nuvem receber: nada se perde num reinício.',
+  'Proteção contra comandos repetidos ou em rajada, com prioridade para o “desligar”.',
+  'Comando antigo que chega depois da queda de rede é descartado, sem abrir a válvula.',
+  'Watchdog, observação de 90 s após atualização e volta automática para a versão anterior.',
+  'Sem internet, as leituras esperam no cartão SD: em 12,3 h fora do ar chegaram 1.528 de 1.528, sem repetir.',
+  'Atualização em “boot limpo”: a placa reinicia antes de baixar, para ter memória contínua de sobra.',
+  'Se a rede cair no meio da atualização, o download continua de onde parou (testado com o roteador caindo: 9 retomadas).',
+  'Sensor de solo que explica a falha: “fora do solo” é diferente de “cabo solto”, e as agendas esperam até resolver.',
+  'Sensores vigiados por canal: umidade travada ou termômetros discordando viram aviso.',
+  'Estação parou de mandar leituras: e-mail de alerta, e outro quando ela volta.',
+  'Versão nova em experiência por 24 h: se travar 3 vezes, a estação volta sozinha para a anterior.',
+  'Sem a nuvem por 24 h e com o solo seco: uma rega de emergência por dia, decidida na própria estação.',
+  'Caixa-preta no cartão: avisos e erros sobrevivem a um travamento e ficam guardados por 7 dias.',
+  'Supervisor externo: um segundo chip, sem rádio, reinicia a estação se ela parar de dar sinal de vida.',
 ];
 
 const SENSORS: ReadonlyArray<{ icon: ReactNode; name: string; text: string }> = [
@@ -279,17 +348,17 @@ const SENSORS: ReadonlyArray<{ icon: ReactNode; name: string; text: string }> = 
 ];
 
 const STACK: ReadonlyArray<{ group: string; items: string[] }> = [
-  { group: 'Firmware', items: ['ESP32', 'C++ / Arduino', 'FreeRTOS', 'PlatformIO', 'MQTT + TLS mútuo', 'NVS', 'microSD'] },
+  { group: 'Firmware', items: ['ESP32', 'ESP32-C3 (supervisor)', 'C++ / Arduino', 'FreeRTOS', 'PlatformIO', 'MQTT + TLS mútuo', 'NVS', 'microSD'] },
   { group: 'Nuvem', items: ['AWS IoT Core', 'API Gateway', 'Lambda (Python e Node.js)', 'DynamoDB', 'S3', 'EventBridge Scheduler', 'SSM Parameter Store', 'CloudWatch', 'CloudTrail'] },
   { group: 'Firebase', items: ['Authentication', 'Cloud Firestore', 'Hosting'] },
   { group: 'Web', items: ['React 18', 'TypeScript', 'Vite', 'Tailwind CSS', 'TanStack Query', 'Apache ECharts', 'Zod'] },
-  { group: 'Qualidade', items: ['GitHub Actions', 'Vitest', 'pytest', 'testes do firmware no PC', 'AddressSanitizer', 'gitleaks', 'CodeQL', 'OpenSSF Scorecard', 'Sigstore'] },
+  { group: 'Qualidade', items: ['GitHub Actions', 'Vitest', 'Playwright', 'pytest', 'testes do firmware no PC', 'AddressSanitizer', 'gitleaks', 'CodeQL', 'OpenSSF Scorecard', 'Sigstore'] },
 ];
 
 const TEST_STATS: ReadonlyArray<{ value: string; label: string; text: string }> = [
   { value: '1.528/1.528', label: 'leituras em 12,3 h sem internet', text: 'Roteador desligado por meio dia, com 2 reinícios no meio: nada perdido, nada repetido.' },
   { value: `${SITE_TESTS_FLOOR}+`, label: 'testes automáticos do site', text: 'Regras de tela, confirmação da válvula, agendas, CSV e proteções, a cada versão.' },
-  { value: '280+', label: 'testes das funções da nuvem', text: 'Unidade, caracterização e regras de negócio: o comportamento conferido antes e depois de cada refatoração.' },
+  { value: '400+', label: 'testes das funções da nuvem', text: 'Unidade, caracterização e regras de negócio: o comportamento conferido antes e depois de cada refatoração.' },
   { value: '60', label: 'testes das regras do banco', text: 'Titular, convidado, intruso e anônimo, no emulador do Firestore.' },
   { value: '10', label: 'verificações a cada mudança', text: 'No GitHub: site, firmware (inclusive com detectores de erro de memória), nuvem, regras, segredos e documentação.' },
   { value: '3/3', label: 'ataques ao OTA recusados', text: 'Firmware adulterado, assinatura errada e versão antiga: a placa recusa.' },
@@ -320,35 +389,59 @@ const MILESTONES: ReadonlyArray<{ when: string; title: string; text: string; lin
   { when: 'dez/2026', title: 'Confirmação que resiste a rede bloqueada', text: 'Incidente real investigado com os registros da nuvem e do navegador; a tela ganhou um segundo caminho de confirmação.' },
   { when: 'dez/2026', title: 'Sensor de pressão e aviso de chuva provável', text: 'AHT20 e BMP280: a queda da pressão em 3 h, cruzada com a previsão, avisa chuva; dois termômetros revelam sensor travado.' },
   { when: 'dez/2026', title: 'Repositório reproduzível com CI', text: 'Qualquer pessoa clona e roda os testes; 10 verificações automáticas no GitHub e nota de segurança do OpenSSF Scorecard.' },
-  { when: 'dez/2026', title: 'Documentação de engenharia', text: 'Arquitetura arc42, modelo de ameaças, análise de modos de falha, 10 decisões registradas e esquema elétrico conferido contra o firmware.' },
+  { when: 'dez/2026', title: 'Documentação de engenharia', text: 'Arquitetura arc42, modelo de ameaças, análise de modos de falha, 15 decisões registradas e esquema elétrico conferido contra o firmware.' },
   { when: 'dez/2026', title: 'Refatoração em produção com prova', text: 'A função de comandos virou módulos sem mudar nenhum teste de comportamento, com versão imutável e volta automática no deploy.' },
-  { when: 'dez/2026', title: 'Operação: alertas e versões assinadas', text: 'E-mail quando a estação passa 15 min calada e quando volta; cada versão publicada com notas e proveniência assinada.' },
+  { when: 'dez/2026', title: 'Operação: alertas e versões assinadas', text: 'E-mail quando a estação para de mandar leituras e quando volta; alarme também para falhas que terminariam como “sucesso”; cada versão publicada com notas e proveniência assinada.' },
   { when: 'dez/2026', title: 'Testes com um comando', text: 'Uma imagem Docker com as mesmas versões do CI roda todas as suítes (firmware, nuvem, regras e site) numa máquina qualquer.' },
   { when: 'dez/2026', title: 'Sensor de solo que explica a falha', text: 'A tela diferencia “fora do solo” de “sem sinal” e ganhou a calibração assistida: “usar a leitura atual como seco ou molhado”.' },
   { when: 'dez/2026', title: 'Firmware atualizado só pela internet', text: 'A versão 5.32.2 foi instalada como será no jardim, sem cabo e com o roteador caindo no meio: 9 retomadas do download, assinatura conferida e versão antiga recusada.' },
   { when: 'dez/2026', title: 'Telas mais simples', text: 'Pergunta antes de regar com o solo já úmido, gráfico rápido de 24 h ao tocar num sensor, tempo de rega em segundos com atalhos, previsão do local da estação e erros em português claro.' },
+  { when: 'dez/2026', title: 'Teste de ponta a ponta do convidado', text: 'Um navegador de verdade entra como convidado, liga a válvula e confere a confirmação, no computador e no celular, a cada mudança.' },
+  { when: 'dez/2026', title: 'Firmware de campo', text: 'Cada versão nova fica 24 h em experiência e a estação volta sozinha à anterior se travar; sem a nuvem por 24 h e com o solo seco, ela rega sozinha uma vez por dia.' },
+  { when: 'dez/2026', title: 'Litros por rega, sem sensor de vazão', text: 'A vazão é medida uma vez; cada rega registra os litros estimados pelo tempo que a válvula ficou aberta.' },
+  { when: 'dez/2026', title: 'Auditorias externas conferidas', text: 'Pareceres de outras IAs sobre o site, a nuvem, o CI e o repositório público foram conferidos ponto a ponto contra o código; o que procedia virou correção com teste.' },
+  { when: 'dez/2026', title: 'Caixa-preta e agendas mais firmes', text: 'Avisos e erros ficam gravados no cartão e sobrevivem a um travamento; o agendador ganhou meta padrão igual à da tela e limite de agendas conferido no servidor.' },
+  { when: 'dez/2026', title: 'Supervisor externo', text: 'Um segundo microcontrolador, sem rádio, vigia a estação de fora e a reinicia se ela travar de um jeito que os vigias internos não enxergam.' },
+  { when: 'dez/2026', title: 'Telas que explicam o que dá para fazer', text: 'Menu lateral que recolhe para dar espaço aos gráficos, avisos que dá para marcar, dispensar e seguir até o problema, e diagramas desta página com cara de clicáveis.' },
+  ...(STATION_IN_GARDEN
+    ? [{ when: 'dez/2026', title: 'Estação no jardim', text: 'Instalada no jardim, atualizada só pela internet e enviando leituras a cada 15 min.' }]
+    : []),
 ];
 
-const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; items: string[] }> = [
+/** Coluna "Agora" dos próximos passos: muda quando a estação vai para o jardim (`STATION_IN_GARDEN`). */
+export const ROADMAP_NOW: Record<'bancada' | 'jardim', readonly string[]> = {
+  bancada: ['Instalação da estação no jardim', 'Calibração do sensor de solo na terra do jardim', 'Fotos e vídeo da estação montada', 'Estudo com dados reais: pressão do ar e chuva'],
+  jardim: ['Acompanhar as primeiras semanas da estação no jardim', 'Calibração do sensor de solo na terra do jardim', 'Fotos e vídeo da estação montada', 'Estudo com dados reais: pressão do ar e chuva'],
+};
+export const ROADMAP_NEXT: readonly string[] = ['Botão da estação com o tempo de rega em segundos, igual ao site', 'Litros de água por rega na tela', 'Gráficos de meses e anos com resumos por hora e por dia', 'Instalar o site como aplicativo no celular (PWA)'];
+export const ROADMAP_FUTURE: readonly string[] = ['Sensor de vazão para confirmar que a água saiu', 'Engenharia de dados em camadas (bronze, prata e ouro) e painéis de BI', 'Indicadores de água economizada e regas evitadas'];
+
+const ROADMAP: ReadonlyArray<{ title: string; icon: ReactNode; tone: string; items: readonly string[] }> = [
   {
     title: 'Agora',
     icon: <Hourglass className="w-4 h-4 text-brand" />,
     tone: 'border-[#A5D6A7] bg-brand-tint/50',
-    items: ['Instalação da estação no jardim', 'Calibração do sensor de solo na terra do jardim', 'Fotos e vídeo da estação montada', 'Estudo com dados reais: pressão do ar e chuva'],
+    items: STATION_IN_GARDEN ? ROADMAP_NOW.jardim : ROADMAP_NOW.bancada,
   },
   {
     title: 'Próximo',
     icon: <Rocket className="w-4 h-4 text-info" />,
     tone: 'border-info-soft bg-info-tint/50',
-    items: ['Botão da estação com o tempo de rega em segundos, igual ao site', 'Gráficos de meses e anos com resumos por hora e por dia', 'Instalar o site como aplicativo no celular (PWA)', 'Teste automático de ponta a ponta do convidado'],
+    items: ROADMAP_NEXT,
   },
   {
     title: 'Futuro',
     icon: <Telescope className="w-4 h-4 text-[#7B1FA2]" />,
     tone: 'border-[#E1BEE7] bg-[#F3E5F5]/50',
-    items: ['Versão 6: sensor de vazão para confirmar que a água saiu', 'Engenharia de dados em camadas (bronze, prata e ouro) e painéis de BI', 'Indicadores de água economizada e regas evitadas'],
+    items: ROADMAP_FUTURE,
   },
 ];
+
+/** Onde a estação está hoje (parágrafo de Hardware). */
+export const STATION_PLACE_TEXT: Record<'bancada' | 'jardim', string> = {
+  bancada: 'Hoje a estação está em bancada; a instalação no jardim é um dos próximos passos.',
+  jardim: 'A estação está instalada no jardim e é atualizada só pela internet.',
+};
 
 export function AboutProjectPage() {
   return (
@@ -400,7 +493,8 @@ export function AboutProjectPage() {
           </a>
           </div>
         </div>
-        <nav className="bg-surface px-4 py-3 flex gap-2 overflow-x-auto" aria-label="Seções da página">
+        {/* v5.83.0: a borda direita esmaece para mostrar que a lista de seções continua (rola para o lado) */}
+        <nav className="bg-surface px-4 py-3 flex gap-2 overflow-x-auto scroll-x-contained [mask-image:linear-gradient(to_right,black_88%,transparent)]" aria-label="Seções da página">
           {SECTIONS.map((s) => (
             <a
               key={s.id}
@@ -427,7 +521,7 @@ export function AboutProjectPage() {
       <Section id="como" title="Como funciona em 1 minuto" icon={<Zap className="w-4 h-4" />}>
         <ol className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            ['Mede', 'A estação faz as 7 medições a cada 30 s e envia à nuvem por um canal criptografado.'],
+            ['Mede', 'A estação faz as 7 medições e envia à nuvem por um canal criptografado, a cada 30 s na bancada e a cada 15 min no jardim.'],
             ['Decide', 'Na hora de uma agenda, a nuvem confere chuva, previsão e umidade do solo antes de regar.'],
             ['Age', 'A válvula abre por um tempo definido, com limite de segurança na própria placa.'],
             ['Confirma', 'A estação confirma cada ação; o site mostra o resultado e guarda tudo na auditoria.'],
@@ -441,7 +535,7 @@ export function AboutProjectPage() {
         </ol>
       </Section>
 
-      <Section id="arquitetura" title="Arquitetura interativa" icon={<Compass className="w-4 h-4" />}>
+      <Section id="arquitetura" title="Arquitetura" interactive icon={<Compass className="w-4 h-4" />}>
         <ArchitectureExplorer />
         <p className="text-xs text-ink-muted leading-relaxed">
           A estação só conversa com a AWS (MQTT com certificado próprio). O site usa o Firebase para login e dados em tempo real, e chama a
@@ -449,7 +543,7 @@ export function AboutProjectPage() {
         </p>
       </Section>
 
-      <Section id="diagrama" title="Fluxos de dados (animado)" icon={<Activity className="w-4 h-4" />}>
+      <Section id="diagrama" title="Fluxos de dados (animado)" interactive icon={<Activity className="w-4 h-4" />}>
         <p className="text-xs text-ink-muted leading-relaxed">
           Cada linha é um caminho que os dados percorrem. Os pontos coloridos mostram o sentido: leituras subindo da estação, comandos descendo
           do site e confirmações voltando.
@@ -462,8 +556,10 @@ export function AboutProjectPage() {
       </Section>
 
       <Section id="fluxos" title="Fluxos em detalhe" icon={<RefreshCw className="w-4 h-4" />}>
+        <ShowMore items={FLOWS} initial={2} moreLabel={`Ver os ${FLOWS.length} fluxos`} testId="about-flows">
+          {(flows) => (
         <div className="space-y-4">
-          {FLOWS.map((f) => (
+          {flows.map((f) => (
             <div key={f.title} className="rounded-xl border border-line p-4 space-y-3">
               <p className="flex items-center gap-2 text-sm font-extrabold text-ink">
                 <span className="p-1.5 rounded-lg bg-brand-soft/60 text-brand-strong">{f.icon}</span>
@@ -481,6 +577,8 @@ export function AboutProjectPage() {
             </div>
           ))}
         </div>
+          )}
+        </ShowMore>
       </Section>
 
       <Section id="seguranca" title="Segurança por design" icon={<ShieldCheck className="w-4 h-4" />}>
@@ -489,47 +587,31 @@ export function AboutProjectPage() {
         </p>
         <DefenseLayersDiagram />
         <p className="text-sm font-extrabold text-ink pt-2">Em resumo</p>
+        <ShowMore items={SECURITY_POINTS} initial={4} moreLabel={`Ver as ${SECURITY_POINTS.length} proteções`} testId="about-security">
+          {(points) => (
         <ul className="grid md:grid-cols-2 gap-x-6 gap-y-2">
-          <Bullet>Toda chamada à API exige login, e o servidor confere se o usuário é dono da estação (nada depende só da tela).</Bullet>
-          <Bullet>Regras do banco de dados cobertas por testes automáticos no emulador (titular, convidado, intruso e anônimo).</Bullet>
-          <Bullet>A estação tem um certificado só dela e não consegue publicar comandos: comando forjado vira alerta de segurança.</Bullet>
-          <Bullet>Convidados com passe temporário, expiração, revogação, limites de uso e sessão isolada.</Bullet>
-          <Bullet>Segredos guardados criptografados na nuvem; nada sensível no código, nos registros ou no navegador.</Bullet>
-          <Bullet>Firmware assinado: uma versão adulterada é recusada pela placa antes de ser gravada.</Bullet>
-          <Bullet>Origem do site restrita (CORS), cabeçalhos de segurança e política de conteúdo (CSP) no Hosting.</Bullet>
-          <Bullet>Verificação de segredos antes de cada commit e dependências sem vulnerabilidades conhecidas.</Bullet>
-          <Bullet>Alertas de segurança protegidos contra exclusão por 30 dias; ninguém edita a auditoria.</Bullet>
-          <Bullet>Exportação CSV protegida contra “CSV injection” (fórmulas maliciosas no Excel).</Bullet>
-          <Bullet>O endereço IP de quem resgata um passe só é guardado como impressão com chave secreta (LGPD).</Bullet>
-          <Bullet>Código público gerado por um exportador que barra segredos; cada versão publicada com proveniência assinada.</Bullet>
-          <Bullet>Erros na tela sempre em português e sem detalhe interno (nome de serviço, de tabela ou mensagem bruta), também para o convidado.</Bullet>
-          <Bullet>Proteções da API “falham fechadas”: uma configuração errada mantém a checagem de posse ligada e nunca libera qualquer site (CORS).</Bullet>
+          {points.map((t) => <Bullet key={t}>{t}</Bullet>)}
         </ul>
+          )}
+        </ShowMore>
       </Section>
 
-      <Section id="falhas" title="E se…? Falhas e como o sistema reage" icon={<Siren className="w-4 h-4" />}>
+      <Section id="falhas" title="E se…? Falhas e como o sistema reage" interactive icon={<Siren className="w-4 h-4" />}>
         <p className="text-xs text-ink-muted leading-relaxed">
-          Escolha o que pode dar errado e veja, passo a passo, o que cada parte faz sozinha e em que estado tudo termina. Os cenários vêm da
-          análise de modos de falha do projeto; cada um aponta a prova.
+          Veja, passo a passo, o que cada parte faz sozinha e em que estado tudo termina. Os cenários vêm da análise de modos de falha
+          do projeto; cada um aponta a prova.
         </p>
         <FailureScenarios />
       </Section>
 
       <Section id="robustez" title="Robustez da estação" icon={<HardDrive className="w-4 h-4" />}>
+        <ShowMore items={ROBUSTNESS_POINTS} initial={6} moreLabel={`Ver as ${ROBUSTNESS_POINTS.length} proteções da estação`} testId="about-robustness">
+          {(points) => (
         <ul className="grid md:grid-cols-2 gap-x-6 gap-y-2">
-          <Bullet>Válvula com tempo máximo de abertura na própria placa: mesmo sem internet, ela fecha sozinha.</Bullet>
-          <Bullet>Ao religar após queda de energia, a válvula começa fechada (estado seguro).</Bullet>
-          <Bullet>Confirmações (ACK) gravadas na memória da placa até a nuvem receber: nada se perde num reinício.</Bullet>
-          <Bullet>Proteção contra comandos repetidos ou em rajada, com prioridade para o “desligar”.</Bullet>
-          <Bullet>Comando antigo que chega depois da queda de rede é descartado, sem abrir a válvula.</Bullet>
-          <Bullet>Watchdog, observação de 90 s após atualização e volta automática para a versão anterior.</Bullet>
-          <Bullet>Sem internet, as leituras esperam no cartão SD: em 12,3 h fora do ar chegaram 1.528 de 1.528, sem repetir.</Bullet>
-          <Bullet>Atualização em “boot limpo”: a placa reinicia antes de baixar, para ter memória contínua de sobra.</Bullet>
-          <Bullet>Se a rede cair no meio da atualização, o download continua de onde parou (testado com o roteador caindo: 9 retomadas).</Bullet>
-          <Bullet>Sensor de solo que explica a falha: “fora do solo” é diferente de “cabo solto”, e as agendas esperam até resolver.</Bullet>
-          <Bullet>Sensores vigiados por canal: umidade travada ou termômetros discordando viram aviso.</Bullet>
-          <Bullet>Estação 15 min sem mandar leituras: e-mail de alerta, e outro quando ela volta.</Bullet>
+          {points.map((t) => <Bullet key={t}>{t}</Bullet>)}
         </ul>
+          )}
+        </ShowMore>
       </Section>
 
       <Section id="hardware" title="Hardware" icon={<Cpu className="w-4 h-4" />}>
@@ -545,9 +627,10 @@ export function AboutProjectPage() {
           ))}
         </div>
         <p className="text-xs text-ink-muted leading-relaxed">
-          Também: display OLED, relógio com bateria, cartão microSD para a fila offline, dois botões físicos e LED de estado. O projeto
-          elétrico separa a alimentação do relé da placa e inclui proteção para a válvula de 220 V (dispositivo DR, fusível e varistor).
-          Hoje a estação está em bancada; a instalação no jardim é um dos próximos passos.
+          Também: display OLED, relógio com bateria, cartão microSD para a fila offline, dois botões físicos, LED de estado e um
+          supervisor externo (ESP32-C3, sem rádio) que vigia a estação de fora. O projeto elétrico separa a alimentação do relé da
+          placa e inclui proteção para a válvula de 220 V (dispositivo DR, fusível e varistor).{' '}
+          {STATION_IN_GARDEN ? STATION_PLACE_TEXT.jardim : STATION_PLACE_TEXT.bancada}
         </p>
         <a
           href={repoDoc('docs/hardware/esquema-eletrico.svg')}
@@ -592,8 +675,10 @@ export function AboutProjectPage() {
 
       <Section id="decisoes" title="Decisões de engenharia" icon={<Lightbulb className="w-4 h-4" />}>
         <p className="text-xs text-ink-muted leading-relaxed">Problemas reais do projeto, a decisão tomada e o porquê.</p>
+        <ShowMore items={DECISIONS} initial={3} moreLabel={`Ver as ${DECISIONS.length} decisões`} testId="about-decisions">
+          {(decisions) => (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {DECISIONS.map((d) => (
+          {decisions.map((d) => (
             <div key={d.problem} className="rounded-xl border border-line bg-subtle p-4">
               <p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Problema</p>
               <p className="text-sm font-bold text-ink leading-snug">{d.problem}</p>
@@ -603,6 +688,8 @@ export function AboutProjectPage() {
             </div>
           ))}
         </div>
+          )}
+        </ShowMore>
       </Section>
 
       <Section id="testes" title="Provas e testes" icon={<FlaskConical className="w-4 h-4" />}>
@@ -652,12 +739,17 @@ export function AboutProjectPage() {
       </Section>
 
       <Section id="historia" title="Linha do tempo do projeto" icon={<History className="w-4 h-4" />}>
+        <p className="text-xs text-ink-muted leading-relaxed">
+          Do TCC de 2024 até hoje. Fechada, a lista mostra os marcos mais recentes.
+        </p>
+        <ShowMore items={MILESTONES} initial={6} from="end" moreLabel={`Ver a história completa (${MILESTONES.length} marcos, desde 2024)`} testId="about-timeline">
+          {(milestones) => (
         <ol className="relative border-l-2 border-brand-soft ml-2 space-y-4">
-          {MILESTONES.map((m, i) => (
+          {milestones.map((m, i) => (
             <li key={m.title} className="pl-5 relative">
               <span className="absolute -left-[9px] top-1 w-4 h-4 rounded-full bg-brand border-2 border-white shadow" />
               {/* a data aparece só quando muda (evita "nov/2026" repetido em sequência) */}
-              {(i === 0 || MILESTONES[i - 1].when !== m.when) && (
+              {(i === 0 || milestones[i - 1].when !== m.when) && (
                 <p className="text-[11px] font-extrabold uppercase tracking-wide text-brand">{m.when}</p>
               )}
               <p className="text-sm font-extrabold text-ink">{m.title}</p>
@@ -676,6 +768,8 @@ export function AboutProjectPage() {
             </li>
           ))}
         </ol>
+          )}
+        </ShowMore>
       </Section>
 
       <Section id="stack" title="Tecnologias" icon={<Layers className="w-4 h-4" />}>

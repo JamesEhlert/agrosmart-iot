@@ -72,7 +72,7 @@ teste, uma medição ou uma decisão registrada.
 - **OTA assinado** (ECDSA P-256), conferido antes de baixar e antes de gravar, com volta automática; o download acontece logo depois de um reinício limpo, para o TLS ter memória contínua suficiente numa placa sem PSRAM.
 - **Controle de acesso no servidor** em todas as rotas, limites por usuário e por estação, 60 testes das regras do Firestore no emulador, passe de convidado com validade e revogação.
 - **Saúde dos sensores:** detecta umidade parada enquanto a temperatura varia e os dois termômetros independentes (AHT20 e BMP280) discordando.
-- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 694 testes automáticos (site 5.82.1) e testes de ponta a ponta num navegador de verdade.
+- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 713 testes automáticos (site 5.83.0) e testes de ponta a ponta num navegador de verdade.
 
 ## Rodar na sua máquina
 Todos os comandos rodam a partir da raiz do repositório. Não precisa de conta na nuvem, de placa nem de segredo.

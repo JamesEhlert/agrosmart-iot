@@ -11,6 +11,10 @@
  * web 5.81.3 (auditoria externa de 12/12): E2E-FAKE-SNAP-01 (a confirmação tem de chegar pelo
  * ouvinte em tempo real, sem a consulta de reserva; nenhum erro dentro do Firebase falso) e
  * WEB-NOW-UNCERT-01 (sem resposta da estação, o topo do Monitor nunca diz "Tudo certo").
+ *
+ * web 5.83.0 (revisão de UX): UX-32 (sino: marcar como lidas, dispensar, limpar, trazer de volta e
+ * clicar para ir ao problema), UX-31 (menu lateral recolhível, só no computador) e UX-33 (a página
+ * Sobre avisa que os infográficos são clicáveis).
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { DEVICE, FAKE_API, buildStore, telemetry } from './fixtures';
@@ -42,7 +46,8 @@ const json = (status: number, body: unknown) => ({
   body: JSON.stringify(body),
 });
 
-async function setup(context: BrowserContext, role: Role): Promise<Station> {
+/** web 5.83.0: `mutate` ajusta os dados de exemplo antes de a página abrir (ex.: estação offline). */
+async function setup(context: BrowserContext, role: Role, mutate?: (store: ReturnType<typeof buildStore>) => void): Promise<Station> {
   const st: Station = {
     valveOpen: false,
     seq: 1000,
@@ -56,6 +61,8 @@ async function setup(context: BrowserContext, role: Role): Promise<Station> {
     telemetryGets: 0,
   };
 
+  const store = buildStore();
+  mutate?.(store);
   await context.addInitScript(
     ([store, role, dev]) => {
       (window as unknown as { __E2E__: unknown }).__E2E__ = { store, role, deviceId: dev };
@@ -66,7 +73,7 @@ async function setup(context: BrowserContext, role: Role): Promise<Station> {
         /* sem armazenamento */
       }
     },
-    [buildStore(), role, DEVICE] as const,
+    [store, role, DEVICE] as const,
   );
 
   // Tudo que não é o próprio site nem a API de mentira é bloqueado e anotado.
@@ -374,4 +381,149 @@ test('WEB-59: display ajustado depressa demais mostra a frase do servidor', asyn
   await waitForCommand(st, 'config');
   await expect(page.getByText(msg)).toBeVisible();
   expect(st.external).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// web 5.83.0 — revisão de UX (pedido do titular, 17/12/2026)
+// ---------------------------------------------------------------------------------------------
+
+/** Estação offline + uma falha há 20 min: dois avisos no sino (um de situação, um de evento). */
+function withTwoWarnings(store: ReturnType<typeof buildStore>) {
+  const dev = store[`devices/${DEVICE}`] as { connection: { online: boolean }; online: boolean };
+  dev.connection.online = false;
+  dev.online = false;
+  store[`devices/${DEVICE}/history/h2`] = {
+    timestamp: { __ts: new Date(Date.now() - 20 * 60_000).toISOString() }, station_tz_offset: -3, type: 'error', source: 'system',
+    message: 'Estação reiniciou depois de queda de energia', result: 'failed', reason: 'power_loss_reset',
+  };
+}
+
+test('UX-32: sino marca como lidas, dispensa, limpa, traz de volta e leva ao problema', async ({ page, context }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  const st = await setup(context, 'owner', withTwoWarnings);
+  await page.goto('/monitor');
+  await skipTour(page);
+
+  const bell = page.getByTestId('notification-bell');
+  await expect(page.getByTestId('notification-count')).toHaveText('2');
+  await bell.click();
+  await expect(page.getByTestId('notification-summary')).toHaveText('2 novas');
+  await expect(page.getByTestId('notification-fresh').getByTestId('notification-item')).toHaveCount(2);
+
+  // "Marcar todas como lidas" agora mostra o que fez: os avisos mudam de grupo e o número some.
+  await page.getByTestId('notification-mark-all').click();
+  await expect(page.getByTestId('notification-feedback')).toHaveText('2 avisos marcados como lidos.');
+  await expect(page.getByTestId('notification-seen').getByTestId('notification-item')).toHaveCount(2);
+  await expect(page.getByTestId('notification-fresh')).toHaveCount(0);
+  await expect(page.getByTestId('notification-count')).toHaveCount(0);
+  await expect(page.getByTestId('notification-mark-all')).toBeDisabled();
+
+  // Dispensar um aviso (X) tira só ele do painel.
+  await page.getByTestId('notification-dismiss').first().click();
+  await expect(page.getByTestId('notification-seen').getByTestId('notification-item')).toHaveCount(1);
+  await expect(page.getByTestId('notification-toggle-dismissed')).toContainText('1 dispensado');
+
+  // "Limpar tudo" esvazia o painel; nada é apagado do servidor (só a marca neste navegador).
+  await page.getByTestId('notification-clear-all').click();
+  await expect(page.getByTestId('notification-item')).toHaveCount(0);
+  await expect(page.getByText('Painel limpo')).toBeVisible();
+  const saved = await page.evaluate((dev) => JSON.parse(localStorage.getItem(`agrosmart.notif.read.${dev}`) ?? '{}') as { ids?: string[]; dismissed?: string[] }, DEVICE);
+  expect([...(saved.dismissed ?? [])].sort()).toEqual(['log:h2', 'state:offline']);
+  expect(Object.keys(saved).sort()).toEqual(['dismissed', 'ids']);
+
+  // Continua dispensado depois de recarregar a página.
+  await page.reload();
+  await expect(bell).toBeVisible();
+  await expect(page.getByTestId('notification-count')).toHaveCount(0);
+  await bell.click();
+  await expect(page.getByTestId('notification-item')).toHaveCount(0);
+
+  // Trazer de volta e clicar: leva à tela de Logs e destaca o evento.
+  await page.getByTestId('notification-toggle-dismissed').click();
+  await expect(page.getByTestId('notification-dismissed').getByTestId('notification-item')).toHaveCount(2);
+  await page.getByTestId('notification-restore').last().click();
+  const failure = page.getByTestId('notification-seen').getByTestId('notification-item');
+  await expect(failure).toHaveCount(1);
+  await failure.getByRole('button', { name: /^Aviso lido\. .*Falha na estação/ }).click();
+  await expect(page).toHaveURL(/\/logs/);
+  await expect(page.locator('#evento-h2')).toBeVisible();
+
+  expect(st.commands, 'o sino nunca manda comando para a estação').toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(await fakeErrors(page), 'nenhum erro dentro do Firebase falso').toEqual([]);
+  expect(st.external, 'nenhum pedido pode sair para um endereço real').toEqual([]);
+});
+
+test('UX-31: menu lateral recolhe, lembra a escolha e volta com a tecla [', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name !== 'computador', 'o menu lateral só existe no computador (no celular é a barra de baixo)');
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  const st = await setup(context, 'owner');
+  await page.goto('/charts');
+  await skipTour(page);
+
+  const sidebar = page.getByTestId('sidebar');
+  const toggle = page.getByTestId('sidebar-toggle');
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const openWidth = (await sidebar.boundingBox())?.width ?? 0;
+  const mainOpen = (await page.locator('main').first().boundingBox())?.width ?? 0;
+
+  await toggle.click();
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(async () => (await sidebar.boundingBox())?.width).toBe(72);
+  expect(openWidth).toBe(288);
+  // a tela ganhou a largura que o menu devolveu
+  await expect.poll(async () => ((await page.locator('main').first().boundingBox())?.width ?? 0) - mainOpen).toBeGreaterThanOrEqual(200);
+  // recolhido, os links continuam com nome (leitor de tela) e funcionam
+  await expect(sidebar.getByRole('link', { name: 'Agendamentos' })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('agrosmart.sidebar'))).toBe('collapsed');
+
+  await page.reload();
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+
+  await sidebar.getByRole('link', { name: 'Agendamentos' }).click();
+  await expect(page).toHaveURL(/\/schedules/);
+  await expect(sidebar, 'trocar de tela não mexe no menu').toHaveAttribute('data-collapsed', 'true');
+
+  await page.keyboard.press('[');
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+  expect(await page.evaluate(() => localStorage.getItem('agrosmart.sidebar'))).toBe('expanded');
+
+  expect(pageErrors).toEqual([]);
+  expect(st.external, 'nenhum pedido pode sair para um endereço real').toEqual([]);
+});
+
+test('UX-33: a página Sobre avisa que os infográficos são clicáveis e mostra a ficha da peça tocada', async ({ page, context }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  const st = await setup(context, 'owner');
+  await page.goto('/about');
+  await skipTour(page);
+
+  await expect(page.getByTestId('interactive-badge')).toHaveCount(3);
+  const hint = page.getByTestId('arch-hint');
+  await expect(hint).toHaveAttribute('data-done', 'false');
+  await expect(page.getByTestId('flow-hint')).toBeVisible();
+  await expect(page.getByTestId('failure-hint')).toBeVisible();
+
+  const explorer = page.getByTestId('architecture-explorer');
+  await explorer.getByRole('button', { name: /Função de comandos/ }).first().click();
+  await expect(hint).toHaveAttribute('data-done', 'true');
+  const detail = page.getByTestId('arch-detail');
+  await expect(detail).toContainText('Função de comandos');
+  await expect(detail).toContainText('Mesmo número de comando nunca aciona duas vezes');
+  await expect(detail).toBeInViewport();
+
+  // Listas longas: "Ver tudo" abre e "Ocultar" fecha.
+  const more = page.getByTestId('about-decisions-toggle');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(more).toContainText('Ocultar');
+
+  expect(pageErrors).toEqual([]);
+  expect(st.external, 'nenhum pedido pode sair para um endereço real').toEqual([]);
 });

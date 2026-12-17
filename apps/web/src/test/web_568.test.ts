@@ -107,7 +107,8 @@ describe('WEB-568 página Sobre interativa', () => {
   it('WEB-568-08 a página mostra 7 grandezas (com a pressão) e não sobra "6 medições"', () => {
     const about = semComentarios(src('pages/AboutProjectPage.tsx'));
     expect(about).toContain('mede 7 grandezas');
-    expect(about).toContain('7 medições a cada 30 s');
+    // v5.83.0 (DOC-ABOUT-05): o intervalo depende do lugar (30 s na bancada, 15 min no jardim)
+    expect(about).toContain('faz as 7 medições e envia à nuvem');
     expect(about).not.toMatch(/6 (grandezas|medições)/);
     expect(src('features/about/ArchitectureExplorer.tsx')).toContain('Mede 7 grandezas');
     expect(about).toContain('solo, ar, pressão, luz');

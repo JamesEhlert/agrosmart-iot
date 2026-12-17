@@ -87,7 +87,7 @@ as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud ac
   production.
 - Data is fictitious (`apps/web/e2e/fixtures.ts`): example station, example coordinates, example names.
 
-What it proves (6 scenarios × 2 screen sizes = 12 runs):
+What it proves (11 scenarios; 10 run on both screen sizes and 1 only on desktop = 21 runs):
 
 | Scenario | What must happen |
 |---|---|
@@ -97,6 +97,11 @@ What it proves (6 scenarios × 2 screen sizes = 12 runs):
 | Wrong pass code | The warning appears and the guest does not get in |
 | Guest settings | Read-only, without the owner's location name |
 | Display adjusted too fast | The server's 429 message is shown as it came |
+| Back to the tab after 10 minutes (fake clock, hidden tab) | No false "no recent readings" alert while the station is up |
+| The station really stopped while the tab was hidden | The alert shows as soon as the tab is visible again |
+| Notification panel | Mark all as read, dismiss one, clear all, survive a reload, bring back, and a click lands on the event in the audit log; no command is ever sent |
+| Side menu (desktop only) | Folds to 72 px, the page gains the width, the choice survives a reload and a page change, and the `[` key reopens it |
+| About page | The diagrams announce they are interactive, the tapped piece shows its detail card inside the viewport, and long lists open and close |
 
 How to run it:
 ```bash
