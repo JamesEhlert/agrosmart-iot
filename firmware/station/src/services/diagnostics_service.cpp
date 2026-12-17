@@ -33,6 +33,7 @@
 #include "services/mqtt_link.h"
 #include "services/ota_manager.h"
 #include "services/logger.h"
+#include "services/wdx_link.h"
 #include "services/blackbox.h"
 #include "tasks/rtos_sync.h"
 #include <ArduinoJson.h>
@@ -529,6 +530,9 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
   // v5.29.0 (FW-06): último reinício controlado e quantos nas últimas 24 h
   if (g_rbLastWhy[0]) sys["rb_why"] = static_cast<const char*>(g_rbLastWhy);
   teljson::setCounter(sys, "wdt_add_fail", g_wdtAddFail.load());  // v5.33.2 (FW-WDT-CHK-01): só aparece se > 0
+  // v5.35.0 (FW-WDX-01): supervisor C3. sys.wdx sempre (off/absent/ok/irregular/reset); sys.wdx_n só > 0.
+  sys["wdx"] = wdxPeerName();
+  teljson::setCounter(sys, "wdx_n", wdxResetCount());
   teljson::setCounter(sys, "rb_24h", g_rbCount24h);
   // v5.34.0 (FW-BLACKBOX-01): caixa-preta (só aparecem quando > 0)
   teljson::setCounter(sys, "bb_drop", bbDroppedLines());

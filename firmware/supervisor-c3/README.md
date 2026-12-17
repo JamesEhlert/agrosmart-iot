@@ -5,8 +5,12 @@ se ela travar de um jeito que os vigias internos dela não enxergam (processador
 watchdog interno desligado por um erro). Placa: **ESP32-C3 SuperMini (HW-466AB)**.
 
 IDs do backlog: SUP-FW-01 (este firmware), WDX-SLEEP-01 (aviso de sono), SUP-BAT-01 (bateria),
-FW-WDX-01 (o lado da estação, em versão futura do firmware da estação). Testes: TA-08 (no PC) e a
-bateria de testes de bancada do supervisor.
+FW-WDX-01 (o lado da estação, desde a fw 5.35.0). Testes: TA-08 (no PC), TA-44 (a estação contra este
+mesmo núcleo, no PC) e a bateria de testes de bancada do supervisor, com o build de bancada da estação que trava
+de propósito (FW-WDX-BENCH-01).
+
+> **Atenção:** desde a fw 5.35.0 o firmware da estação compila `include/protocolo/wdx_protocol.h` deste projeto
+> (sem cópia). Mudar esse arquivo muda o firmware da estação: os scripts de release tratam a pasta como firmware.
 
 ## O que ele pode e o que ele não pode fazer
 

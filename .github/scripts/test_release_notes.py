@@ -123,6 +123,38 @@ class ReleaseNotesTest(unittest.TestCase):
                      "--latest", "none", "repo-v1.9.0"])
             self.assertFalse(json.load(open(os.path.join(out, "plan.json"), encoding="utf-8"))[0]["latest"])
 
+    def test_unknown_component_prefix_fails_instead_of_skipping(self):
+        with tempfile.TemporaryDirectory() as d:
+            cl, tl, out = os.path.join(d, "CHANGELOG.md"), os.path.join(d, "tags.txt"), os.path.join(d, "o")
+            open(cl, "w", encoding="utf-8").write(CHANGELOG)
+            open(tl, "w", encoding="utf-8").write("\n".join(TAGS + ["xyz-v1.0.0"]))
+            rc = rn.main(["plan", "--changelog", cl, "--repo", REPO, "--all-tags", tl, "--out", out,
+                          "repo-v1.9.0", "xyz-v1.0.0", "ponto-restauracao-20261129"])
+            self.assertEqual(rc, 1)
+            self.assertFalse(os.path.exists(os.path.join(out, "plan.json")))
+
+    def test_shared_cmd_and_tel_section_gives_two_releases(self):
+        """repo 1.16.12: tel-v5.29.0 was skipped as "not a release tag" (tel missing from COMPONENTS)."""
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "CHANGELOG.md")
+        with tempfile.TemporaryDirectory() as d:
+            tl, out = os.path.join(d, "tags.txt"), os.path.join(d, "o")
+            open(tl, "w", encoding="utf-8").write("cmd-v5.45.0\ntel-v5.29.0\n")
+            rc = rn.main(["plan", "--changelog", path, "--repo", REPO, "--all-tags", tl, "--out", out,
+                          "cmd-v5.45.0", "tel-v5.29.0"])
+            self.assertEqual(rc, 0)
+            plan = json.load(open(os.path.join(out, "plan.json"), encoding="utf-8"))
+            self.assertEqual([p["title"] for p in plan],
+                             ["Command function 5.45.0", "Telemetry reading function 5.29.0"])
+
+    def test_release_workflow_triggers_on_every_component(self):
+        """The tag filter of release.yml and COMPONENTS must list the same prefixes."""
+        import re
+        path = os.path.join(os.path.dirname(__file__), "..", "workflows", "release.yml")
+        with open(path, encoding="utf-8") as fh:
+            line = next(l for l in fh if l.strip().startswith("tags:"))
+        prefixes = set(re.findall(r'"([a-z]+)-v\*"', line))
+        self.assertEqual(prefixes, set(rn.COMPONENTS))
+
     def test_real_changelog_covers_every_heading_format(self):
         """Every section of the real CHANGELOG.md names at least one component and version."""
         path = os.path.join(os.path.dirname(__file__), "..", "..", "CHANGELOG.md")

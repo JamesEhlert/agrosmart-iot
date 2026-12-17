@@ -32,6 +32,7 @@
 #include "hal/sd_telemetry_wal.h"
 #include "hal/sensor_drivers.h"
 #include "services/diagnostics_service.h"
+#include "services/wdx_link.h"
 #include "services/local_controls.h"
 #include "tasks/rtos_sync.h"
 #include <esp_task_wdt.h>
@@ -61,7 +62,7 @@ void taskDisplay(void* pvParameters) {
 
   for (;;) {
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
     i2cHealthTick("display");  // v5.29.1 (FW-02)
     uint32_t gen = g_i2cGeneration.load();

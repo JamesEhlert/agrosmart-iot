@@ -12,6 +12,9 @@
 #include <Arduino.h>
 #include <stdint.h>
 #include <atomic>
+#ifdef ESP32
+#include <driver/gpio.h>  // v5.35.0: gpio_hold_dis no valvePinInitSafe
+#endif
 #include "config/app_config.h"
 #include "config/board_pins.h"
 #include "tasks/rtos_sync.h"
@@ -61,6 +64,11 @@ inline void valvePinInitSafe() {
   digitalWrite(PIN_VALVE, VALVE_LEVEL_CLOSED);
   pinMode(PIN_VALVE, OUTPUT);
   digitalWrite(PIN_VALVE, VALVE_LEVEL_CLOSED);
+#ifdef ESP32
+  // v5.35.0: um sono profundo de propósito trava o pino no nível FECHADO (gpio_hold_en); aqui o nível fechado
+  // já está gravado, então soltar a trava não muda nada no pino. Sem trava, não faz nada.
+  gpio_hold_dis(static_cast<gpio_num_t>(PIN_VALVE));
+#endif
 #if ENABLE_VALVE_STATUS_LED
   digitalWrite(PIN_VALVE_STATUS_LED, LOW);
   pinMode(PIN_VALVE_STATUS_LED, OUTPUT);

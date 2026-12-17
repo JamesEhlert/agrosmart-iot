@@ -5,6 +5,10 @@
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
  * ÚLTIMA ATUALIZAÇÃO: 2026-11-22 UTC
  * VERSÃO DO FIRMWARE: 5.24.0 (OTA Assinado ECDSA P-256 + Anti-Downgrade + Self-Test Robusto)
+ * CHANGELOG 2026-12-16 (v5.35.0, supervisor externo ESP32-C3):
+ * - FW-WDX-01: wdxInit() depois de criar as tarefas (sinal de vida no D4 só com as 5 tarefas vivas; C3 lido
+ *   no D13; sys.wdx). Build de bancada (AGROSMART_BENCH_FAULTS=1): benchFaultsInit() com os comandos "c3 ..."
+ *   do monitor serial e aviso em vermelho no boot.
  * CHANGELOG 2026-12-14 (v5.34.0, caixa-preta e logs):
  * - FW-BLACKBOX-02: bbBootInit() logo depois do Serial.begin, antes de qualquer log (confere a memória
  *   RTC: anel da caixa-preta e intenção de reinício; energia ligada = zera).
@@ -82,6 +86,10 @@
 #include "services/local_controls.h"
 #include "services/ota_manager.h"
 #include "services/ota_signature.h"
+#include "services/wdx_link.h"
+#if AGROSMART_BENCH_FAULTS
+#include "services/bench_faults.h"
+#endif
 #include "tasks/rtos_sync.h"
 #include "tasks/task_valve_control.h"
 #include "tasks/task_sensors.h"
@@ -177,6 +185,10 @@ void setup() {
     LOGE("[WDT] Falha ao configurar o watchdog de tarefas (err=0x%x): o guarda da válvula continua ativo.",
          static_cast<unsigned>(wdtErr));
   }
+#endif
+#if AGROSMART_BENCH_FAULTS
+  LOGE("[TESTE] BUILD DE BANCADA DO SUPERVISOR C3 (v%s): comandos \"c3 ...\" no monitor serial simulam travamentos. "
+       "NAO instalar no jardim; volta ao campo pelo OTA da versao assinada.", FW_VERSION);
 #endif
 #if FIELD_TEST_CRASH_AFTER_S > 0
   LOGE("[TESTE] BUILD DE BANCADA: trava sozinha depois de %lu s ligada. NAO instalar no jardim.",
@@ -280,6 +292,11 @@ void setup() {
   configASSERT(rcSensors == pdPASS);
   configASSERT(rcValve == pdPASS);
   configASSERT(rcButtons == pdPASS);
+
+  wdxInit();  // v5.35.0 (FW-WDX-01): depois das tarefas (os handles identificam quem deu presença)
+#if AGROSMART_BENCH_FAULTS
+  benchFaultsInit();  // v5.35.0: só no build de bancada
+#endif
 
   LOGM("[BOOT] Todas as tasks iniciadas com sucesso (FW v%s | Partição=%s).",
        FW_VERSION, g_runningPartition);

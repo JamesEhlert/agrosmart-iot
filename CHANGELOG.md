@@ -20,6 +20,36 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.35.0] — 2026-12-17
+
+### Added
+- **Heartbeat for the external ESP32-C3 supervisor.** The station toggles GPIO4 every 10 s only while all five
+  critical tasks (valve, sensors, network/storage, display, buttons) checked in within the last 150 s, and samples the
+  supervisor's own heartbeat on GPIO13 every 250 ms. Telemetry gains `sys.wdx` (`off`, `ok`, `absent`, `irregular`,
+  `reset`) and `sys.wdx_n` (how many reset announcements the station has seen). The station logic includes the same
+  protocol header as the supervisor firmware (`firmware/supervisor-c3/include/protocolo/wdx_protocol.h`) and is tested
+  on the host against the real supervisor state machine. Without the supervisor wired, nothing changes for the station.
+- **Feeding the task watchdog and checking in are now one call**, so a task cannot keep the internal watchdog happy
+  while being invisible to the external one.
+- **Sleep notice** (burst on GPIO4 before a deliberate deep sleep) ready for the battery firmware.
+- **Bench-only fault-injection build** to prove the supervisor: serial commands that silence the heartbeat, stall one
+  task, or freeze both cores with the internal watchdogs disabled, each behind a typed confirmation and only with the
+  valve closed and latched. It is never built by default, has no remote trigger, and carries a marker string that the
+  release script and CI reject in a field image.
+
+### Changed
+- The valve pin releases its deep-sleep hold only after it has been driven to the closed level at boot.
+
+## [repo 1.16.12] — 2026-12-16 (written on this date; published with the next release, no tag of its own)
+
+### Fixed
+- **Telemetry function tags now get a GitHub Release.** `tel-v` was documented in `CONTRIBUTING.md` and
+  `docs/versionamento.md` but missing from the tag filter of `release.yml` and from the component map of
+  `.github/scripts/release_notes.py`, so `tel-v5.29.0` was skipped as "not a release tag" (exit code 0, no release).
+  Both now list `tel`; a tag shaped like a component tag with an unknown prefix now fails the plan instead of being
+  skipped, and a test checks that the workflow filter and the component map list the same prefixes. Found by an
+  external audit (16/12/2026).
+
 ## [web 5.82.1] — 2026-12-16
 
 ### Fixed

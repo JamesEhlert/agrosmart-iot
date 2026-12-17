@@ -65,6 +65,7 @@
 #include "hal/sd_telemetry_wal.h"
 #include "services/blackbox.h"
 #include "services/diagnostics_service.h"
+#include "services/wdx_link.h"
 #include "services/local_controls.h"
 #include "services/logger.h"
 #include "services/mqtt_link.h"
@@ -229,7 +230,7 @@ void taskNetworkStorage(void* pvParameters) {
 
   for (;;) {
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
 
     uint32_t nowLoopMs = msNow();
@@ -260,6 +261,7 @@ void taskNetworkStorage(void* pvParameters) {
     powerStabilityTick(nowLoopMs);
     ackHealthTick(nowLoopMs);  // v5.26.0 (Fase 4.0-E): autocura do outbox + estatística da NVS (a cada 60 s)
     otaProbationTick(nowLoopMs);  // v5.33.0 (FW-OTA-PROB-01): fim das 24 h de experiência
+    wdxNetTick(nowLoopMs);  // v5.35.0 (FW-WDX-01): sys.wdx_n na NVS e log do estado do supervisor C3
 #if FIELD_TEST_CRASH_AFTER_S > 0
     // v5.33.0 (TB-32/TB-33): build de TESTE. Trava de propósito para provar a volta automática.
     // Só depois de a partição ser aprovada pelo OTA: antes disso quem age é o rollback do bootloader.

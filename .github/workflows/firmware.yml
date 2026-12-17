@@ -150,6 +150,8 @@ jobs:
           [ -n "$VER" ] || { echo "::error::FW_VERSION not found in platformio.ini"; exit 1; }
           grep -aq "$VER" "$BIN" || { echo "::error::FW_VERSION $VER not found in the image"; exit 1; }
           [ "$SIZE" -lt "$SLOT" ] || { echo "::error::image ($SIZE B) does not fit the OTA slot ($SLOT B)"; exit 1; }
+          # fw 5.35.0 (FW-WDX-01): the field image never carries the bench-build marker of the C3 fault-injection build
+          if grep -aq 'AGROSMART_BUILD_DE_BANCADA_NAO_PUBLICAR' "$BIN"; then echo "::error::field image carries the bench-build marker"; exit 1; fi
           {
             echo "### Firmware build"
             echo "| Item | Value |"

@@ -167,6 +167,8 @@ components:
             part: { type: string }
             schema: { type: integer, const: 3 }
             health: { type: string, enum: [ok, alert] }
+            wdx: { type: string, enum: ['off', ok, absent, irregular, reset], description: 'Supervisor externo ESP32-C3 (fw 5.35.0, FW-WDX-01), pelo sinal que ele manda no D13: `off` = sinal de vida desligado no build; `ok` = presente; `absent` = não visto (sem o C3, fio solto ou C3 dormindo); `irregular` = ritmo fora do esperado; `reset` = o C3 anunciou que reiniciou a estação (15 min depois do reset).' }
+            wdx_n: { type: integer, minimum: 0, description: 'Quantas vezes, desde sempre, a estação viu o anúncio de reset do C3 (NVS). Como os outros contadores, ausente = 0.' }
           additionalProperties: true
 
     Comando:

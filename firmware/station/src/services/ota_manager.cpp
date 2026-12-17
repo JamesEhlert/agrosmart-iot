@@ -81,6 +81,7 @@
 #include "hal/nvs_store.h"
 #include "hal/sd_telemetry_wal.h"
 #include "services/diagnostics_service.h"
+#include "services/wdx_link.h"
 #include "services/logger.h"
 #include "services/blackbox.h"
 #include "services/mqtt_link.h"
@@ -585,7 +586,7 @@ bool waitWifiForOtaRetry(uint32_t maxWaitMs) {
   uint32_t start = msNow();
   while (!timeReached(msNow(), start + maxWaitMs)) {
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
     if (WiFi.status() == WL_CONNECTED) {
       LOGD("[OTA][NET-RECOVERY] Wi-Fi restabelecido em %lu ms! RSSI=%d dBm",  // v5.34.0 (FW-LOG-MASK-01): sem IP
@@ -627,7 +628,7 @@ static bool waitDnsForOta(const char* url, uint32_t maxWaitMs) {
   uint32_t tries = 0;
   for (;;) {
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
     IPAddress ip;
     tries++;
@@ -649,7 +650,7 @@ static bool waitDnsForOta(const char* url, uint32_t maxWaitMs) {
     uint32_t t0 = msNow();
     while (!timeReached(msNow(), t0 + OTA_DNS_RETRY_MS)) {
 #ifdef ESP32
-      esp_task_wdt_reset();
+      wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
       vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -899,7 +900,7 @@ void executePendingOtaJobIfAny() {
   while (!otaSuccess && !nonRetryable && attempt < OTA_RESUME_MAX_TRIES && !timeReached(msNow(), deadlineMs)) {
     attempt++;
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
     g_otaCurrentAttempt = static_cast<uint8_t>(attempt > 255 ? 255 : attempt);
 
@@ -913,7 +914,7 @@ void executePendingOtaJobIfAny() {
       uint32_t t0 = msNow();
       while (!timeReached(msNow(), t0 + backoffMs)) {
 #ifdef ESP32
-        esp_task_wdt_reset();
+        wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
         vTaskDelay(pdMS_TO_TICKS(250));
       }
@@ -1120,7 +1121,7 @@ void executePendingOtaJobIfAny() {
 
     while (http.connected() && (contentLength > 0 || contentLength == -1)) {
 #ifdef ESP32
-      esp_task_wdt_reset();
+      wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
       if (timeReached(msNow(), dlStartMs + OTA_MAX_ATTEMPT_TIME_MS)) {
         LOGE("[OTA][STREAM] Tempo máximo da tentativa %lu (%lu ms) excedido; a próxima retoma deste ponto.",

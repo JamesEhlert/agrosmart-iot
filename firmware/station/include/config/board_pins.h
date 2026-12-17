@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/config/board_pins.h
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-12-08 UTC (v5.31.0: PIN_BATTERY no GPIO36; v5.27.0: botões no GPIO27 e GPIO25)
+ * REVISÃO: 2026-12-16 UTC (v5.35.0: D4/D13 do supervisor C3; v5.31.0: PIN_BATTERY no GPIO36; v5.27.0: botões no GPIO27 e GPIO25)
  * PROPÓSITO: Mapeamento físico de pinos GPIO (ESP32 DOIT DevKit V1) e dimensões de
  *            periféricos locais (SPI, I2C, ADC1 e Display OLED SSD1306).
  * ===================================================================================
@@ -28,6 +28,11 @@
 // v5.27.0: botões físicos (push button entre o pino e o GND; pull-up interno)
 #define PIN_BTN_DISPLAY     27   // toque: acende o display 5 min / apaga
 #define PIN_BTN_IRRIGATION  25   // segurar 1 s: liga a irrigação; toque: desliga
+
+// v5.35.0 (FW-WDX-01): supervisor externo ESP32-C3 (docs/hardware/supervisor-externo-c3.md § 4 e § 5.5).
+// Nenhum dos dois é pino de boot (0, 2, 5, 12, 15) nem só-entrada; o C3 não tem fio até o PIN_VALVE.
+#define PIN_WDX_BEAT_OUT 4   // D4 -> GPIO3 do C3: "estou viva" (troca a cada 10 s)
+#define PIN_WDX_PEER_IN  13  // D13 <- GPIO1 do C3: "estou vivo" (pull-down interno + 47 kΩ na placa)
 
 // Barramento SPI (Cartão MicroSD)
 #define PIN_SPI_SCK  18

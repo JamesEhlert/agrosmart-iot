@@ -33,8 +33,13 @@ COMPONENTS = {
     "rules": ("Firestore rules", ("rules",), "cloud/firebase/firestore.rules"),
     "presence": ("Presence function", ("presence", "presencetofirestore"),
                  "cloud/aws/lambdas/AgroSmart_V5_PresenceToFirestore/"),
+    # repo 1.16.12 (16/12/2026): tel-v was documented (CONTRIBUTING, versioning) but missing here, so
+    # tel-v5.29.0 got "skip (not a release tag)" and no GitHub Release.
+    "tel": ("Telemetry reading function", ("tel", "gettelemetry"), "cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/"),
 }
 TAG_RE = re.compile(r"^(?P<comp>" + "|".join(COMPONENTS) + r")-v(?P<ver>\d+\.\d+\.\d+)$")
+# Shaped like a component tag ("abc-v1.2.0") but with a prefix COMPONENTS does not know: an error, not a skip.
+COMPONENT_LIKE_RE = re.compile(r"^[a-z]+-v\d+\.\d+\.\d+$")
 # "web 5.66.0", "SendCommand 5.40.0", "web 5.47.0 – 5.49.0" (en dash or hyphen)
 MENTION_RE = re.compile(r"([A-Za-z]+)\s+(\d+\.\d+\.\d+)(?:\s*[–-]\s*(\d+\.\d+\.\d+))?")
 
@@ -153,7 +158,8 @@ def plan(args: argparse.Namespace) -> int:
     with open(args.all_tags, encoding="utf-8") as fh:
         all_tags = [t.strip() for t in fh if TAG_RE.match(t.strip())]
     tags = [t for t in args.tags if TAG_RE.match(t)]
-    skipped = sorted(set(args.tags) - set(tags))
+    unknown = sorted(t for t in args.tags if not TAG_RE.match(t) and COMPONENT_LIKE_RE.match(t))
+    skipped = sorted(set(args.tags) - set(tags) - set(unknown))
     missing, items = [], []
     newest_repo = max((t for t in all_tags if t.startswith("repo-v")),
                       key=lambda t: vtuple(t[6:]), default=None)
@@ -172,7 +178,9 @@ def plan(args: argparse.Namespace) -> int:
         print(f"skip (not a release tag): {t}")
     for t in missing:
         print(f"MISSING changelog section for {t}")
-    if missing:
+    for t in unknown:
+        print(f"UNKNOWN component prefix in {t} (add it to COMPONENTS and to the tags of release.yml)")
+    if missing or unknown:
         return 1
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "plan.json"), "w", encoding="utf-8", newline="\n") as fh:

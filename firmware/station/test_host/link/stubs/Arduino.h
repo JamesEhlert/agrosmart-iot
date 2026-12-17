@@ -15,6 +15,8 @@
 #define BLACK 0
 #define OUTPUT 0x03
 #define INPUT_PULLUP 0x05
+#define INPUT_PULLDOWN 0x09  // v5.35.0 (FW-WDX-01)
+#define IRAM_ATTR
 #define HIGH 1
 #define LOW 0
 #define ESP_OK 0

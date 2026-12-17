@@ -33,6 +33,7 @@
 #include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
 #include "services/diagnostics_service.h"
+#include "services/wdx_link.h"
 #include "services/logger.h"
 #include "services/ota_manager.h"
 #include "tasks/rtos_sync.h"
@@ -520,7 +521,7 @@ void taskLocalControls(void* pvParameters) {
   uint32_t lastDispCheckMs = msNow();
   for (;;) {
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
     uint32_t now = msNow();
 

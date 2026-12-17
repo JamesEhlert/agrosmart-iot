@@ -19,6 +19,7 @@
 #include "tasks/rtos_sync.h"
 #include "services/logger.h"
 #include "services/diagnostics_service.h"
+#include "services/wdx_link.h"
 #include <esp_task_wdt.h>
 #include <atomic>
 
@@ -35,7 +36,7 @@ void taskValveControl(void* pvParameters) {
 
   for (;;) {
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
     g_valveTaskHeartbeatMs.store(msNow());
 

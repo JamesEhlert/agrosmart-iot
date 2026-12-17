@@ -7,6 +7,10 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-16 (v5.35.0, FW-WDX-01: supervisor externo ESP32-C3):
+ * - Fallback FW_VERSION "5.35.0". WDX_ENABLED (padrão 1: sinal de vida no D4 e leitura do C3 no D13),
+ *   K_WDX_N (sys.wdx_n na NVS) e AGROSMART_BENCH_FAULTS (padrão 0; 1 só no build de bancada gravado pela USB
+ *   por tools/ota/gravar_build_bancada_c3.ps1: travamentos induzidos pelo monitor serial, nunca no jardim).
  * CHANGELOG 2026-12-16 (v5.34.1, achados do TB-45/TB-46):
  * - Fallback FW_VERSION "5.34.1". MQTT_KEEPALIVE_S 60 -> 30 s (FW-KEEPALIVE-01; TEL_CONFIRM_MS 135 -> 75 s).
  *   Junto: FW-OTA-PRES-01 (presença offline antes do download do OTA), FW-LOG-FLUSH-01, FW-LOG-ENRESET-01
@@ -136,7 +140,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.34.1"
+  #define FW_VERSION "5.35.0"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -188,6 +192,22 @@
 // Nunca usar num firmware do jardim (o boot avisa em vermelho quando está ligado).
 #ifndef FIELD_TEST_CRASH_AFTER_S
   #define FIELD_TEST_CRASH_AFTER_S 0
+#endif
+
+// v5.35.0 (FW-WDX-01): supervisor externo ESP32-C3. 1 = a estação troca o D4 a cada 10 s (só com as 5 tarefas
+// vivas) e informa o C3 em sys.wdx. 0 = D4 parado em 0 V (o C3 nunca arma) e sys.wdx = "off": é o jeito de
+// desligar o supervisor por software (OTA). O jeito físico é abrir a ponte J1 (docs/hardware/supervisor-externo-c3.md).
+#ifndef WDX_ENABLED
+  #define WDX_ENABLED 1
+#endif
+
+// v5.35.0 (FW-WDX-01, testes do C3): SÓ no build de bancada (tools/ota/gravar_build_bancada_c3.ps1 liga a flag e a
+// versão 5.34.90 no PC do titular, grava pela USB e desfaz; nunca no platformio.ini). 1 = comandos "c3 ..." no
+// monitor serial que simulam travamentos (mudo, tarefa presa, os dois núcleos parados, aviso de sono). Nenhum
+// comando pela internet. O binário leva a marca AGROSMART_BUILD_DE_BANCADA_NAO_PUBLICAR e o
+// tools/ota/release.ps1 recusa assinar um binário com ela.
+#ifndef AGROSMART_BENCH_FAULTS
+  #define AGROSMART_BENCH_FAULTS 0
 #endif
 
 #ifndef TELEMETRY_SCHEMA_VERSION
@@ -581,3 +601,7 @@ static constexpr const char* K_OTA_PROB_N   = "ota_prob_n";    // travamentos co
 static constexpr const char* K_OTA_PREV_VER = "ota_prev_ver";
 // v5.33.2 (FW-RBWHY-01): contador de boots persistido quando o rb_why foi gravado (vale só no boot seguinte)
 static constexpr const char* K_RB_WHY_BOOT  = "rb_why_boot";
+// v5.35.0 (FW-WDX-01): quantas vezes, desde sempre, a estação viu o C3 anunciar que a reiniciou (sys.wdx_n)
+static constexpr const char* K_WDX_N        = "wdx_n";
+// v5.35.0: só o build de bancada (c3 mudo sempre): quantos boots seguidos ainda nascem sem sinal de vida
+static constexpr const char* K_BENCH_MUTE   = "bench_mute";

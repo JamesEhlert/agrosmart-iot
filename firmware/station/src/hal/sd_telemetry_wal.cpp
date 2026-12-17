@@ -73,6 +73,7 @@
 #include "hal/nvs_store.h"
 #include "hal/rtc_time_service.h"
 #include "services/diagnostics_service.h"
+#include "services/wdx_link.h"
 #include "services/logger.h"
 #include "tasks/rtos_sync.h"
 #include <SPI.h>
@@ -1115,7 +1116,7 @@ bool pendingFlushTick(bool force) {
 
   while (!full && sent < c.pending_flush_max_items && (msNow() - start) < c.pending_flush_max_ms) {
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
 
     if (client.connected()) {
@@ -1271,7 +1272,7 @@ void gracefulDrainBeforeOtaReboot(const char* contextLabel) {
   if (sensorQueue != nullptr) {
     while (xQueueReceive(sensorQueue, &item, 0) == pdPASS) {
 #ifdef ESP32
-      esp_task_wdt_reset();
+      wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
       uint32_t payloadLen = 0;
       bool jsonOk = buildTelemetryJson(item, g_netSharedJsonBuf, sizeof(g_netSharedJsonBuf), payloadLen);
@@ -1474,7 +1475,7 @@ uint32_t sdMigrateLegacyCsv(uint32_t budgetMs) {
 
     if (found == 0 || movedThisRound == 0) break;  // terminou, ou nada anda: não insiste
 #ifdef ESP32
-    esp_task_wdt_reset();  // v5.28.1: pode rodar dentro da task Net (auto-recuperação)
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01) | v5.28.1: pode rodar dentro da task Net (auto-recuperação)
 #endif
     vTaskDelay(1);  // cede a CPU entre lotes
   }

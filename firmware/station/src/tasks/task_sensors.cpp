@@ -43,6 +43,7 @@
 #include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
 #include "services/diagnostics_service.h"
+#include "services/wdx_link.h"
 #include "services/logger.h"
 #include "tasks/rtos_sync.h"
 #include <WiFi.h>
@@ -109,7 +110,7 @@ static void waitRemainingCadenceOnBoot() {
     if (timeReached(msNow(), lastWdtFeedMs + SENSOR_WDT_FEED_MS)) {
       lastWdtFeedMs = msNow();
 #ifdef ESP32
-      esp_task_wdt_reset();
+      wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
     }
   }
@@ -125,7 +126,7 @@ void taskSensors(void* pvParameters) {
 
   for (;;) {
 #ifdef ESP32
-    esp_task_wdt_reset();
+    wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
 
     // Ancora o instante de início ANTES da aquisição para evitar drift acumulado no período
@@ -356,7 +357,7 @@ void taskSensors(void* pvParameters) {
       if (timeReached(msNow(), lastWdtFeedMs + SENSOR_WDT_FEED_MS)) {
         lastWdtFeedMs = msNow();
 #ifdef ESP32
-        esp_task_wdt_reset();
+        wdtFeedAndCheckIn();  // v5.35.0 (FW-WDX-01): watchdog + presença no sinal de vida
 #endif
       }
     }
