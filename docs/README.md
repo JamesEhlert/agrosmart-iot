@@ -11,7 +11,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | Você quer… | Leia |
 |---|---|
 | Entender o projeto em 5 minutos | [README](../README.pt-BR.md) ([English](../README.md)) |
-| Ver problemas reais e como foram resolvidos | [Estudos de caso](estudos-de-caso.md) (8 casos, cada um com a prova) |
+| Ver problemas reais e como foram resolvidos | [Estudos de caso](estudos-de-caso.md) (9 casos, cada um com a prova) |
 | Entender o desenho do sistema | [Arquitetura (arc42)](arquitetura/README.md) |
 | Saber por que uma decisão foi tomada | [Decisões de arquitetura (ADRs)](adr/README.md) |
 | Rodar os testes na sua máquina | Seção "Run it on your machine" do [README](../README.md) e a [estratégia de testes](testing.md) |
@@ -29,7 +29,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | [Modelo de ameaças](seguranca/modelo-de-ameacas.md) | Ativos, fronteiras de confiança, 37 ameaças STRIDE, riscos aceitos e pendências |
 | [Privacidade e LGPD](seguranca/privacidade-lgpd.md) | Registro das operações de tratamento, bases legais, retenção |
 | [Modos de falha (FMEA)](operacao/modos-de-falha.md) | 27 falhas, reação automática, detecção e onde investir |
-| [Estudos de caso](estudos-de-caso.md) | 8 problemas reais: contexto, decisão, resultado medido e evidência |
+| [Estudos de caso](estudos-de-caso.md) | 9 problemas reais: contexto, decisão, resultado medido e evidência |
 
 ## Referência: fatos exatos
 

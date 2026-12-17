@@ -35,7 +35,7 @@ teste, uma medição ou uma decisão registrada.
 **Escolha o seu caminho**
 - **1 minuto:** as telas abaixo, ou a [página do projeto](https://agrosmart-v5.web.app/sobre): mapa interativo da arquitetura e
   um simulador "E se…?" das falhas, sem login.
-- **10 minutos:** os oito [estudos de caso](docs/estudos-de-caso.md) (problema → decisão → resultado medido
+- **10 minutos:** os nove [estudos de caso](docs/estudos-de-caso.md) (problema → decisão → resultado medido
   → prova) e os [diagramas da arquitetura](docs/arquitetura/README.md).
 - **30 minutos:** [rode os testes você mesmo](#rodar-na-sua-máquina) e leia o
   [modelo de ameaças](docs/seguranca/modelo-de-ameacas.md) e a [análise de falhas](docs/operacao/modos-de-falha.md).

@@ -20,6 +20,19 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.16.15] — 2026-12-17
+
+### Documentation
+- **Documentation review after the 16–17 Dec releases.** The versioning policy now lists what is live on 17 Dec
+  (web app 5.83.0, firmware 5.35.0, command function 5.47.0, scheduler 5.34.0, acknowledgement function 5.37.0, rules 5.36.0,
+  repository 1.16.15) and the external ESP32-C3 supervisor (code 1.0.0, not flashed yet).
+- **New case study 9** ("Um LIGAR atrasado não pode virar água agora"): a valve-open command accepted while the router
+  was off was delivered 32–62 s after the click by the persistent MQTT session; the server now gives "open" a 45 s
+  validity, refuses it while the station is offline and never extends the validity of a resent `command_id`
+  (command function 5.47.0). Evidence: RN-004 and `test_sendcommand_v5_47_0.py`.
+- README roadmap updated for the garden installation (mains power first; backup battery firmware and the external
+  watchdog afterwards). Case-study counts updated in both READMEs and the docs index.
+
 ## [web 5.83.0] — 2026-12-17
 
 ### Added
@@ -46,7 +59,7 @@ history contains release snapshots rather than every working commit.
 ### Tests
 - 19 unit tests and 3 end-to-end scenarios (notification panel, side menu, About page) on desktop and mobile.
 
-## [repo 1.16.13] — 2026-12-17 (written on this date; published with the next release, no tag of its own)
+## [repo 1.16.13] — 2026-12-17
 
 ### Security
 - **Vite 6.4.5 → 6.4.6** in the web app's development tooling (`apps/web/package.json` and lock file), fixing
@@ -91,7 +104,7 @@ Findings from the 2026-12-16 bench OTA test (router switched off on purpose duri
 ### Changed
 - The valve pin releases its deep-sleep hold only after it has been driven to the closed level at boot.
 
-## [repo 1.16.12] — 2026-12-16 (written on this date; published with the next release, no tag of its own)
+## [repo 1.16.12] — 2026-12-16 (published with fw-v5.35.0, no tag of its own)
 
 ### Fixed
 - **Telemetry function tags now get a GitHub Release.** `tel-v` was documented in `CONTRIBUTING.md` and

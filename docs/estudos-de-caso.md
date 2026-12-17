@@ -1,6 +1,6 @@
 # Estudos de caso
 
-Oito problemas reais deste projeto. Cada um conta o que aconteceu, o que decidi, o resultado com
+Nove problemas reais deste projeto. Cada um conta o que aconteceu, o que decidi, o resultado com
 número e **onde está a prova** neste repositório: um teste, uma decisão registrada (ADR) ou uma
 entrada do [CHANGELOG](../CHANGELOG.md). Nada aqui é hipotético.
 
@@ -14,6 +14,7 @@ entrada do [CHANGELOG](../CHANGELOG.md). Nada aqui é hipotético.
 | 6 | [A análise de falhas mostrou que a estação não sabe se a água saiu](#6-a-análise-de-falhas-mostrou-que-a-estação-não-sabe-se-a-água-saiu) | Análise de risco |
 | 7 | [Um valor de exemplo em maiúsculas derrubou 9 testes](#7-um-valor-de-exemplo-em-maiúsculas-derrubou-9-testes) | CI e depuração |
 | 8 | [8 alertas de vulnerabilidade e risco real zero](#8-8-alertas-de-vulnerabilidade-e-risco-real-zero) | Segurança de dependências |
+| 9 | [Um LIGAR atrasado não pode virar água agora](#9-um-ligar-atrasado-não-pode-virar-água-agora) | Segurança física e Zero Trust |
 
 ---
 
@@ -236,3 +237,34 @@ análise e corrija mesmo assim.
 Estes casos foram escritos a partir do diário de engenharia do projeto. Cada número vem de um teste, de
 um log ou de uma medição registrada; se algum link de evidência parar de funcionar, o CI de
 documentação reprova.
+
+---
+
+## 9. Um LIGAR atrasado não pode virar água agora
+
+**Contexto.** Num teste de bancada de 16/12/2026, o roteador foi desligado de propósito e um LIGAR foi pedido pelo
+site com a estação sem internet. O site desistiu de esperar aos 20 s e avisou. Mas o comando valia 120 s no servidor,
+e a sessão MQTT persistente o entregou quando a rede voltou: a válvula abriu **32 a 62 s depois do clique**.
+
+**Problema.** Para quem clicou, a rega "não aconteceu"; para a estação, era um comando válido. Num sistema com água
+de verdade, uma intenção de um minuto atrás não pode virar rega agora, e a regra não pode morar só na tela (um
+script com token válido não usa a tela).
+
+**Decisão e ação** (SendCommand 5.47.0, todas no servidor):
+- O LIGAR passou a valer **45 s**; DESLIGAR e atualização de firmware continuam com 120 s.
+- Com a estação marcada como offline, o LIGAR é recusado **antes** de reservar ou publicar (HTTP 409
+  `station_offline`). O DESLIGAR nunca é barrado.
+- O reenvio do mesmo `command_id` só sai dentro da validade original; vencido, HTTP 409 `command_expired` e nada é
+  publicado. Duas auditorias externas tinham apontado que o reenvio renovava o prazo.
+
+**Resultado.** No ar desde 17/12/2026, com deploy em duas etapas (diagnóstico, confirmação, versão imutável e
+desfazer pronto): LIGAR e DESLIGAR conferidos pelo site e 0 erros na função na hora seguinte. Custo zero: a recusa usa
+o documento da estação que a transação já lia.
+
+**Evidência.** Regra RN-004 nas [regras de negócio](especificacao/regras-de-negocio.md#1-acionamento-da-válvula-comandos);
+[`test_sendcommand_v5_47_0.py`](../cloud/aws/tests/caracterizacao/test_sendcommand_v5_47_0.py) (relógio falso, inclusive
+o reenvio vencido); seção `[cmd 5.47.0]` do [CHANGELOG](../CHANGELOG.md).
+
+**O que aprendi.** Em sistema com efeito físico, a validade do comando é parte da segurança, não um detalhe de rede.
+Quem decide é o servidor, e "repetir" nunca pode significar "pedir de novo com prazo novo".
+

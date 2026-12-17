@@ -36,7 +36,7 @@ It is built like production software: each claim below points to a test, a measu
 **Pick your path**
 - **1 minute:** the screenshots below, or open the [live project page](https://agrosmart-v5.web.app/sobre): an interactive
   architecture map and a "what if…?" failure simulator, in Portuguese, no login needed.
-- **10 minutes:** eight [case studies](docs/estudos-de-caso.md) (problem → decision → measured result → proof)
+- **10 minutes:** nine [case studies](docs/estudos-de-caso.md) (problem → decision → measured result → proof)
   and the [architecture diagrams](docs/arquitetura/README.md). Both in Portuguese.
 - **30 minutes:** [run the tests yourself](#run-it-on-your-machine), then read the
   [threat model](docs/seguranca/modelo-de-ameacas.md) and the [failure analysis](docs/operacao/modos-de-falha.md).
@@ -160,7 +160,7 @@ docs/contratos/              API contracts: OpenAPI (REST) and AsyncAPI (MQTT), 
 docs/seguranca/              Threat model (STRIDE + data-flow diagram) and personal-data inventory (LGPD)
 docs/hardware/               Station hardware: bill of materials, pinout, generated wiring schematic, bench tests
 docs/operacao/               Failure modes (FMEA) and operator runbooks (Portuguese)
-docs/estudos-de-caso.md      Eight real problems, each with the measured result and its evidence (Portuguese)
+docs/estudos-de-caso.md      Nine real problems, each with the measured result and its evidence (Portuguese)
 .github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan, docs,
                              OpenSSF Scorecard, SBOM export and signed releases (actions pinned by SHA)
 .github/scripts/             Release notes generator (from CHANGELOG.md) and its tests
@@ -183,8 +183,8 @@ The full stories, each with its evidence, are in the [case studies](docs/estudos
 AI assistants generated a large part of the code. I defined the requirements and architecture, reviewed every change, ran the tests on real hardware and cloud resources, audited security, and made the decisions. This repository is published by an automated exporter that blocks secrets and personal data before anything leaves my private repository.
 
 ## Roadmap
-- **Now:** field installation in the garden; backup battery monitoring (already supported in the firmware).
-- **Next:** hourly/daily aggregates for long-range charts; more alerts by e-mail (the station-offline alarm is live).
+- **Now (Dec 2026):** field installation in the garden, on mains power, with the firmware that already passed over-the-air updates with the router dropping mid-download; then the backup battery (power-state firmware) and the external ESP32-C3 watchdog (the station side is already in firmware 5.35.0).
+- **Next:** hourly/daily aggregates for long-range charts; more alerts by e-mail (the station-offline alarm is live); water use per watering on the dashboard (the cloud already estimates litres from a calibrated flow rate), then a real flow sensor.
 - **Future (V6):** more local autonomy, data engineering (bronze/silver/gold) and BI dashboards.
 
 ## Author
