@@ -136,7 +136,7 @@ flowchart LR
 | ID | Ameaça | Onde | Mitigação | Evidência | Status |
 |---|---|---|---|---|---|
 | T-01 | Comando repetido abre a válvula duas vezes | F9, F10 | `command_id` único reservado numa transação; a estação guarda os IDs recentes; confirmação durável com recibo | RN-003; ADR 0002; teste do firmware [`durable_ack_host_test.cpp`](../../firmware/station/test_host/durable_ack_host_test.cpp) | ✅ |
-| T-02 | Comando atrasado (rede lenta, fila) liga a válvula fora de hora | F10 | Prazo de 120 s conferido pelo relógio da estação; sem relógio confiável, recusa | RN-004 | ✅ |
+| T-02 | Comando atrasado (rede lenta, fila) liga a válvula fora de hora | F10 | Prazo conferido pelo relógio da estação (45 s no LIGAR, 120 s nos outros); sem relógio confiável, recusa. O servidor não envia LIGAR com a estação offline | RN-004 | ✅ |
 | T-03 | Firmware adulterado instalado pela atualização remota | F12 | Assinatura ECDSA P-256 conferida no servidor e na estação; SHA-256 e tamanho; link de 10 min; sem *downgrade*; o cliente não escolhe o arquivo | RN-080 a RN-082; [testes](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_32_0.py); bancada: 3 de 3 imagens adulteradas recusadas | ✅ |
 | T-04 | Alguém edita configurações ou agendas fora das faixas | F3 | Regras do Firestore validam campo a campo; o firmware valida de novo | RN-020, seção 7 das regras; testes R06–R09, R32, R33 | ✅ |
 | T-05 | Cliente grava no histórico ou altera um comando | F3 | Só o backend escreve histórico e comandos | R22, R26, R44 | ✅ |

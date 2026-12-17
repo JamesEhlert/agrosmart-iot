@@ -4,9 +4,29 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-14T01:00:00Z (UTC)
-VERSAO: v5.46.1 — FW-OTA-BUDGET-02 (link do OTA vale 15 min) sobre a v5.46.0 (passe do convidado blindado)
+ULTIMA ATUALIZACAO: 2026-12-17T17:00:00Z (UTC)
+VERSAO: v5.47.0 — LIGAR vale 45 s, LIGAR recusado com a estação offline, trava do OTA no download (TB-46 de 16/12)
 =====================================================================================
+CHANGELOG v5.47.0 (2026-12-16, TB-46 do OTA 5.33.3 → 5.34.0):
+- CMD-TTL-ON-01: o LIGAR passa a valer `COMMAND_TTL_ON_SECONDS` (padrão 45 s, faixa 20..120) em vez dos
+  120 s de `COMMAND_TTL_SECONDS` (que continua valendo para DESLIGAR, config e OTA). No TB-46 o titular
+  clicou LIGAR com o roteador caído e a válvula abriu 32 a 62 s depois, quando a sessão MQTT voltou. A
+  estação já recusa LIGAR vencido (`command_expired`); o site desiste de esperar aos 20 s. O DESLIGAR
+  continua valendo sempre (a estação executa OFF mesmo vencido).
+- CMD-ON-OFFLINE-01: LIGAR novo com a estação marcada offline (`online=false` ou `connection.state=offline`)
+  é recusado com 409 `station_offline` (Retry-After 30 s), antes de reservar a válvula. Antes só o site
+  bloqueava. Na dúvida (campo ausente) não bloqueia. DESLIGAR nunca é recusado. `ON_REQUIRES_ONLINE=false`
+  volta ao comportamento antigo sem deploy.
+- OTA-LOCK-TTL-01: com o download confirmado pela estação (`ota_status.status=started`), a trava de OTA
+  vale até `started_epoch` + `OTA_DOWNLOAD_LOCK_SECONDS` (padrão 900 s = os 15 min do site e a validade do
+  link). O pedido sem resposta (pending/received) continua soltando em `OTA_LOCK_TTL_SECONDS` (5 min).
+- CMD-RETRY-EXP-01 (17/12, auditorias externas de 13/12 e 16/12, TA-36): o reenvio do MESMO `command_id`
+  de um LIGAR (`pending` há ≥ 30 s ou `publish_failed`) só é publicado dentro da validade ORIGINAL. Vencida,
+  responde 409 `command_expired` sem publicar, sem renovar a validade e sem mexer na reserva; antes, a
+  validade vencida virava `agora + TTL` e uma intenção de minutos atrás podia abrir a válvula agora.
+  Documento antigo sem `on_expires_epoch` usa `created_epoch + COMMAND_TTL_ON_SECONDS`. DESLIGAR, config e
+  OTA seguem a regra antiga (OFF sempre aceito). A ponta do agendador (reenvio de `publish_failed`) vai na
+  próxima versão dele, junto do SCH-ON-OFFLINE-01.
 CHANGELOG v5.46.1 (2026-12-14, TB-42 de 13/12):
 - FW-OTA-BUDGET-02: o link pré-assinado do OTA passa de 600 s para 900 s (`OTA_PRESIGNED_URL_TTL_SEC`).
   No TB-42 (5 quedas do roteador, a última a 96 %) o download levou 445,6 s do prazo de 480 s da
@@ -297,7 +317,7 @@ from sendcommand.requisicao import (  # noqa: E402,F401
 # CODE-01 onda (b), v5.42.0: módulos que recebem a configuração por parâmetro (ver sendcommand/README.md)
 from sendcommand import comandos as _comandos, demo_view as _demo_view, limites as _limites  # noqa: E402
 from sendcommand import ota as _ota, respostas as _respostas  # noqa: E402
-from sendcommand.ota import _epoch_of  # noqa: E402,F401
+from sendcommand.ota import _epoch_of, _station_is_offline  # noqa: E402,F401
 
 
 # =====================================================================================
@@ -425,9 +445,16 @@ RATE_LIMIT_TABLE = os.getenv("RATE_LIMIT_TABLE", "AgroSmart_RateLimit_V5").strip
 
 MAX_DURATION_SECONDS = _env_int("MAX_DURATION_SECONDS", 900, min_val=1, max_val=900)
 COMMAND_TTL_SECONDS = _env_int("COMMAND_TTL_SECONDS", 120, min_val=10)
+# v5.47.0 (CMD-TTL-ON-01): validade própria do LIGAR (o DESLIGAR, config e OTA seguem COMMAND_TTL_SECONDS).
+COMMAND_TTL_ON_SECONDS = _env_int("COMMAND_TTL_ON_SECONDS", 45, min_val=20, max_val=120)
 PENDING_RETRY_AFTER_SEC = _env_int("PENDING_RETRY_AFTER_SEC", 30, min_val=1)
 STALE_LOCK_GRACE_SEC = _env_int("STALE_LOCK_GRACE_SEC", 15, min_val=0)
 OTA_LOCK_TTL_SECONDS = _env_int("OTA_LOCK_TTL_SECONDS", 300, min_val=30)
+# v5.47.0 (OTA-LOCK-TTL-01): download confirmado (status=started) trava até started_epoch + este prazo
+# (15 min, igual a OTA_PHASE_TIMEOUT_MS do site e à validade do link pré-assinado).
+OTA_DOWNLOAD_LOCK_SECONDS = _env_int("OTA_DOWNLOAD_LOCK_SECONDS", 900, min_val=300, max_val=1800)
+# v5.47.0 (CMD-ON-OFFLINE-01): LIGAR com a estação offline é recusado no servidor (não só na tela).
+ON_REQUIRES_ONLINE = _env_flag_default_true("ON_REQUIRES_ONLINE")
 # v5.39.0: OTA só para estação pronta (pedido publicado durante um reinício se perde: MQTT limpo)
 OTA_READY_BIRTH_GRACE_SEC = _env_int("OTA_READY_BIRTH_GRACE_SEC", 30, min_val=0, max_val=600)
 OTA_READY_MIN_UPTIME_SEC = _env_int("OTA_READY_MIN_UPTIME_SEC", 30, min_val=0, max_val=600)
@@ -2094,6 +2121,7 @@ def _is_ota_lock_still_active(ota_status: dict[str, Any], now_epoch: int) -> boo
     return _ota._is_ota_lock_still_active(
         ota_status, now_epoch,
         OTA_LOCK_TTL_SECONDS=OTA_LOCK_TTL_SECONDS,
+        OTA_DOWNLOAD_LOCK_SECONDS=OTA_DOWNLOAD_LOCK_SECONDS,
     )
 
 
@@ -2313,6 +2341,15 @@ def _execute_atomic_command_reservation(
                 is_retry = True
                 new_retry_count = int(existing_cmd.get("retry_count") or 0) + 1
                 prior_on_exp = int(existing_cmd.get("on_expires_epoch") or 0)
+                if action == "on":
+                    # v5.47.0 (CMD-RETRY-EXP-01, TA-36): o reenvio de um LIGAR só vale dentro da validade
+                    # ORIGINAL. Vencida (ou desconhecida: documento antigo sem emissão), responde `expired`
+                    # sem publicar e sem renovar: uma intenção de minutos atrás nunca vira rega agora.
+                    # DESLIGAR, config e OTA seguem a regra antiga (o OFF continua sempre aceito).
+                    if prior_on_exp <= 0 and created_epoch > 0:
+                        prior_on_exp = created_epoch + COMMAND_TTL_ON_SECONDS
+                    if created_epoch <= 0 or prior_on_exp <= now_epoch:
+                        return ("expired", existing_status, None, now_epoch, default_expires_epoch, None)
                 if created_epoch > 0 and prior_on_exp > now_epoch:
                     effective_issued_at = created_epoch
                     effective_expires_at = prior_on_exp
@@ -2388,6 +2425,11 @@ def _execute_atomic_command_reservation(
 
         # 4. Limites Demo (A2) e Reserva Atômica de State Lock para comandos ON
         if action == "on" and duration > 0:
+            # v5.47.0 (CMD-ON-OFFLINE-01): estação offline não recebe LIGAR novo (o broker guardaria o
+            # pedido e a válvula abriria quando ela voltasse). DESLIGAR nunca passa por aqui.
+            if ON_REQUIRES_ONLINE and not is_retry and _station_is_offline(device_data, conn_map):
+                return ("station_offline", "station_offline", None, effective_issued_at, effective_expires_at, 30)
+
             if caller_is_demo_jwt and not is_retry:
                 demo_ok, limit_reason, limit_retry_after = _evaluate_demo_on_limits(
                     demo_auth_data, duration, now_epoch
@@ -2740,7 +2782,7 @@ def validate_and_build_command(
         "origin": origin,
         "command_id": command_id,
         "issued_at": now_ts,
-        "expires_at": now_ts + COMMAND_TTL_SECONDS,
+        "expires_at": now_ts + (COMMAND_TTL_ON_SECONDS if action == "on" else COMMAND_TTL_SECONDS),
         **user_ctx,
     }
 
@@ -3267,6 +3309,36 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
                 },
                 event,
                 extra_headers={"Retry-After": str(retry_sec)},
+            )
+
+        if outcome == "station_offline":
+            _log("WARN", "on_rejected_station_offline", command_id=payload["command_id"])
+            return build_response(
+                409,
+                {
+                    "message": (
+                        "A estação está offline. O acionamento só é enviado com a estação conectada; "
+                        "desligar continua liberado."
+                    ),
+                    "reason": "station_offline",
+                    "retry_after_sec": 30,
+                },
+                event,
+                extra_headers={"Retry-After": "30"},
+            )
+
+        if outcome == "expired":
+            _log("WARN", "on_retry_expired", command_id=payload["command_id"], prior_status=detail)
+            return build_response(
+                409,
+                {
+                    "message": (
+                        "Este pedido de ligar já venceu e não foi reenviado. "
+                        "Toque em ligar de novo se ainda quiser regar."
+                    ),
+                    "reason": "command_expired",
+                },
+                event,
             )
 
         if outcome == "device_rate_limited":

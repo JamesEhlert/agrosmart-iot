@@ -20,6 +20,22 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [cmd 5.47.0] — 2026-12-17
+
+Findings from the 2026-12-16 bench OTA test (router switched off on purpose during the download).
+
+### Changed
+- **Shorter validity for "valve on".** An ON accepted while the router was off reached the station up to 62 s later
+  and opened the valve. ON commands now expire after 45 s (configurable 20–120 s); OFF and OTA keep 120 s.
+- **No "valve on" while the station is offline.** When the stored presence says the station is offline, the command
+  function refuses ON with HTTP 409 `station_offline` before reserving or publishing anything. OFF is never blocked.
+- **A repeated "valve on" never renews its validity.** Re-sending the same `command_id` of an ON (still pending after
+  30 s, or after a failed publish) is only published again inside the original 45 s window. After that the server
+  answers HTTP 409 `command_expired` and publishes nothing, so an old intention can never open the valve now. A
+  repeated OFF is still always accepted.
+- **OTA lock covers the whole download.** While an update is downloading, the server lock now lasts 15 minutes,
+  matching the web app's window (it was 5 minutes).
+
 ## [fw 5.35.0] — 2026-12-17
 
 ### Added

@@ -11,7 +11,7 @@
 ## O que já está garantido sem você fazer nada
 
 - **Válvula:** se estava aberta, fechou em até 3 min sem nuvem (RN-041).
-- **Comandos:** os que chegarem atrasados vencem em 120 s, e a estação não os executa (RN-004).
+- **Comandos:** com a estação offline o site recusa LIGAR ("A estação está offline..."); DESLIGAR continua liberado. Os que chegarem atrasados vencem (45 s o LIGAR, 120 s os outros) e a estação não os executa (RN-004).
 - **Leituras:** vão para o cartão SD e serão enviadas na volta, em ordem e sem repetir. O cartão aguenta
   até ~16 dias.
 - **Recuperação automática:**

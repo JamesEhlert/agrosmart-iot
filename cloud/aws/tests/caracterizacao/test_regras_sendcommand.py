@@ -179,15 +179,16 @@ def test_rn002_variavel_de_ambiente_nao_passa_do_teto_de_900_s(monkeypatch: pyte
 
 
 # ---------------------------------------------------------------------------------------------
-# RN-004 — o comando vale por 120 s
+# RN-004 — o comando vale por 120 s; o LIGAR, por 45 s (v5.47.0, CMD-TTL-ON-01)
 # ---------------------------------------------------------------------------------------------
-def test_rn004_comando_publicado_vence_120_s_depois_de_emitido(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rn004_ligar_publicado_vence_45_s_depois_de_emitido(monkeypatch: pytest.MonkeyPatch) -> None:
     published = _env(monkeypatch, _db())
     status, _, _ = _call(_on(60))
     assert status in (200, 202)
     p = published[0]["payload"]
     assert sc.COMMAND_TTL_SECONDS == 120
-    assert p["expires_at"] - p["issued_at"] == 120
+    assert sc.COMMAND_TTL_ON_SECONDS == 45
+    assert p["expires_at"] - p["issued_at"] == 45
 
 
 def test_rn004_validade_nunca_menor_que_10_s_mesmo_mal_configurada(monkeypatch: pytest.MonkeyPatch) -> None:

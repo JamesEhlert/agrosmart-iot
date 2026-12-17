@@ -339,10 +339,9 @@ def _ota_station_not_ready(
     """
     if OTA_READY_BIRTH_GRACE_SEC <= 0 and OTA_READY_MIN_UPTIME_SEC <= 0:
         return None
-    conn = conn_map if isinstance(conn_map, dict) else {}
-    state = str(conn.get("state") or "").strip().lower()
-    if device_data.get("online") is False or state == "offline":
+    if _station_is_offline(device_data, conn_map):
         return ("ota_station_offline", 60)
+    conn = conn_map if isinstance(conn_map, dict) else {}
     updated = _epoch_of(conn.get("updatedAt"))
     age = max(0.0, float(now_epoch) - updated) if updated is not None else None
     kind = str(conn.get("kind") or "").strip().lower()
@@ -361,15 +360,28 @@ def _ota_station_not_ready(
     return None
 
 
+def _station_is_offline(device_data: dict[str, Any], conn_map: dict[str, Any]) -> bool:
+    """
+    v5.47.0: a estação está marcada offline pela PresenceToFirestore? Mesma regra do OTA (v5.39.0):
+    `online` False no documento ou `connection.state` = offline. Na dúvida (campo ausente), False.
+    """
+    conn = conn_map if isinstance(conn_map, dict) else {}
+    state = str(conn.get("state") or "").strip().lower()
+    return (isinstance(device_data, dict) and device_data.get("online") is False) or state == "offline"
+
+
 def _is_ota_lock_still_active(
     ota_status: dict[str, Any],
     now_epoch: int,
     *,
     OTA_LOCK_TTL_SECONDS,
+    OTA_DOWNLOAD_LOCK_SECONDS=0,
 ) -> bool:
     """
     Verifica se `ota_status.in_progress == True` ou `awaiting_reboot == True` ainda
     está dentro da janela de proteção (`OTA_LOCK_TTL_SECONDS`).
+    v5.47.0 (OTA-LOCK-TTL-01): com o download confirmado (`status == "started"`), a janela vai
+    até `started_epoch + OTA_DOWNLOAD_LOCK_SECONDS` (o download pode levar 720 s + reinício limpo).
     """
     if not isinstance(ota_status, dict):
         return False
@@ -388,4 +400,7 @@ def _is_ota_lock_still_active(
     effective_deadline = (
         expires_epoch if expires_epoch > 0 else (started_epoch + OTA_LOCK_TTL_SECONDS)
     )
+    status = str(ota_status.get("status") or "").strip().lower()
+    if status == "started" and started_epoch > 0 and OTA_DOWNLOAD_LOCK_SECONDS > 0:
+        effective_deadline = max(effective_deadline, started_epoch + int(OTA_DOWNLOAD_LOCK_SECONDS))
     return now_epoch <= effective_deadline
