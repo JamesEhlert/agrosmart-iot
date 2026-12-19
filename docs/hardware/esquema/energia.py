@@ -127,7 +127,11 @@ def gerar_svg(d) -> str:
     s.texto(453, 269, f"R1 {c['R1']['valor']}", 11)
     s.fio([(440, 300), (440, 450)], SINAL)
     s.resistor_v(440, 450, 520, COR["tinta"])
-    s.texto(453, 489, f"R2 {c['R2']['valor']}", 11)
+    # valor com "+" (dois em série) vai em duas linhas para não cruzar o fio do C5
+    r2 = c['R2']['valor'].split(" + ")
+    s.texto(453, 489 if len(r2) == 1 else 481, f"R2 {r2[0]}", 11)
+    if len(r2) > 1:
+        s.texto(453, 496, "+ " + " + ".join(r2[1:]), 11)
     s.fio([(440, 520), (440, 600)], GND)
     s.fio([(440, 380), (540, 380)], SINAL)
     _cap_v(s, 510, 380, 600, 545, SINAL)

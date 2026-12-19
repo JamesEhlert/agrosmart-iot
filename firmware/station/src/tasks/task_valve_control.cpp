@@ -65,6 +65,17 @@ void taskValveControl(void* pvParameters) {
       }
     }
 
+    // v5.35.1 (FW-VALVE-PINCHK-01): a guarda não pode escrever no log; o registro sai daqui.
+    {
+      static uint32_t s_pinFixesLogged = 0;
+      const uint32_t pinFixes = g_valvePinFixes.load();
+      if (pinFixes != s_pinFixesLogged) {
+        s_pinFixesLogged = pinFixes;
+        LOGE("[FAIL-SAFE][GUARD] Pino da valvula estava no nivel ABERTO com o estado FECHADO: a guarda reafirmou o nivel fechado (total=%lu).",
+             static_cast<unsigned long>(pinFixes));
+      }
+    }
+
     bool vStateSnapshot = false;
     uint32_t vOffSnapshot = 0;
     valveReadStateAtomic(vStateSnapshot, vOffSnapshot);

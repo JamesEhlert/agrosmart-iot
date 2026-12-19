@@ -20,6 +20,43 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [fw 5.35.1] — 2026-12-18
+
+Robustness review of the station firmware: every change either closes the valve sooner or refuses a repeated
+command; nothing new can open the valve.
+
+### Fixed
+- **A repeated "open valve" command can no longer slip through a busy lock.** The three "have I seen this command?"
+  lookups give up when their lock is busy and used to answer "not seen". The durable reservation now re-checks the
+  outbox and the idempotency ledger under the same lock as the write, and an already-seen `command_id` is neither
+  executed nor answered with a new acknowledgement.
+- **Crash-loop detection window is now longer than the watchdog.** The abnormal-reset streak was cleared after 3 min of
+  uptime while the task watchdog needs 2 min to fire, so a hang starting after the first minute never counted. The
+  streak is now cleared after 10 min, and a compile-time check ties it to the watchdog timeout.
+- **Valve state and deadline are published before the relay pin is energized**, so the independent guard watches the
+  valve from the first instant.
+
+### Added
+- **Independent valve guard reads the pin back.** If the state says "closed" while the pin is at the open level for two
+  consecutive checks (1 s), the guard re-asserts the closed level. A boot self-test enables the read-back only when it
+  returns the closed level for a closed pin. A stored deadline further ahead than the 900 s ceiling is treated as
+  corrupt and closes the valve at once. The guard decision moved to a pure header (`core/valve_guard.h`).
+- **Fault-injection campaigns in the host test suite** (run under AddressSanitizer/UBSan in CI): valve guard with a
+  stalled task and corrupted variables (6,000 scenarios); power loss at every NVS write of the command store with
+  redelivery (12,656 cuts, no command executed twice); power loss at every byte of an SD-card queue append (4,492
+  cuts, no corrupted line published, no stored reading lost); and fuzzing of the pure parsers that read untrusted
+  data (RTC memory after a brownout, log secret filter, OTA URL, SD line).
+
+## [repo 1.16.16] — Unreleased
+
+### Changed
+- **Power and backup diagram matches the parts bought for the reference installation.** The relay coil reservoir C1
+  is 1000 µF / 25 V (22 µF also works), the bulk capacitor C3 is rated 25 V, and the valve fuse F1 is listed as 1 A
+  (a fast-acting fuse works for this valve; use a time-delay one if it ever blows without a short). The mains-sense
+  divider is now 100 kΩ over 100 kΩ + 47 kΩ in series (ratio 0.595, about 2.98 V at 5.0 V), built from parts already
+  bought when the 68 kΩ resistor was out of stock; a 1:1 divider was ruled out because 2.5 V is too close to the level
+  the pin needs to wake the station from deep sleep. Regenerated from `energia.json` 1.7.
+
 ## [repo 1.16.15] — 2026-12-17
 
 ### Documentation

@@ -432,7 +432,7 @@ tem um diodo na entrada USB e o V_SIS, mais alto, continua alimentando a estaç�
 
 | Sinal | Divisor | No pino | Limite do pino |
 |---|---|---|---|
-| Rede presente (GPIO39) | 47 kΩ em cima, 68 kΩ embaixo (× 0,591) | 2,96 V com 5,0 V; 3,13 V com 5,3 V; 0 V sem tomada | 3,3 V (V_TOMADA até 5,58 V) |
+| Rede presente (GPIO39) | 100 kΩ em cima, 100 kΩ + 47 kΩ em série embaixo (× 0,595) | 2,98 V com 5,0 V; 3,15 V com 5,3 V; 0 V sem tomada. Acima dos ~2,5 V que o pino precisa para acordar a estação do sono | 3,3 V (V_TOMADA até 5,55 V) |
 | Bateria (GPIO36) | 100 kΩ + 100 kΩ (÷ 2) | 2,10 V com a célula cheia (4,2 V); 1,65 V em 3,3 V | cerca de 3,1 V (faixa do ADC) |
 
 Cada pino leva um capacitor cerâmico de 100 nF ao GND, junto da placa: o divisor tem resistência
@@ -469,7 +469,7 @@ exigiriam outro carregador e balanceamento, e não trazem vantagem aqui.
 | Medida | Para quê |
 |---|---|
 | Bobina do relé numa **fonte só dela (Fonte 2)**, com GND próprio | O tranco de corrente da bobina e o ruído do contato não passam por nenhum fio da estação: entre os dois lados do módulo só passa luz (optoacoplador). Para isso o conector de entrada recebe **só VCC (3,3 V) e IN1** do ESP32; o GND da entrada fica sem ligar |
-| C1 (22 µF, ou 1000 µF se houver) + C2 (100 nF) entre JD-VCC e GND_R, no módulo relé | A bobina puxa do capacitor, não do fio. Com a Fonte 2 só para a bobina e a poucos centímetros, 22 µF bastam (rev. 1.7) |
+| C1 (1000 µF; 22 µF também serve) + C2 (100 nF) entre JD-VCC e GND_R, no módulo relé | A bobina puxa do capacitor, não do fio. Com a Fonte 2 só para a bobina e a poucos centímetros, até 22 µF bastam |
 | C3 (1000 µF) + C4 (100 nF) entre V_SIS e GND, junto do pino 5V | Cobre a troca de fonte e os picos do Wi-Fi |
 | D2 (zener de 5,6 V) entre V_SIS e GND | Se o elevador desregular para cima, o zener segura a tensão e, no limite, entra em curto e queima o fusível F2: a estação desliga em vez de queimar |
 | GND em estrela: um borne recebe o negativo da Fonte 1, do carregador, do ESP32 e do supervisor | A corrente do carregador não passa pelo fio de referência dos sensores |
@@ -491,7 +491,7 @@ A lista completa, fio a fio, está em [`esquema/energia.json`](esquema/energia.j
 | Fonte 2 `−` | GND do lado da bobina do módulo (pino GND junto do JD-VCC) | **Não** ligar ao borne GND da estação |
 | 3,3 V e GPIO26 do ESP32 | VCC e IN1 do conector de entrada do relé | R5 (10 kΩ) entre VCC e IN1; o GND desse conector fica sem ligar |
 | V_TOMADA | `IN+` do carregador | `IN−` no GND |
-| V_TOMADA | R1 (47 kΩ) → GPIO39 → R2 (68 kΩ) → GND | C5 (100 nF) do GPIO39 ao GND |
+| V_TOMADA | R1 (100 kΩ) → GPIO39 → R2 (100 kΩ + 47 kΩ em série) → GND | C5 (100 nF) do GPIO39 ao GND |
 | V_TOMADA | R6 (1 kΩ) → GND | |
 | V_TOMADA | Anodo de D1 | A faixa do diodo (catodo) fica do lado de V_SIS |
 | Catodo de D1 | Borne **V_SIS** | |

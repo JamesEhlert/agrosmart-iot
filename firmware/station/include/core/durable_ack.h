@@ -210,6 +210,9 @@ inline uint8_t outcomeOf(const Record& r) {
       strcmp(r.reason, "manual_stop") != 0) return OutcomeRejected;
   return OutcomeExecuted;
 }
+// v5.35.1 (FW-DEDUP-LOCK-01): resultado da reserva de um LIGAR (ver Store::reserve).
+enum ReserveResult : uint8_t { ReserveOk = 0, ReserveBusy = 1, ReserveAlreadySeen = 2 };
+
 class Store {
  public:
   Record records[CAPACITY]{};
@@ -320,6 +323,21 @@ class Store {
     records[slot] = r;
     refreshFault();
     return true;
+  }
+  // v5.35.1 (FW-DEDUP-LOCK-01): reserva de LIGAR num passo só, com a memória de comandos conferida AQUI,
+  // debaixo da mesma trava da gravação. Antes, quem chamava consultava o outbox e o livro em passos
+  // separados, cada um com a sua espera pela trava; se uma espera vencesse, "não consegui olhar" virava
+  // "nunca vi" e um command_id que só restava no livro podia ganhar vaga nova (LIGAR executado 2 vezes).
+  // Agora: já está no outbox ou no livro = ReserveAlreadySeen, sem gravar nada.
+  ReserveResult reserve(const Record& r, uint64_t nowEpoch, Ledger* ledger, int* slotOut = nullptr) {
+    if (r.commandId[0] == '\0') return ReserveBusy;
+    if (find(r.commandId) >= 0) return ReserveAlreadySeen;
+    if (ledger != nullptr && ledger->contains(r.commandId)) return ReserveAlreadySeen;
+    const int slot = allocate(nowEpoch, ClassNormal, ledger);
+    if (slot < 0) return ReserveBusy;
+    if (!put(static_cast<unsigned>(slot), r)) return ReserveBusy;
+    if (slotOut != nullptr) *slotOut = slot;
+    return ReserveOk;
   }
   bool receipt(const char* eventId, const char* commandId) {
     for (unsigned i = 0; i < CAPACITY; ++i) {

@@ -3,14 +3,18 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/core/valve_controller.cpp
  * RESPONSÁVEL: James Rafael Ehlert Reinard
- * REVISÃO: 2026-11-14 UTC
+ * REVISÃO: 2026-12-17 UTC (v5.35.1: FW-VALVE-ORDER-01, FW-VALVE-PINCHK-01, FW-VALVE-GUARD-PURE-01)
  * PROPÓSITO: Implementação do controle físico da válvula solenoide e fail-safe GPIO.
+ * v5.35.1: (1) o estado e o prazo são publicados ANTES de energizar o pino; (2) a decisão da guarda
+ *   independente passou para core/valve_guard.h (pura, testada no PC) e ganhou a recusa de prazo
+ *   absurdo; (3) a guarda lê o pino de volta e reafirma o nível fechado se o estado diz "fechada".
  * ===================================================================================
  */
 #include "core/valve_controller.h"
 #include "config/board_pins.h"
 #include "config/app_config.h"
 #include "core/time_math.h"
+#include "core/valve_guard.h"
 #include "hal/rtc_time_service.h"
 #include "hal/sensor_drivers.h"
 #include "services/logger.h"
@@ -29,6 +33,8 @@ std::atomic<uint32_t> g_valveTaskHeartbeatMs{0};
 std::atomic<uint32_t> g_valveGuardCapDeadlineMs{0};
 std::atomic<uint8_t>  g_valveGuardTripReason{0};
 std::atomic<uint32_t> g_valveGuardTrips{0};
+std::atomic<uint32_t> g_valvePinFixes{0};       // v5.35.1 (FW-VALVE-PINCHK-01): pino reafirmado fechado pela guarda
+std::atomic<bool>     g_valvePinReadbackOk{false};  // v5.35.1: autoteste da leitura de volta do pino no boot
 std::atomic<uint32_t> g_valveLastClosedMs{0};  // v5.26.0 (Fase 4.0-E)
 std::atomic<uint32_t> g_activeStartEpoch{0};   // v5.33.0 (FW-OFF-STALE-01)
 static esp_timer_handle_t s_valveGuardTimer = nullptr;
@@ -70,10 +76,13 @@ void valveSetOnForLocked(uint32_t durationS, const char* cmdId) {
   if (!wasOpen || g_valveContinuousOnStartMs == 0) {
     g_valveContinuousOnStartMs = now;
   }
-  // Teto contínuo publicado para a guarda ANTES de energizar o pino.
+  // Teto contínuo e estado (com o prazo) publicados para a guarda ANTES de energizar o pino.
+  // v5.35.1 (FW-VALVE-ORDER-01): antes o pino era energizado primeiro e o estado vinha depois; nesse
+  // intervalo a guarda independente via "fechada" e não vigiava. Agora, do primeiro instante com o relé
+  // ligado, o prazo já está valendo para a guarda.
   g_valveGuardCapDeadlineMs.store(g_valveContinuousOnStartMs + (MAX_VALVE_DURATION_S * 1000UL));
-  valvePinWrite(true);
   valveWriteStateAtomic(true, now + durationS * 1000UL);
+  valvePinWrite(true);
   g_valveLastDebugMs = now;
   if (cmdId && cmdId[0] != '\0') {
     safeCopy(g_activeCommandId, sizeof(g_activeCommandId), cmdId);
@@ -111,38 +120,60 @@ void valveApplyCommand(bool turnOn, int32_t durationS, const char* cmdId) {
 // Guarda independente (v5.25.0 (Fase 3B)) — roda na task do esp_timer, sem mutex e sem log.
 // Só age com a válvula ABERTA; nunca abre nada.
 // ---------------------------------------------------------------------------------
+static valveguard::PinWatch s_valveGuardPinWatch;
+
 static void valveGuardCallback(void* /*arg*/) {
-  bool open = false;
-  uint32_t offAt = 0;
-  valveReadStateAtomic(open, offAt);
-  if (!open) return;
-
+  valveguard::Input in;
+  valveReadStateAtomic(in.stateOpen, in.offAtMs);
   // Heartbeat lido ANTES do relógio para a subtração nunca ficar negativa.
-  uint32_t hb  = g_valveTaskHeartbeatMs.load();
-  uint32_t cap = g_valveGuardCapDeadlineMs.load();
-  uint32_t now = msNow();
+  in.heartbeatMs = g_valveTaskHeartbeatMs.load();
+  in.capMs = g_valveGuardCapDeadlineMs.load();
+  in.nowMs = msNow();
+  // v5.35.1 (FW-VALVE-PINCHK-01): nível REAL do pino (a saída do ESP32 também é entrada). Só vale se o
+  // autoteste do boot leu "fechado" com o pino fechado; senão a conferência fica desligada.
+  in.pinCheckEnabled = g_valvePinReadbackOk.load();
+  in.pinReadsOpen = in.pinCheckEnabled && (digitalRead(PIN_VALVE) == VALVE_LEVEL_OPEN);
 
-  uint8_t reason = 0;
-  if (offAt == 0 ||
-      timeReached(now, offAt + VALVE_GUARD_GRACE_MS) ||
-      (cap != 0 && timeReached(now, cap + VALVE_GUARD_GRACE_MS))) {
-    reason = VALVE_GUARD_TRIP_DEADLINE;
-  } else if (static_cast<uint32_t>(now - hb) > VALVE_GUARD_HEARTBEAT_STALE_MS) {
-    reason = VALVE_GUARD_TRIP_STALL;
+  valveguard::Limits lim;
+  lim.graceMs = VALVE_GUARD_GRACE_MS;
+  lim.staleMs = VALVE_GUARD_HEARTBEAT_STALE_MS;
+  lim.maxAheadMs = MAX_VALVE_DURATION_S * 1000UL;
+  lim.pinTicks = VALVE_GUARD_PIN_MISMATCH_TICKS;
+
+  const valveguard::Action act = valveguard::decide(in, s_valveGuardPinWatch, lim);
+  if (act == valveguard::None) return;
+
+  if (act == valveguard::FixPin) {
+    // Estado diz FECHADA e o pino está no nível de ABERTA há 2 voltas: reafirma o nível fechado.
+    // Não mexe em comando nem em ACK (nenhuma rega estava registrada); a tarefa da válvula só registra.
+    valvePinWrite(false);
+    g_valvePinFixes++;
+    return;
   }
-  if (reason == 0) return;
 
   valvePinWrite(false);
   valveWriteStateAtomic(false, 0);
   g_valveGuardCapDeadlineMs.store(0);
-  g_valveLastClosedMs.store(now ? now : 1);
+  g_valveLastClosedMs.store(in.nowMs ? in.nowMs : 1);
   g_valveGuardTrips++;
-  g_valveGuardTripReason.store(reason);  // a taskValveControl envia o ACK
+  g_valveGuardTripReason.store(static_cast<uint8_t>(act));  // a taskValveControl envia o ACK
 }
 
 void valveGuardInit() {
   if (s_valveGuardTimer != nullptr) return;
   g_valveTaskHeartbeatMs.store(msNow());
+  // v5.35.1 (FW-VALVE-PINCHK-01): autoteste da leitura de volta. Aqui o pino acabou de ser gravado no
+  // nível FECHADO (valvePinInitSafe); se a leitura não devolver esse nível, a conferência do pino fica
+  // desligada neste boot (nunca gera alarme falso nem fecha nada por engano).
+  {
+    const bool readsClosed = (digitalRead(PIN_VALVE) == VALVE_LEVEL_CLOSED);
+    g_valvePinReadbackOk.store(readsClosed);
+    if (readsClosed) {
+      LOGI("[VALVULA][GUARD] Leitura de volta do pino da valvula ok: conferencia estado x pino ativa.");
+    } else {
+      LOGW("[VALVULA][GUARD] Leitura de volta do pino nao devolveu o nivel fechado: conferencia estado x pino desligada neste boot.");
+    }
+  }
   esp_timer_create_args_t args{};
   args.callback = &valveGuardCallback;
   args.arg = nullptr;

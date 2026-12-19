@@ -41,6 +41,10 @@ extern std::atomic<uint32_t> g_valveTaskHeartbeatMs;
 extern std::atomic<uint32_t> g_valveGuardCapDeadlineMs;
 extern std::atomic<uint8_t>  g_valveGuardTripReason;
 extern std::atomic<uint32_t> g_valveGuardTrips;
+// v5.35.1 (FW-VALVE-PINCHK-01): vezes em que a guarda achou o pino no nível ABERTO com o estado FECHADO
+// e reafirmou o nível fechado; e o resultado do autoteste da leitura de volta do pino no boot.
+extern std::atomic<uint32_t> g_valvePinFixes;
+extern std::atomic<bool>     g_valvePinReadbackOk;
 // v5.26.0 (Fase 4.0-E): instante (msNow) do último FECHAMENTO real; 0 = ainda não fechou neste boot.
 extern std::atomic<uint32_t> g_valveLastClosedMs;
 // v5.33.0 (FW-OFF-STALE-01): epoch (NTP da estação) em que a rega ativa começou; 0 = desconhecido.

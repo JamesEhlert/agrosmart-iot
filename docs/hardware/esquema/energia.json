@@ -1,6 +1,6 @@
 {
   "versao": "1.7",
-  "estado": "projeto aprovado pelo titular (rev. 1.7, 15/12/2026: lista de compras só com o essencial): ainda não montado; os valores marcados 'ajustar' saem dos testes de bancada",
+  "estado": "projeto aprovado pelo titular (rev. 1.7, 16/12/2026: só peças essenciais, as que o titular comprou): ainda não montado; os valores marcados 'ajustar' saem dos testes de bancada",
   "placa": "ESP32 DOIT DevKit V1",
   "trilhos": {
     "V_TOMADA": {
@@ -45,7 +45,7 @@
     },
     "REDE_PRESENTE": {
       "gpio": 39,
-      "sinal": "meio do divisor R1/R2 (V_TOMADA × 0,59)",
+      "sinal": "meio do divisor R1/R2 (V_TOMADA × 0,595)",
       "firmware": "reservado"
     }
   },
@@ -90,13 +90,13 @@
       "comprar": true
     },
     "R1": {
-      "valor": "47 kΩ",
+      "valor": "100 kΩ",
       "funcao": "divisor de rede presente (de V_TOMADA ao GPIO39)",
       "comprar": true
     },
     "R2": {
-      "valor": "68 kΩ",
-      "funcao": "divisor de rede presente (do GPIO39 ao GND)",
+      "valor": "100k + 47k",
+      "funcao": "divisor de rede presente (do GPIO39 ao GND): dois em série = 147 kΩ",
       "comprar": true
     },
     "R3": {
@@ -130,8 +130,9 @@
       "comprar": true
     },
     "C1": {
-      "valor": "22 µF / 25 V",
-      "funcao": "entre JD-VCC e GND_R: reserva para a bobina (1000 µF se sobrar)"
+      "valor": "1000 µF / 25 V",
+      "funcao": "entre JD-VCC e GND_R: a bobina não derruba a Fonte 2 (22 µF também serve)",
+      "comprar": true
     },
     "C2": {
       "valor": "100 nF cerâmico",
@@ -139,7 +140,7 @@
       "comprar": true
     },
     "C3": {
-      "valor": "1000 µF / 16 V",
+      "valor": "1000 µF / 25 V",
       "funcao": "entre V_SIS e GND, junto do pino 5V: troca sem reinício",
       "comprar": true
     },
@@ -168,8 +169,8 @@
       "funcao": "relé optoacoplado, ativo em LOW; canal 1 na fase, canal 2 no neutro"
     },
     "F1": {
-      "valor": "fusível 1 A retardado",
-      "funcao": "na fase que vai para a válvula",
+      "valor": "fusível 1 A",
+      "funcao": "na fase que vai para a válvula (rápido serve; retardado se queimar sem curto)",
       "comprar": true
     },
     "RV1": {

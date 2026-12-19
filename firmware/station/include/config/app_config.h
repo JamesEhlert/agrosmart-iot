@@ -7,6 +7,9 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-17 (v5.35.1, revisão de robustez):
+ * - Fallback FW_VERSION "5.35.1". VALVE_GUARD_PIN_MISMATCH_TICKS (FW-VALVE-PINCHK-01) e CRASH_STREAK_CLEAR_MS
+ *   3 -> 10 min, com static_assert da relação com o watchdog (FW-CRASH-WINDOW-01).
  * CHANGELOG 2026-12-16 (v5.35.0, FW-WDX-01: supervisor externo ESP32-C3):
  * - Fallback FW_VERSION "5.35.0". WDX_ENABLED (padrão 1: sinal de vida no D4 e leitura do C3 no D13),
  *   K_WDX_N (sys.wdx_n na NVS) e AGROSMART_BENCH_FAULTS (padrão 0; 1 só no build de bancada gravado pela USB
@@ -140,7 +143,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.35.0"
+  #define FW_VERSION "5.35.1"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -253,6 +256,9 @@ static constexpr uint32_t VALVE_GUARD_GRACE_MS           = 5000UL; // Tolerânci
 static constexpr uint32_t VALVE_GUARD_HEARTBEAT_STALE_MS = 3000UL; // Task da válvula sem heartbeat por 3s = travada
 static constexpr uint8_t  VALVE_GUARD_TRIP_DEADLINE      = 1;
 static constexpr uint8_t  VALVE_GUARD_TRIP_STALL         = 2;
+// v5.35.1 (FW-VALVE-PINCHK-01): voltas seguidas da guarda (500 ms cada) com o estado FECHADO e o pino lido
+// no nível ABERTO antes de a guarda reafirmar o nível fechado. 2 voltas = nunca age numa troca em andamento.
+static constexpr uint8_t  VALVE_GUARD_PIN_MISMATCH_TICKS = 2;
 
 // Modo seguro de energia (brownout em série costuma indicar fonte fraca ou queda ao energizar o relé)
 static constexpr uint8_t  POWER_SAFE_MODE_BROWNOUT_THRESHOLD = 3;                 // 3 brownouts seguidos ativam o modo seguro
@@ -262,7 +268,11 @@ static constexpr uint32_t POWER_BROWNOUT_STREAK_CLEAR_MS     = 60UL * 60UL * 100
 // 3 min de uso -> modo seguro por 30 min: LIGAR recusado (remoto e botão), válvula fechada;
 // Wi-Fi, MQTT, telemetria e OTA continuam (diagnóstico e correção remota).
 static constexpr uint8_t  CRASH_LOOP_THRESHOLD        = 3;
-static constexpr uint32_t CRASH_STREAK_CLEAR_MS       = 3UL * 60UL * 1000UL;   // 3 min de uso zera a série
+// v5.35.1 (FW-CRASH-WINDOW-01): 3 min -> 10 min. O watchdog das tarefas leva 120 s para reiniciar uma
+// tarefa travada; com 3 min, qualquer travamento que começasse depois de 1 min de uso só reiniciava a
+// placa DEPOIS de a série ser zerada, e um laço de reinícios assim nunca ligava o modo seguro
+// (nem o modo de sobrevivência sem cartão). A relação com o watchdog é conferida no fim do arquivo.
+static constexpr uint32_t CRASH_STREAK_CLEAR_MS       = 10UL * 60UL * 1000UL;  // 10 min de uso zera a série
 static constexpr uint32_t CRASH_SAFE_MODE_DURATION_MS = 30UL * 60UL * 1000UL;  // 30 min
 
 // ===================================================================================
@@ -562,6 +572,10 @@ static constexpr uint32_t OTA_PROBATION_TICK_MS          = 60000UL; // confere o
 // WATCHDOG, POLLING DE SENSORES E DIMENSIONAMENTO DE FILAS FREERTOS
 // ===================================================================================
 static constexpr uint32_t WDT_TIMEOUT_SEC     = 120UL;
+// v5.35.1 (FW-CRASH-WINDOW-01): a série de reinícios anormais só pode ser zerada bem depois do tempo que
+// o watchdog leva para agir; senão um travamento "lento" escapa da contagem.
+static_assert(CRASH_STREAK_CLEAR_MS >= 4UL * WDT_TIMEOUT_SEC * 1000UL,
+              "CRASH_STREAK_CLEAR_MS precisa ser pelo menos 4x o watchdog das tarefas");
 static constexpr uint32_t SENSOR_WAKE_POLL_MS = 250UL;  // Verifica gatilho imediato a cada 250ms durante o sleep
 static constexpr uint32_t SENSOR_WDT_FEED_MS  = 5000UL; // Alimenta o Watchdog a cada 5s durante períodos longos (10m/30m)
 static constexpr size_t   SENSOR_QUEUE_LEN    = 20;

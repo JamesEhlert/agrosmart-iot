@@ -242,21 +242,25 @@ bool ackGet(const char* commandId, agroack::Record& result) {
   unlockSem(durableAckMutex); return slot >= 0;
 }
 
-bool ackReserveOn(const char* commandId, uint32_t duration, uint64_t expiresAt) {
+// v5.35.1 (FW-DEDUP-LOCK-01): a conferência "este command_id já foi visto?" (outbox e livro) é feita
+// debaixo da mesma trava da gravação da reserva. Trava ocupada = ReserveBusy (recusa); nunca "não vi".
+agroack::ReserveResult ackReserveOnChecked(const char* commandId, uint32_t duration, uint64_t expiresAt) {
   agroack::Record r{};
   ackCapture(r, commandId, "active", "on", duration, nullptr, nullptr, nullptr);
   r.kind = agroack::Active; r.expiresAt = expiresAt;
-  if (!lockSem(durableAckMutex, 100)) return false;
-  int slot = g_durableAcks.find(commandId);
-  bool ok = false;
-  if (slot < 0) {
-    slot = g_durableAcks.allocate(ackNowEpoch(), agroack::ClassNormal, &g_ackLedger);
-    if (slot >= 0) { ok = g_durableAcks.put(slot, r); if (ok) ackResetSendState(slot); }
-  }
+  if (!lockSem(durableAckMutex, 100)) return agroack::ReserveBusy;
+  int slot = -1;
+  const agroack::ReserveResult res = g_durableAcks.reserve(r, ackNowEpoch(), &g_ackLedger, &slot);
+  if (res == agroack::ReserveOk) ackResetSendState(slot);
   unsigned freeNow = g_durableAcks.freeSlots();
   unlockSem(durableAckMutex);
-  LOGI("[ACK][RESERVE] cmd=%s durable=%d free=%u", commandId, int(ok), freeNow);
-  return ok;
+  LOGI("[ACK][RESERVE] cmd=%s durable=%d seen=%d free=%u", commandId, int(res == agroack::ReserveOk),
+       int(res == agroack::ReserveAlreadySeen), freeNow);
+  return res;
+}
+
+bool ackReserveOn(const char* commandId, uint32_t duration, uint64_t expiresAt) {
+  return ackReserveOnChecked(commandId, duration, expiresAt) == agroack::ReserveOk;
 }
 
 bool ackTombstoneCancelledOn(const char* cancelCommandId, const char* byOffCommandId, uint64_t expiresAt) {

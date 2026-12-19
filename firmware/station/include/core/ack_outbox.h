@@ -69,6 +69,8 @@ void ackCapture(agroack::Record& r, const char* commandId, const char* status, c
                 int32_t duration, const char* reason, const char* error, const char* interrupted);
 bool ackGet(const char* commandId, agroack::Record& result);
 bool ackReserveOn(const char* commandId, uint32_t duration, uint64_t expiresAt);
+// v5.35.1 (FW-DEDUP-LOCK-01): igual, mas diz POR QUE não reservou (já visto x sem vaga/trava ocupada).
+agroack::ReserveResult ackReserveOnChecked(const char* commandId, uint32_t duration, uint64_t expiresAt);
 bool ackTombstoneCancelledOn(const char* cancelCommandId, const char* byOffCommandId, uint64_t expiresAt);
 bool ackPromoteTombstoneToTerminal(const char* commandId, int32_t duration);
 bool ackSaveTerminal(const char* commandId, const char* status, const char* action,

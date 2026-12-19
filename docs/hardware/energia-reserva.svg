@@ -47,10 +47,11 @@
 <circle cx="340" cy="600" r="4" fill="#37474f"/>
 <polyline points="440,150 440,230" fill="none" stroke="#c62828" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="433" y="230" width="14" height="70" fill="#ffffff" stroke="#1f2933" stroke-width="1.8"/>
-<text x="453" y="269" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">R1 47 kΩ</text>
+<text x="453" y="269" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">R1 100 kΩ</text>
 <polyline points="440,300 440,450" fill="none" stroke="#00838f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="433" y="450" width="14" height="70" fill="#ffffff" stroke="#1f2933" stroke-width="1.8"/>
-<text x="453" y="489" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">R2 68 kΩ</text>
+<text x="453" y="481" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">R2 100k</text>
+<text x="453" y="496" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">+ 47k</text>
 <polyline points="440,520 440,600" fill="none" stroke="#37474f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="440,380 540,380" fill="none" stroke="#00838f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="510,380 510,541" fill="none" stroke="#00838f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
@@ -229,7 +230,7 @@
 <polyline points="290,830 370,830" fill="none" stroke="#ad1457" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="370" y="822" width="70" height="16" rx="8" fill="#ffffff" stroke="#ad1457" stroke-width="1.8"/>
 <line x1="376" y1="830" x2="434" y2="830" stroke="#ad1457" stroke-width="1.4"/>
-<text x="405" y="815" font-size="11" font-weight="400" fill="#1f2933" text-anchor="middle">F1 1 A retardado</text>
+<text x="405" y="815" font-size="11" font-weight="400" fill="#1f2933" text-anchor="middle">F1 1 A</text>
 <polyline points="440,830 720,830" fill="none" stroke="#ad1457" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="580" y="822" font-size="10.5" font-weight="400" fill="#ad1457" text-anchor="middle">fase</text>
 <polyline points="290,880 310,880 310,922" fill="none" stroke="#ad1457" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
@@ -284,7 +285,7 @@
 <circle cx="830" cy="746" r="4" fill="#6d4c41"/>
 <circle cx="890" cy="746" r="4" fill="#ef6c00"/>
 <circle cx="945" cy="746" r="4" fill="#00838f"/>
-<text x="858" y="690" font-size="11" font-weight="400" fill="#1f2933" text-anchor="middle">C1 22 µF + C2 100 nF entre JD-VCC e GND_R  ·  R5 10 kΩ entre VCC e IN1</text>
+<text x="858" y="690" font-size="11" font-weight="400" fill="#1f2933" text-anchor="middle">C1 1000 µF + C2 100 nF entre JD-VCC e GND_R  ·  R5 10 kΩ entre VCC e IN1</text>
 <rect x="740" y="950" width="240" height="78" rx="8" fill="#f6f8fa" stroke="#8fa1b3" stroke-width="1.6"/>
 <text x="860.0" y="971" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Fonte 2 · só o relé</text>
 <text x="860.0" y="988" font-size="11.5" font-weight="400" fill="#52606d" text-anchor="middle">5 V · GND próprio (GND_R)</text>
@@ -325,12 +326,12 @@
 <text x="1248" y="892.0" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">segunda barreira contra curto no fio da bateria</text>
 <circle cx="1024" cy="904.5" r="3" fill="#1f2933"/>
 <text x="1034" y="908.5" font-size="11" font-weight="700" fill="#1f2933" text-anchor="start">R1</text>
-<text x="1082" y="908.5" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">47 kΩ</text>
+<text x="1082" y="908.5" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">100 kΩ</text>
 <text x="1248" y="908.5" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">divisor de rede presente (de V_TOMADA ao GPIO39)</text>
 <circle cx="1024" cy="921.0" r="3" fill="#1f2933"/>
 <text x="1034" y="925.0" font-size="11" font-weight="700" fill="#1f2933" text-anchor="start">R2</text>
-<text x="1082" y="925.0" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">68 kΩ</text>
-<text x="1248" y="925.0" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">divisor de rede presente (do GPIO39 ao GND)</text>
+<text x="1082" y="925.0" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">100k + 47k</text>
+<text x="1248" y="925.0" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">divisor de rede presente (do GPIO39 ao GND): dois em série = 147 kΩ</text>
 <circle cx="1024" cy="937.5" r="3" fill="#1f2933"/>
 <text x="1034" y="941.5" font-size="11" font-weight="700" fill="#1f2933" text-anchor="start">R3</text>
 <text x="1082" y="941.5" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">100 kΩ</text>
@@ -355,16 +356,17 @@
 <text x="1034" y="1024.0" font-size="11" font-weight="700" fill="#1f2933" text-anchor="start">R8</text>
 <text x="1082" y="1024.0" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">100 kΩ</text>
 <text x="1248" y="1024.0" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">divisor da bateria do C3 (do GPIO0 do C3 ao GND)</text>
+<circle cx="1024" cy="1036.5" r="3" fill="#1f2933"/>
 <text x="1034" y="1040.5" font-size="11" font-weight="700" fill="#1f2933" text-anchor="start">C1</text>
-<text x="1082" y="1040.5" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">22 µF / 25 V</text>
-<text x="1248" y="1040.5" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">entre JD-VCC e GND_R: reserva para a bobina (1000 µF se sobrar)</text>
+<text x="1082" y="1040.5" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">1000 µF / 25 V</text>
+<text x="1248" y="1040.5" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">entre JD-VCC e GND_R: a bobina não derruba a Fonte 2 (22 µF também serve)</text>
 <circle cx="1024" cy="1053.0" r="3" fill="#1f2933"/>
 <text x="1034" y="1057.0" font-size="11" font-weight="700" fill="#1f2933" text-anchor="start">C2</text>
 <text x="1082" y="1057.0" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">100 nF cerâmico</text>
 <text x="1248" y="1057.0" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">em paralelo com C1 (ruído rápido)</text>
 <circle cx="1024" cy="1069.5" r="3" fill="#1f2933"/>
 <text x="1034" y="1073.5" font-size="11" font-weight="700" fill="#1f2933" text-anchor="start">C3</text>
-<text x="1082" y="1073.5" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">1000 µF / 16 V</text>
+<text x="1082" y="1073.5" font-size="11" font-weight="400" fill="#1f2933" text-anchor="start">1000 µF / 25 V</text>
 <text x="1248" y="1073.5" font-size="11" font-weight="400" fill="#52606d" text-anchor="start">entre V_SIS e GND, junto do pino 5V: troca sem reinício</text>
 <circle cx="1024" cy="1086.0" r="3" fill="#1f2933"/>
 <text x="1034" y="1090.0" font-size="11" font-weight="700" fill="#1f2933" text-anchor="start">C4</text>

@@ -76,7 +76,7 @@ namespace crashloop {
 // (brownout) tem a sua própria série (modo seguro de energia, v5.25.0). Reinício pedido pelo
 // próprio firmware (OTA, reinício controlado) e ligar na tomada não contam.
 inline uint8_t nextStreak(uint8_t streak, bool abnormalReset) {
-  if (!abnormalReset) return streak;  // só o tempo estável (3 min) zera a série
+  if (!abnormalReset) return streak;  // só o tempo estável (CRASH_STREAK_CLEAR_MS) zera a série
   return streak < 255U ? static_cast<uint8_t>(streak + 1U) : streak;
 }
 

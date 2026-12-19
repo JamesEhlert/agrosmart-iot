@@ -104,7 +104,8 @@ static void initBrownoutSafeMode(esp_reset_reason_t rr) {
   }
 }
 
-// v5.29.1 (FW-04): série de reinícios anormais (panic/watchdog) com menos de 3 min de uso.
+// v5.29.1 (FW-04): série de reinícios anormais (panic/watchdog) com menos de CRASH_STREAK_CLEAR_MS de uso
+// (3 min até a 5.35.0; 10 min desde a 5.35.1, FW-CRASH-WINDOW-01).
 uint8_t                  g_crashStreak = 0;
 std::atomic<uint32_t>    g_heapMinUptimeS{0};
 static volatile bool     s_crashSafeModeActive  = false;

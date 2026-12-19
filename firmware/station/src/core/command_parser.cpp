@@ -573,7 +573,17 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
         enqueueAck(cmdLocal, "failed", "on", duration, "clock_or_ttl_invalid", "valid_clock_and_ttl_required");
         return;
       }
-      if (!ackReserveOn(cmdLocal, clampValveDurationS(duration), static_cast<uint64_t>(expiresAt))) {
+      // v5.35.1 (FW-DEDUP-LOCK-01): as consultas lá em cima (outbox, cache, livro) desistem se a trava
+      // demorar e tratam isso como "nunca vi". A reserva confere de novo debaixo da trava: se o
+      // command_id já existe, nada é executado e NENHUM ACK novo é criado (o registro guardado é a verdade
+      // e é ele que o outbox reenvia; um "failed" aqui poderia cobrir uma rega em andamento).
+      const agroack::ReserveResult reserveRes =
+          ackReserveOnChecked(cmdLocal, clampValveDurationS(duration), static_cast<uint64_t>(expiresAt));
+      if (reserveRes == agroack::ReserveAlreadySeen) {
+        LOGW("[ACK][DEDUP_RESERVE] cmd=%s ja processado (visto so na reserva: consulta anterior nao pegou a trava); nada sera executado", cmdLocal);
+        return;
+      }
+      if (reserveRes != agroack::ReserveOk) {
         // v5.26.0: separa "memória com defeito" de "vagas ocupadas aguardando recibo".
         const char* why = ackOutboxDegraded() ? "ack_storage_unavailable" : "ack_outbox_busy";
         enqueueAck(cmdLocal, "failed", "on", duration, why, "durable_reservation_failed");
