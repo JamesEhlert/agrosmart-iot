@@ -3,8 +3,8 @@
  * ARQUIVO: src/features/schedules/model/scheduleInsights.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-12-11T08:30:00Z (UTC)
- * VERSÃO: v5.78.0 (conflitos e totais em segundos: agendas de 10 s a 15 min); v5.38.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-17T20:00:00Z (UTC)
+ * VERSÃO: v5.84.0 (conflitos com intervalo mínimo, SCH-OVERLAP-01); v5.78.0 (conflitos e totais em segundos); v5.38.0
  * PROPÓSITO: Regras puras da tela de Agendamentos (F1.2): próxima execução no fuso da
  *            estação, conflitos (regas que se sobrepõem), minutos de rega por dia,
  *            filtros e ordenação. Sem Firebase aqui, para ser testável.
@@ -88,8 +88,10 @@ export function formatNextRunDay(run: NextRun, nowMs: number, tzOffsetHours: num
 /**
  * Regas ativas que se sobrepõem (início + duração) em algum dia, inclusive virando a
  * meia-noite e de domingo para segunda. Devolve, para cada agenda, as que conflitam com ela.
+ * v5.84.0 (SCH-OVERLAP-01): `gapS` = intervalo mínimo entre o fim de uma e o começo da outra
+ * (a tela usa `SCHEDULE_MIN_GAP_S` de `scheduleOverlap.ts`; 0 = só sobreposição de verdade).
  */
-export function findConflicts(list: ScheduleModel[]): Map<string, string[]> {
+export function findConflicts(list: ScheduleModel[], gapS = 0): Map<string, string[]> {
   type Win = { id: string; start: number; end: number };
   const wins: Win[] = [];
   for (const s of list) {
@@ -105,9 +107,10 @@ export function findConflicts(list: ScheduleModel[]): Map<string, string[]> {
     }
   }
   const weekS = MINUTES_PER_WEEK * 60;
+  const gap = Number.isFinite(gapS) && gapS > 0 ? gapS : 0;
   const overlaps = (a: Win, b: Win) => {
     for (const shift of [0, weekS, -weekS]) {
-      if (a.start < b.end + shift && b.start + shift < a.end) return true;
+      if (a.start < b.end + gap + shift && b.start + shift < a.end + gap) return true;
     }
     return false;
   };

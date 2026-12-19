@@ -527,3 +527,130 @@ test('UX-33: a página Sobre avisa que os infográficos são clicáveis e mostra
   expect(pageErrors).toEqual([]);
   expect(st.external, 'nenhum pedido pode sair para um endereço real').toEqual([]);
 });
+
+// ---------------------------------------------------------------------------------------------
+// web 5.84.0 — SCH-OVERLAP-01: agendas não podem se sobrepor nem ficar "coladas" (pedido do
+// titular, 17/12/2026). Exemplo do armazenamento: "Rega da manhã" às 06:30, todos os dias, 10 min
+// → o próximo horário livre é 06:45 (06:30 + 10 min + 5 min de intervalo).
+// ---------------------------------------------------------------------------------------------
+
+type Write = { op: string; path: string; data?: Record<string, unknown> };
+async function scheduleWrites(page: Page): Promise<Write[]> {
+  const all = await page.evaluate(() => (window as unknown as { __E2E__: { writes?: Write[] } }).__E2E__.writes ?? []);
+  return all.filter((w) => w.path.includes('/schedules/'));
+}
+
+async function setFormTime(page: Page, hh: string, mm: string) {
+  await page.getByTestId('time-h').fill(hh);
+  await page.getByTestId('time-m').fill(mm);
+  await page.getByTestId('time-m').press('Enter');
+}
+
+test('SCH-OVERLAP-01: titular vê o conflito ao vivo, não salva em cima e usa o horário livre sugerido', async ({ page, context }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  const st = await setup(context, 'owner');
+  await page.goto('/schedules');
+  await skipTour(page);
+  await expect(page.getByRole('heading', { name: 'Rega da manhã' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Novo agendamento' }).first().click();
+  await page.locator('#schedule-label-input').fill('Rega extra');
+  await setFormTime(page, '06', '35');
+
+  // conflito aparece antes de salvar, com o nome da outra agenda e os dias marcados
+  const clash = page.getByTestId('schedule-clash');
+  await expect(clash).toBeVisible();
+  await expect(clash).toContainText('“Rega da manhã” às 06:30');
+  await expect(page.locator('button[data-clash="true"]')).toHaveCount(7);
+
+  // salvar ativa em conflito: recusado, nada gravado
+  await page.getByRole('button', { name: 'Criar agendamento' }).click();
+  await expect(page.getByRole('alert')).toContainText('Não dá para salvar ativa');
+  expect(await scheduleWrites(page)).toEqual([]);
+
+  // "Usar 06:45" resolve
+  await page.getByTestId('schedule-use-free-time').click();
+  await expect(clash).toHaveCount(0);
+  await expect(page.getByTestId('time-m')).toHaveValue('45');
+  await expect(page.locator('button[data-clash="true"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Criar agendamento' }).click();
+  await expect(page.getByRole('heading', { name: 'Rega extra' })).toBeVisible();
+  const writes = await scheduleWrites(page);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ op: 'add', data: { label: 'Rega extra', time: '06:45', enabled: true } });
+  // depois de salvar, nenhuma faixa de conflito
+  await expect(page.getByText(/rotina\(s\) ativas em conflito/)).toHaveCount(0);
+
+  expect(st.commands, 'agenda não manda comando para a estação').toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('SCH-OVERLAP-01: "Duplicar" abre a cópia já no próximo horário livre', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  await page.goto('/schedules');
+  await skipTour(page);
+  await page.getByRole('button', { name: 'Duplicar agendamento Rega da manhã' }).click();
+  await expect(page.locator('#schedule-label-input')).toHaveValue('Rega da manhã (cópia)');
+  await expect(page.getByTestId('time-h')).toHaveValue('06');
+  await expect(page.getByTestId('time-m')).toHaveValue('45');
+  await expect(page.getByTestId('schedule-clash')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Criar agendamento' }).click();
+  await expect(page.getByRole('heading', { name: 'Rega da manhã (cópia)' })).toBeVisible();
+  expect((await scheduleWrites(page))[0]).toMatchObject({ op: 'add', data: { time: '06:45' } });
+  expect(st.external).toEqual([]);
+});
+
+test('SCH-OVERLAP-01: agenda pausada em conflito não ativa pelo card; conflito antigo aparece com "Resolver"', async ({ page, context }) => {
+  const st = await setup(context, 'owner', (store) => {
+    store[`devices/${DEVICE}/schedules/a2`] = { label: 'Pausada colada', time: '06:42', days: [1], duration_minutes: 1, duration_s: 60, enabled: false };
+    store[`devices/${DEVICE}/schedules/a3`] = { label: 'Antiga sobreposta', time: '06:35', days: [3], duration_minutes: 1, duration_s: 60, enabled: true };
+  });
+  await page.goto('/schedules');
+  await skipTour(page);
+  // conflito que já existia (antes da 5.84.0): faixa + botão Resolver no card
+  await expect(page.getByText(/2 rotina\(s\) ativas em conflito/)).toBeVisible();
+  await expect(page.getByTestId('schedule-resolve')).toHaveCount(2);
+
+  // ativar a pausada: recusado com a frase do conflito, nada gravado
+  await page.getByLabel('Ativar Pausada colada').click({ force: true });
+  await expect(page.getByTestId('toast').getByText(/Não dá para ativar “Pausada colada”/)).toBeVisible();
+  expect(await scheduleWrites(page)).toEqual([]);
+
+  // "Resolver" abre a edição da antiga, que só salva ativa fora do conflito
+  await page.locator('#agenda-a3').getByTestId('schedule-resolve').click();
+  await expect(page.locator('#schedule-label-input')).toHaveValue('Antiga sobreposta');
+  await expect(page.getByTestId('schedule-clash')).toBeVisible();
+  await page.getByTestId('schedule-use-free-time').click();
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect(page.getByText(/rotina\(s\) ativas em conflito/)).toHaveCount(0);
+  const w = await scheduleWrites(page);
+  expect(w).toHaveLength(1);
+  expect(w[0]).toMatchObject({ op: 'update', path: `devices/${DEVICE}/schedules/a3`, data: { time: '06:45' } });
+  expect(st.external).toEqual([]);
+});
+
+test('SCH-OVERLAP-01: convidado não cruza com a agenda do administrador', async ({ page, context }) => {
+  const st = await setup(context, 'guest');
+  await page.goto('/schedules');
+  await skipTour(page);
+  await expect(page.getByRole('heading', { name: 'Rega da manhã' })).toBeVisible();
+  await page.getByRole('button', { name: 'Novo agendamento' }).first().click();
+  await page.locator('#schedule-label-input').fill('Teste do recrutador');
+  await setFormTime(page, '06', '40');
+  await expect(page.getByTestId('schedule-clash')).toContainText('(do administrador)');
+  await page.getByRole('button', { name: 'Criar agendamento' }).click();
+  await expect(page.getByRole('alert')).toContainText('Não dá para salvar ativa');
+  expect(await scheduleWrites(page)).toEqual([]);
+  // no horário sugerido, cria na vaga da sessão
+  await page.getByTestId('schedule-use-free-time').click();
+  await page.getByRole('button', { name: 'Criar agendamento' }).click();
+  await expect(page.getByRole('heading', { name: 'Teste do recrutador' })).toBeVisible();
+  const w = await scheduleWrites(page);
+  expect(w).toHaveLength(1);
+  expect(w[0]).toMatchObject({ op: 'set', path: `devices/${DEVICE}/schedules/demo-sessao-e2e-0`, data: { time: '06:45', created_by_demo: true } });
+  expect(st.commands).toEqual([]);
+  expect(st.external).toEqual([]);
+});

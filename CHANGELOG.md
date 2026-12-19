@@ -20,6 +20,25 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.84.0] — 2026-12-19
+
+### Added
+- **Schedules can no longer overlap.** Two active schedules of the same station must leave at least 5 minutes between
+  the end of one watering and the start of the next, on any day, across midnight and from Sunday to Monday. Before,
+  the app only warned; the scheduler already protected the valve by skipping the second watering, so the real risk was
+  a watering silently lost (including back-to-back ones such as 06:00 for 10 min and another at 06:10). Paused
+  schedules do not count and can still be saved; they can only be switched on without a clash. Guests are checked
+  against every active schedule of the station, so a test schedule can never knock out the owner's. See RN-027.
+- **The form shows the clash while you type:** clashing weekdays are marked, the other schedule is named, and a
+  "Use HH:MM" button picks the next free time. "Duplicate" opens the copy at a free time. Clashes saved before this
+  version are listed with a "Resolve" button. Create, edit, switch on and "Switch on all" re-read the schedules from the
+  database before writing.
+
+### Notes
+- Firestore rules cannot compare one schedule with the others (no queries or loops in rules); a new emulator test (R61)
+  documents this limit. Server-side validation of schedule writes is in the backlog.
+- Tests: 749 unit tests (36 new), 15 end-to-end scenarios (4 new), 61/61 rules tests.
+
 ## [fw 5.35.1] — 2026-12-18
 
 Robustness review of the station firmware: every change either closes the valve sooner or refuses a repeated

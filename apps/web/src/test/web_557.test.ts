@@ -12,6 +12,9 @@ vi.mock('firebase/firestore', async (orig) => {
   return {
     ...actual,
     doc: (_db: unknown, ...parts: string[]) => ({ path: parts.join('/') }),
+    // v5.84.0 (SCH-OVERLAP-01): "Ativar todas" relê as agendas antes (lista vazia = sem conflito)
+    collection: (_db: unknown, ...parts: string[]) => ({ path: parts.join('/') }),
+    getDocs: async () => ({ docs: [] }),
     writeBatch: () => ({
       update: (ref: { path: string }, data: unknown) => { fsMock.updates.push({ path: ref.path, data }); },
       commit: async () => { fsMock.commits += 1; if (fsMock.failCommit) throw fsMock.failCommit; },

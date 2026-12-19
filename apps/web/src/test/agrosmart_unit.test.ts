@@ -23,6 +23,9 @@ const firestoreMocks = vi.hoisted(() => ({
   getDoc: vi.fn(),
   deleteDoc: vi.fn(),
   runTransaction: vi.fn(),
+  // v5.84.0 (SCH-OVERLAP-01): criar/editar relê as agendas da estação antes de gravar (lista vazia = sem conflito)
+  collection: vi.fn((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
+  getDocs: vi.fn(async () => ({ docs: [] as unknown[] })),
 }));
 
 const authMocks = vi.hoisted(() => ({
@@ -37,6 +40,8 @@ vi.mock('firebase/firestore', async (importOriginal) => {
     getDoc: (...args: unknown[]) => firestoreMocks.getDoc(...args),
     deleteDoc: (...args: unknown[]) => firestoreMocks.deleteDoc(...args),
     runTransaction: (...args: unknown[]) => firestoreMocks.runTransaction(...args),
+    collection: (...args: unknown[]) => firestoreMocks.collection(...(args as [unknown, ...string[]])),
+    getDocs: (...args: unknown[]) => firestoreMocks.getDocs(...(args as [])),
   };
 });
 

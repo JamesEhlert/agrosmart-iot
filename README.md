@@ -105,7 +105,7 @@ flowchart LR
 | Access control | Device ownership checked on the server for every route (no IDOR); per-user and per-station rate limits; 60 Firestore rules tests in the emulator; guest passes expire and can be revoked |
 | Device identity | One X.509 certificate per station, MQTT over mutual TLS, per-thing topics and policies |
 | Sensor health | Per-channel fault detection: humidity frozen while temperature moves, and the two independent thermometers (AHT20 vs BMP280) drifting apart |
-| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 713 unit tests (web 5.83.0) plus end-to-end tests in a real browser |
+| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 749 unit tests (web 5.84.0) plus end-to-end tests in a real browser |
 
 ## Measured results
 | Metric | Value |
@@ -136,7 +136,7 @@ its own:
 | Firmware logic | g++ (C++17), Python 3, git | see below | 7 host test suites (fakes for Arduino, FreeRTOS, I²C and SD), prototype, build-flag and link checks |
 | Firmware build | [PlatformIO Core](https://platformio.org/install/cli) | `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run` | Full ESP32 image with placeholder secrets |
 | Cloud functions | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install --require-hashes -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas with fake Firestore, IoT and DynamoDB clients |
-| Firestore rules | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 60 rules tests on the local emulator (demo project) |
+| Firestore rules | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 61 rules tests on the local emulator (demo project) |
 
 Firmware logic tests (they only need the ArduinoJson headers, pinned to the same version as the firmware):
 ```bash

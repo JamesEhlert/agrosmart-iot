@@ -3,14 +3,21 @@
  * ARQUIVO: src/features/schedules/api/scheduleRepository.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1C — Decisao Demo So Por Claim)
- * DATA DE ATUALIZAÇÃO: 2026-11-22T18:50:00Z (UTC)
- * VERSÃO: v5.57.0 (pausar/ativar todas num lote único); v5.31.0 (Decisao Demo Exclusiva por Claim is_demo + 5 Vagas Transacionais)
+ * DATA DE ATUALIZAÇÃO: 2026-12-17T20:00:00Z (UTC)
+ * VERSÃO: v5.84.0 (agendas sem sobreposição, SCH-OVERLAP-01); v5.57.0 (pausar/ativar todas num lote único); v5.31.0 (Decisao Demo Exclusiva por Claim is_demo + 5 Vagas Transacionais)
  * PROPÓSITO: Repositório CRUD em tempo real para a subcoleção `devices/{deviceId}/schedules`
  *            no Cloud Firestore, compatível com `firestore.rules` v5.30.0+:
  *            - Titular: criação via `addDoc` (limite 100), duração até 15 min e CRUD total;
  *            - Demo: criação via `runTransaction` nas vagas `demo-<sid>-0..4`, duração
  *              até 5 min e edição/pausa/exclusão restritas às agendas da sessão atual.
  * CHANGELOG:
+ * - v5.84.0 (SCH-OVERLAP-01): criar, editar, ativar e "Ativar todas" RELEEM as agendas da estação
+ *   no Firestore (não confiam na lista da tela, que pode estar velha em outra aba) e recusam com
+ *   `ScheduleConflictError` quando a agenda ATIVA ficaria sobreposta ou a menos de 5 min de outra
+ *   ativa (regra pura em `model/scheduleOverlap.ts`). Agenda pausada salva mesmo com conflito.
+ *   As regras do Firestore não conseguem comparar agendas entre si (não consultam a coleção):
+ *   a proteção da válvula no servidor continua sendo o agendador (`valve_busy`), e a validação
+ *   no servidor das gravações está no backlog (SCH-OVERLAP-SRV-01).
  * - v5.38.0 (SCH-01): limite do titular 100 → 20 agendas (`OWNER_MAX_SCHEDULES`), contando só
  *   as agendas do titular (as de sessões Demo têm 5 vagas próprias nas regras). Reforço no
  *   servidor planejado na Scheduler_Logic (backlog SCH-01).
@@ -52,6 +59,13 @@ import {
   ScheduleFormInput,
   ScheduleModel,
 } from '../model/schedule.types';
+import {
+  ScheduleConflictError,
+  checkScheduleSave,
+  findBulkEnableClashes,
+  formatBulkClashMessage,
+  formatClashMessage,
+} from '../model/scheduleOverlap';
 
 /** Limite de agendamentos do titular por estação (v5.38.0: 20). */
 export const MAX_SCHEDULES_PER_DEVICE = OWNER_MAX_SCHEDULES;
@@ -92,6 +106,29 @@ function isOwnedByCurrentDemoSession(
       typeof data?.demo_session_id === 'string' &&
       data.demo_session_id === demoSid,
   );
+}
+
+/** v5.84.0: agendas da estação como estão AGORA no Firestore (titular e convidado podem ler a lista). */
+async function readStationSchedules(deviceId: string): Promise<ScheduleModel[]> {
+  const snap = await getDocs(collection(firestoreDb, 'devices', deviceId, 'schedules'));
+  return snap.docs.map((d) => parseScheduleFromFirestore(d.data() as Record<string, unknown>, d.id));
+}
+
+/**
+ * v5.84.0 (SCH-OVERLAP-01): recusa gravar uma agenda ATIVA que conflita com outra ativa. A
+ * candidata é montada do MESMO payload que vai para o Firestore (mesma leitura de dias e duração).
+ */
+function assertNoScheduleClash(
+  payload: Record<string, unknown>,
+  scheduleId: string,
+  current: readonly ScheduleModel[],
+  isDemo: boolean,
+): void {
+  const candidate = parseScheduleFromFirestore(payload, scheduleId);
+  const check = checkScheduleSave(candidate, current);
+  if (!check.ok) {
+    throw new ScheduleConflictError(formatClashMessage(check.clashes, isDemo), check.clashes, check.suggestion);
+  }
 }
 
 /**
@@ -144,6 +181,8 @@ export async function createDeviceSchedule(
       createdByDemo: true,
       demoSessionId: demoSid,
     });
+    // v5.84.0: o convidado conta contra TODAS as agendas ativas da estação (nunca derruba a do jardim)
+    assertNoScheduleClash(payload, '', await readStationSchedules(deviceId), true);
 
     const slotIds = buildDemoScheduleSlotIds(demoSid);
     const slotRefs = slotIds.map((slotId) =>
@@ -182,6 +221,12 @@ export async function createDeviceSchedule(
     createdByDemo: input.createdByDemo,
     demoSessionId: input.demoSessionId,
   });
+  assertNoScheduleClash(
+    payload,
+    '',
+    existing.docs.map((d) => parseScheduleFromFirestore(d.data() as Record<string, unknown>, d.id)),
+    false,
+  );
   const docRef = await addDoc(colRef, payload);
   return docRef.id;
 }
@@ -221,6 +266,7 @@ export async function updateDeviceSchedule(
       createdByDemo: true,
       demoSessionId: demoSid,
     });
+    assertNoScheduleClash(payload, scheduleId, await readStationSchedules(deviceId), true);
     await updateDoc(docRef, { ...payload, ...dropStaleSeconds(payload) });
     return;
   }
@@ -230,6 +276,7 @@ export async function updateDeviceSchedule(
     createdByDemo: false,
     demoSessionId: null,
   });
+  assertNoScheduleClash(payload, scheduleId, await readStationSchedules(deviceId), false);
   await updateDoc(docRef, {
     ...payload,
     ...dropStaleSeconds(payload),
@@ -266,11 +313,26 @@ export async function toggleDeviceScheduleEnabled(
         'Modo Usuário Teste: Apenas agendamentos criados nesta sessão atual podem ser ativados ou pausados.',
       );
     }
-    await updateDoc(docRef, { enabled: Boolean(enabled) });
-    return;
   }
 
+  // v5.84.0 (SCH-OVERLAP-01): pausar nunca cria conflito; ativar confere antes.
+  if (enabled) await assertCanEnable(deviceId, scheduleId, isDemo);
   await updateDoc(docRef, { enabled: Boolean(enabled) });
+}
+
+/** v5.84.0: ativar uma agenda pausada só se ela não conflitar com as ativas. */
+async function assertCanEnable(deviceId: string, scheduleId: string, isDemo: boolean): Promise<void> {
+  const current = await readStationSchedules(deviceId);
+  const sched = current.find((s) => s.id === scheduleId);
+  if (!sched) return; // não existe mais: a gravação falha sozinha ("not-found")
+  const check = checkScheduleSave({ ...sched, isEnabled: true }, current);
+  if (!check.ok) {
+    throw new ScheduleConflictError(
+      `Não dá para ativar “${sched.label}”. ${formatClashMessage(check.clashes, isDemo)}`,
+      check.clashes,
+      check.suggestion,
+    );
+  }
 }
 
 /** v5.57.0: limite de operações por lote do Firestore (500), com folga. */
@@ -292,6 +354,11 @@ export async function setDeviceSchedulesEnabled(
   if (ids.length === 0) return 0;
   if (ids.length > SCHEDULE_BATCH_MAX) {
     throw new Error(`Muitas rotinas de uma vez (${ids.length}); o limite é ${SCHEDULE_BATCH_MAX}.`);
+  }
+  if (enabled) {
+    // v5.84.0 (SCH-OVERLAP-01): tudo ou nada; se alguma ficaria em conflito, nenhuma é ativada.
+    const pairs = findBulkEnableClashes(await readStationSchedules(deviceId), ids);
+    if (pairs.length > 0) throw new ScheduleConflictError(formatBulkClashMessage(pairs), [], null, pairs);
   }
   const batch = writeBatch(firestoreDb);
   for (const id of ids) {

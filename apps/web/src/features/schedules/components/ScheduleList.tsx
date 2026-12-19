@@ -3,12 +3,16 @@
  * ARQUIVO: src/features/schedules/components/ScheduleList.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
- * DATA DE ATUALIZAÇÃO: 2026-11-24T20:30:00Z (UTC)
- * VERSÃO: v5.57.0 (pausar/ativar todas num lote único; âncora por agenda); v5.38.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-17T20:00:00Z (UTC)
+ * VERSÃO: v5.84.0 (agendas sem sobreposição, SCH-OVERLAP-01); v5.57.0 (pausar/ativar todas num lote único); v5.38.0
  * PROPÓSITO: Agendamentos semanais da estação em tempo real: resumo, filtros, ordem pela
  *            próxima execução, visão semanal, conflitos, duplicar e pausar/ativar todas,
  *            com as proteções da Demo compatíveis com `firestore.rules`.
  * CHANGELOG:
+ * - v5.84.0 (SCH-OVERLAP-01): conflito = sobreposição OU menos de 5 min entre o fim de uma rega e o
+ *   começo da outra (`SCHEDULE_MIN_GAP_S`). Ativar pelo card e "Ativar todas" são recusados com a
+ *   frase do conflito; o card em conflito ganha "Resolver" (abre a edição) e o formulário recebe a
+ *   lista para mostrar o conflito ao vivo e sugerir horário livre.
  * - v5.38.0 (F1.2 / SCH-01): resumo (ativas, próxima rega, minutos por semana, limite);
  *   filtros Todas/Ativas/Pausadas e busca; ordem "Próxima execução" ou "Horário"; visão
  *   Lista/Semana; aviso de regas sobrepostas; "Duplicar"; "Pausar todas"/"Ativar todas"
@@ -71,6 +75,7 @@ import {
   sortSchedules,
   stationClock,
 } from '../model/scheduleInsights';
+import { SCHEDULE_MIN_GAP_MIN, SCHEDULE_MIN_GAP_S, isScheduleConflictError } from '../model/scheduleOverlap';
 import { ScheduleFormModal } from './ScheduleFormModal';
 import { InfoTip } from '../../../shared/ui/InfoTip';
 import { Button, Dialog } from '../../../shared/ui';
@@ -157,7 +162,8 @@ export function ScheduleList({ device }: ScheduleListProps) {
     : `Limite de ${OWNER_MAX_SCHEDULES} agendamentos atingido. Exclua ou reaproveite uma rotina para criar outra.`;
 
   // ---------- Derivados ----------
-  const conflicts = useMemo(() => findConflicts(schedules), [schedules]);
+  // v5.84.0 (SCH-OVERLAP-01): com o intervalo mínimo (rega "colada" também perde a segunda)
+  const conflicts = useMemo(() => findConflicts(schedules, SCHEDULE_MIN_GAP_S), [schedules]);
   // v5.78.0: totais em segundos (agendas de 10 s a 15 min)
   const perDay = useMemo(() => secondsPerWeekday(schedules), [schedules]);
   const weeklySeconds = perDay.reduce((a, b) => a + b, 0);
@@ -217,6 +223,11 @@ export function ScheduleList({ device }: ScheduleListProps) {
     try {
       await toggleDeviceScheduleEnabled(device.id, sched.id, !sched.isEnabled);
     } catch (err: unknown) {
+      if (isScheduleConflictError(err)) {
+        // v5.84.0: o aviso aparece ao lado do clique (o topo da lista pode estar fora da tela)
+        toast({ tone: 'warning', title: 'Agenda em conflito', message: err.message });
+        return;
+      }
       setErrorMsg(userFacingError(err, 'Não foi possível alterar o status da rotina.'));
     }
   };
@@ -284,6 +295,10 @@ export function ScheduleList({ device }: ScheduleListProps) {
       const n = await setDeviceSchedulesEnabled(device.id, targets.map((s) => s.id), enabled);
       setNotice(`${n} rotina(s) ${enabled ? 'ativadas' : 'pausadas'}.`);
     } catch (err: unknown) {
+      if (isScheduleConflictError(err)) {
+        setErrorMsg(err.message);
+        return;
+      }
       const code = (err as { code?: string })?.code;
       setErrorMsg(
         code === 'permission-denied'
@@ -382,8 +397,22 @@ export function ScheduleList({ device }: ScheduleListProps) {
           <p className="flex items-start gap-1.5 text-xs font-semibold text-warning-strong bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
             <span>
-              Sobrepõe com {conflictWith.map(labelOf).join(', ')} em algum dia: a segunda rega pode começar com a válvula ainda aberta.{' '}
+              Conflita com {conflictWith.map(labelOf).join(', ')} em algum dia (sobreposta ou com menos de {SCHEDULE_MIN_GAP_MIN} min
+              entre uma e outra): o agendador pula a segunda rega.{' '}
               <InfoTip k="sobreposicao" align="right" />
+              {!isProtected && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={() => handleEditClick(sched)}
+                    className="underline font-bold hover:no-underline"
+                    data-testid="schedule-resolve"
+                  >
+                    Resolver
+                  </button>
+                </>
+              )}
             </span>
           </p>
         )}
@@ -481,7 +510,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
                       key={s.id}
                       type="button"
                       onClick={() => handleEditClick(s)}
-                      title={`${s.label} · ${s.time} · ${formatWateringTotal(scheduleDurationSeconds(s))}${s.isEnabled ? '' : ' · pausada'}${conflict ? ' · sobreposta' : ''}`}
+                      title={`${s.label} · ${s.time} · ${formatWateringTotal(scheduleDurationSeconds(s))}${s.isEnabled ? '' : ' · pausada'}${conflict ? ' · em conflito' : ''}`}
                       className={`w-full text-left rounded-lg px-2 py-1.5 border text-xs leading-tight transition hover:shadow-sm ${
                         !s.isEnabled
                           ? 'bg-slate-50 border-slate-200 text-ink-muted'
@@ -688,7 +717,8 @@ export function ScheduleList({ device }: ScheduleListProps) {
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2.5 text-xs font-semibold text-warning-strong">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>
-            {conflicts.size} rotina(s) ativas se sobrepõem em algum dia. Ajuste o horário ou a duração para uma rega não começar durante a outra.
+            {conflicts.size} rotina(s) ativas em conflito (sobrepostas ou com menos de {SCHEDULE_MIN_GAP_MIN} min entre uma e outra): o
+            agendador pula a segunda rega. Mude o horário, a duração ou os dias de uma delas, ou pause.
           </span>
         </div>
       )}
@@ -773,6 +803,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
         deviceId={device.id}
         scheduleToEdit={editingSchedule}
         prefill={prefillSchedule}
+        schedules={schedules}
         timezoneOffset={tz}
         onClose={() => setIsModalOpen(false)}
       />

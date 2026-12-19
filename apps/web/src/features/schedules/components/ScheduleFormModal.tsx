@@ -3,12 +3,17 @@
  * ARQUIVO: src/features/schedules/components/ScheduleFormModal.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Teto 5 min na Demo)
- * DATA DE ATUALIZAÇÃO: 2026-12-11T08:30:00Z (UTC)
- * VERSÃO: v5.78.0 (duração em segundos + relógio, SCH-DUR-S-01 / UX-18); v5.77.0; v5.30.0
+ * DATA DE ATUALIZAÇÃO: 2026-12-17T20:00:00Z (UTC)
+ * VERSÃO: v5.84.0 (agendas sem sobreposição, SCH-OVERLAP-01); v5.78.0 (duração em segundos + relógio); v5.30.0
  * PROPÓSITO: Modal unificado para Criação e Edição de rotinas de irrigação automática,
  *            respeitando o limite de 5 minutos para sessões Demo e 15 minutos para o
  *            Operador Titular.
  * CHANGELOG:
+ * - v5.84.0 (SCH-OVERLAP-01): recebe a lista de agendas da estação e mostra o conflito AO VIVO
+ *   (dias marcados em âmbar, inclusive os ainda não escolhidos; frase com o nome da outra agenda;
+ *   botão "Usar HH:MM" com o próximo horário livre). Agenda ATIVA em conflito não salva; PAUSADA
+ *   salva com o aviso. "Duplicar" já abre a cópia no próximo horário livre. O repositório confere de
+ *   novo com a lista relida do Firestore (`ScheduleConflictError`).
  * - v5.78.0: duração na mesma escala da rega manual (10–60 s de 1 em 1, depois de 30 em 30 s
  *   até 15 min; convidado até 5 min) com `ManualDurationPicker` e atalhos; grava `duration_s`.
  * - v5.30.0:
@@ -21,13 +26,14 @@
  * =====================================================================================
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ClockTimePicker } from './ClockTimePicker';
 import {
   Clock,
   Tag,
   Loader2,
   AlertCircle,
+  AlertTriangle,
   Check,
 } from 'lucide-react';
 import { useAuth } from '../../auth/hooks/useAuth';
@@ -36,6 +42,15 @@ import {
   updateDeviceSchedule,
 } from '../api/scheduleRepository';
 import { validateScheduleSecondsForCaller } from '../model/schedule.schema';
+import {
+  SCHEDULE_MIN_GAP_MIN,
+  clashesByDay,
+  findScheduleClashes,
+  formatClashMessage,
+  isScheduleConflictError,
+  suggestFreeTime,
+  type OverlapSchedule,
+} from '../model/scheduleOverlap';
 import {
   DEMO_MAX_SCHEDULE_DURATION_MIN,
   OWNER_MAX_SCHEDULE_DURATION_MIN,
@@ -61,8 +76,13 @@ interface ScheduleFormModalProps {
   prefill?: ScheduleModel | null;
   /** v5.50.0: fuso da estação (o agendador v5.28.0 dispara no horário local dela). */
   timezoneOffset?: number;
+  /** v5.84.0 (SCH-OVERLAP-01): agendas da estação, para mostrar conflitos ao vivo. */
+  schedules?: readonly ScheduleModel[];
   onClose: () => void;
 }
+
+const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
+const NO_SCHEDULES: readonly ScheduleModel[] = [];
 
 export function ScheduleFormModal({
   isOpen,
@@ -70,11 +90,15 @@ export function ScheduleFormModal({
   scheduleToEdit,
   prefill = null,
   timezoneOffset = -3,
+  schedules = NO_SCHEDULES,
   onClose,
 }: ScheduleFormModalProps) {
   const { isDemoUser } = useAuth();
   const confirm = useConfirm();
   const initialSnap = useRef('');
+  // v5.84.0: a lista muda em tempo real; o rascunho só é montado ao abrir (sem resetar o que a pessoa digitou)
+  const schedulesRef = useRef(schedules);
+  schedulesRef.current = schedules;
   const isEditing = Boolean(scheduleToEdit);
   const maxSeconds = maxManualSeconds(isDemoUser);
   const snap = (s: number) => snapManualSeconds(Math.min(maxSeconds, s), isDemoUser);
@@ -95,8 +119,14 @@ export function ScheduleFormModal({
       v = { label: scheduleToEdit.label, time: scheduleToEdit.time, days: [...scheduleToEdit.days],
         durationSeconds: snap(scheduleDurationSeconds(scheduleToEdit)), isEnabled: scheduleToEdit.isEnabled };
     } else if (prefill) {
-      v = { label: `${prefill.label} (cópia)`.slice(0, 80), time: prefill.time, days: [...prefill.days],
-        durationSeconds: snap(scheduleDurationSeconds(prefill)), isEnabled: true };
+      const copySeconds = snap(scheduleDurationSeconds(prefill));
+      // v5.84.0: a cópia no MESMO horário sempre conflitaria; abre no próximo horário livre
+      const free = suggestFreeTime(
+        { time: prefill.time, days: [...prefill.days], durationMinutes: Math.ceil(copySeconds / 60), durationSeconds: copySeconds, isEnabled: true },
+        schedulesRef.current,
+      );
+      v = { label: `${prefill.label} (cópia)`.slice(0, 80), time: free ?? prefill.time, days: [...prefill.days],
+        durationSeconds: copySeconds, isEnabled: true };
     } else {
       v = { label: '', time: '08:00', days: [1, 2, 3, 4, 5], durationSeconds: snap(300), isEnabled: true };
     }
@@ -124,6 +154,26 @@ export function ScheduleFormModal({
     onClose();
   };
 
+  // v5.84.0 (SCH-OVERLAP-01): conflito ao vivo (a agenda em edição não conflita com ela mesma)
+  const editId = scheduleToEdit?.id ?? '';
+  const draft: OverlapSchedule = {
+    id: editId,
+    time,
+    days: selectedDays,
+    durationMinutes: Math.max(1, Math.ceil(durationSeconds / 60)),
+    durationSeconds,
+    isEnabled: true,
+  };
+  const draftKey = `${editId}|${time}|${[...selectedDays].sort().join(',')}|${durationSeconds}`;
+  const liveClashes = useMemo(() => findScheduleClashes(draft, schedules), [draftKey, schedules]); // eslint-disable-line react-hooks/exhaustive-deps
+  // todos os dias, para marcar também os que ainda não foram escolhidos
+  const clashDayMap = useMemo(() => clashesByDay(findScheduleClashes({ ...draft, days: ALL_DAYS }, schedules)), [draftKey, schedules]); // eslint-disable-line react-hooks/exhaustive-deps
+  const freeTime = useMemo(
+    () => (liveClashes.length > 0 ? suggestFreeTime(draft, schedules) : null),
+    [liveClashes, draftKey, schedules], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const blockedByClash = isEnabled && liveClashes.length > 0;
+
   if (!isOpen) return null;
 
   const toggleDay = (day: number) => {
@@ -146,6 +196,13 @@ export function ScheduleFormModal({
     }
     if (selectedDays.length === 0) {
       setErrorMsg('Selecione pelo menos um dia da semana.');
+      return;
+    }
+
+    if (blockedByClash) {
+      setErrorMsg(
+        `Não dá para salvar ativa: ${formatClashMessage(liveClashes, isDemoUser)}${freeTime ? ` Próximo horário livre: ${freeTime}.` : ''}`,
+      );
       return;
     }
 
@@ -175,6 +232,11 @@ export function ScheduleFormModal({
       }
       onClose();
     } catch (err: unknown) {
+      if (isScheduleConflictError(err)) {
+        // a lista da tela estava velha (outra aba ou outra pessoa salvou antes): frase do conflito real
+        setErrorMsg(`${err.message}${err.suggestion ? ` Próximo horário livre: ${err.suggestion}.` : ''}`);
+        return;
+      }
       const zodIssues = (err as { issues?: Array<{ message: string }> })?.issues;
       if (Array.isArray(zodIssues) && zodIssues.length > 0) {
         setErrorMsg(zodIssues[0].message);
@@ -268,20 +330,33 @@ export function ScheduleFormModal({
             <div className="grid grid-cols-7 gap-1.5">
               {WEEKDAYS_LIST.map((w) => {
                 const active = selectedDays.includes(w.day);
+                // v5.84.0: dia em que este horário e esta duração bateriam em outra agenda ativa
+                const clashWith = clashDayMap.get(w.day);
+                const clashText = clashWith ? `${w.full}: conflita com ${clashWith.join(', ')}` : w.full;
                 return (
                   <button
                     key={w.day}
                     type="button"
                     aria-pressed={active}
+                    title={clashText}
+                    aria-label={clashWith ? `${w.short} (conflito)` : w.short}
+                    data-clash={clashWith ? 'true' : undefined}
                     onClick={() => toggleDay(w.day)}
-                    className={`py-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-0.5 ${
+                    className={`relative py-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center gap-0.5 ${
                       active
-                        ? 'bg-brand border-brand text-white shadow-xs'
-                        : 'bg-surface border-line text-ink-muted hover:text-ink'
+                        ? clashWith
+                          ? 'bg-amber-500 border-amber-600 text-white shadow-xs'
+                          : 'bg-brand border-brand text-white shadow-xs'
+                        : clashWith
+                          ? 'bg-surface border-amber-300 text-warning-strong hover:text-ink'
+                          : 'bg-surface border-line text-ink-muted hover:text-ink'
                     }`}
                   >
                     <span>{w.short}</span>
-                    {active && <Check className="w-3 h-3" />}
+                    {active && (clashWith ? <AlertTriangle className="w-3 h-3" aria-hidden="true" /> : <Check className="w-3 h-3" />)}
+                    {!active && clashWith && (
+                      <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+                    )}
                   </button>
                 );
               })}
@@ -318,6 +393,38 @@ export function ScheduleFormModal({
               </button>
             </div>
           </div>
+
+          {/* v5.84.0 (SCH-OVERLAP-01): conflito ao vivo + próximo horário livre */}
+          {liveClashes.length > 0 && (
+            <div
+              role="status"
+              data-testid="schedule-clash"
+              className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-warning-strong space-y-2"
+            >
+              <p className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-px" aria-hidden="true" />
+                <span>{formatClashMessage(liveClashes, isDemoUser)}</span>
+              </p>
+              <p className="text-[11px] font-medium text-ink-muted">
+                {isEnabled
+                  ? `Para salvar ativa, mude o horário, a duração ou os dias (intervalo mínimo de ${SCHEDULE_MIN_GAP_MIN} min).`
+                  : 'Pausada pode salvar assim; para ativar depois, o conflito precisa ser resolvido.'}
+              </p>
+              {freeTime && freeTime !== time ? (
+                <button
+                  type="button"
+                  onClick={() => setTime(freeTime)}
+                  disabled={isSaving}
+                  data-testid="schedule-use-free-time"
+                  className="px-3 py-1.5 rounded-lg bg-surface border border-amber-300 text-xs font-bold text-ink hover:border-brand"
+                >
+                  Usar {freeTime}
+                </button>
+              ) : (
+                !freeTime && <p className="text-[11px] font-medium">Não há horário livre nesses dias com essa duração.</p>
+              )}
+            </div>
+          )}
 
           {/* 4. Duração da rega — v5.78.0: mesma escala da rega manual (10 s a 15 min; convidado até 5 min) */}
           <div className="p-4 rounded-xl bg-sunken/50 border border-line space-y-3" data-testid="schedule-duration">

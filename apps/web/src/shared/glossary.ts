@@ -35,7 +35,7 @@ export const GLOSSARY = {
   protecoes: { term: 'Proteções da estação', text: 'Travas da própria placa: tempo máximo de rega, limite de comandos seguidos e modo seguro após falhas.' },
   iaClimatica: { term: 'Previsão de chuva', text: 'Antes de cada rega agendada, a nuvem consulta a previsão e pula a rega se houver chuva provável.' },
   proximaRega: { term: 'Próxima rega', text: 'A próxima agenda ativa, no horário da estação. Chuva ou solo úmido ainda podem fazer a rega ser pulada.' },
-  sobreposicao: { term: 'Sobreposição', text: 'Duas regas cujo horário e duração se cruzam no mesmo dia: a segunda começaria com a válvula já aberta.' },
+  sobreposicao: { term: 'Conflito de agendas', text: 'Duas regas ativas que se cruzam no mesmo dia, ou com menos de 5 min entre o fim de uma e o começo da outra. A válvula é uma só: o agendador pula a segunda. Por isso o site não deixa salvar ativa uma agenda em conflito.' },
   limiteAgendas: { term: 'Limite de agendas', text: 'Até 20 rotinas por estação para o titular e 5 por sessão de convidado, para manter o sistema simples e seguro.' },
   alertaSeguranca: { term: 'Alerta de segurança', text: 'Ação que chegou à estação sem ter sido registrada pelo servidor (possível tentativa de invasão). Fica protegido por 30 dias.' },
   cartaoMemoria: { term: 'Cartão de memória', text: 'Cartão microSD da estação. Guarda a fila de leituras quando a internet cai e um histórico de 180 dias, que se limpa sozinho para nunca encher.' },

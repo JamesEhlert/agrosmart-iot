@@ -87,7 +87,7 @@ as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud ac
   production.
 - Data is fictitious (`apps/web/e2e/fixtures.ts`): example station, example coordinates, example names.
 
-What it proves (11 scenarios; 10 run on both screen sizes and 1 only on desktop = 21 runs):
+What it proves (15 scenarios; 14 run on both screen sizes and 1 only on desktop = 29 runs):
 
 | Scenario | What must happen |
 |---|---|
@@ -102,6 +102,10 @@ What it proves (11 scenarios; 10 run on both screen sizes and 1 only on desktop 
 | Notification panel | Mark all as read, dismiss one, clear all, survive a reload, bring back, and a click lands on the event in the audit log; no command is ever sent |
 | Side menu (desktop only) | Folds to 72 px, the page gains the width, the choice survives a reload and a page change, and the `[` key reopens it |
 | About page | The diagrams announce they are interactive, the tapped piece shows its detail card inside the viewport, and long lists open and close |
+| Overlapping schedules: owner | The clash shows while typing (days marked, the other schedule named); saving an active schedule on top of another writes nothing; "Use HH:MM" picks the next free time and saves |
+| Overlapping schedules: duplicate | The copy opens at the next free time, not on top of the original |
+| Overlapping schedules: old clashes | Clashes saved before 5.84.0 are listed with "Resolve"; a paused schedule cannot be switched on while it clashes |
+| Overlapping schedules: guest | The guest cannot place a schedule on top of the owner's; at the suggested time it is created in the session slot |
 
 How to run it:
 ```bash
@@ -150,6 +154,7 @@ flipped, a branch removed) and the suite must fail. Recent examples:
 |---|---|---|
 | Firmware 5.31.0: BMP280 driver, per-channel sensor faults, battery math | 17 | 17 |
 | Web 5.67.0: pressure tendency and rain-risk rules | 10 | 10 |
+| Web 5.84.0: overlapping schedules (5-minute gap, circular week, paused, self-edit) | 10 | 9 (+1 equivalent: whole-minute durations give the same answer with whole-minute start times) |
 | SendCommand 5.40.0: rate limiter | 8 | 8 |
 
 ## On the bench and in the cloud

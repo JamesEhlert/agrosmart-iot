@@ -1,7 +1,7 @@
 // =====================================================================================
 // ARQUIVO: tests/firestore.rules.test.mjs
 // PROJETO: AgroSmart Precision IoT V5 — testes das Security Rules do Firestore
-// DATA: 2026-11-23 (UTC) — Fase 3D | 2026-11-24: R40–R50 (exclusao de logs, regras v5.32.0) | 2026-12-11: R57–R60 (agenda em segundos, regras v5.36.0)
+// DATA: 2026-11-23 (UTC) — Fase 3D | 2026-11-24: R40–R50 (exclusao de logs, regras v5.32.0) | 2026-12-11: R57–R60 (agenda em segundos, regras v5.36.0) | 2026-12-17: R61 (limite conhecido das agendas sobrepostas, web 5.84.0)
 // COMO RODAR: firebase emulators:exec --only firestore "node --test tests/"
 //             (a variavel RULES_FILE escolhe o arquivo de regras; padrao: firestore.rules)
 // Nenhum dado real e usado: projeto "demo-agrosmart-rules", so no emulador local.
@@ -201,4 +201,19 @@ test('R60 [NOVO regras 5.36] agenda antiga so em minutos continua valida (criar 
   // editar uma agenda em segundos mudando so os minutos deixa o par incoerente: recusado
   await assertFails(updateDoc(doc(owner(), p('/schedules/owner-s30')), { duration_minutes: 3 }));
   await assertSucceeds(updateDoc(doc(owner(), p('/schedules/owner-s30')), { duration_s: 150, duration_minutes: 3 }));
+});
+
+// ---------- web 5.84.0 (SCH-OVERLAP-01): agendas sobrepostas ----------
+// LIMITE CONHECIDO (documentado de proposito): as regras validam cada agenda SOZINHA. Elas nao
+// conseguem comparar uma agenda com as outras da colecao (nao ha consulta nem laco nas regras;
+// so leitura de documentos pelo nome, ate 10/20 por gravacao). Quem impede o conflito e o site
+// (relendo a lista antes de gravar) e, na hora da rega, o agendador (pula a 2a com valve_busy).
+// Validacao no servidor das gravacoes: SCH-OVERLAP-SRV-01 (backlog). Se esse item mudar as regras,
+// este teste passa a falhar e deve virar assertFails.
+test('R61 [NOVO web 5.84] limite conhecido: regras aceitam duas agendas cruzadas; convidado nao pausa a do titular', async () => {
+  await assertSucceeds(setDoc(doc(owner(), p('/schedules/owner-ov1')), sched({ time: '06:00', days: [2], duration_s: 600, duration_minutes: 10 })));
+  await assertSucceeds(setDoc(doc(owner(), p('/schedules/owner-ov2')), sched({ time: '06:05', days: [2], duration_s: 60, duration_minutes: 1 })));
+  // o convidado nao consegue "resolver" o conflito mexendo na agenda do titular
+  await assertFails(updateDoc(doc(demo(), p('/schedules/owner-ov1')), { enabled: false }));
+  await assertFails(deleteDoc(doc(demo(), p('/schedules/owner-ov1'))));
 });
