@@ -8,6 +8,8 @@
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
+ * - v5.85.0: (WEB-WATER-01) card "Água" (consumo estimado, 7 dias, água não usada e a explicação da
+ *            vazão) abaixo do controle da válvula. Só leitura do `water_daily` e do histórico.
  * - v5.82.1: (WEB-STALE-FOCUS-01) a idade da leitura é medida até onde há prova (última resposta da
  *            API + uma rodada): voltar para a aba depois de minutos não mostra mais "Sem leituras
  *            recentes" com a estação no ar; a leitura é conferida na hora ao voltar.
@@ -42,6 +44,8 @@ import { StationHealthCard } from '../features/telemetry/components/StationHealt
 import { WeatherSummaryBanner } from '../features/weather/components/WeatherSummaryBanner';
 import { ValveControlCard } from '../features/irrigation/components/ValveControlCard';
 import { StationNowCard } from '../features/monitor/components/StationNowCard';
+import { WaterUsageCard } from '../features/water/components/WaterUsageCard';
+import { useAuth } from '../features/auth/hooks/useAuth';
 import {
   classifyTelemetryFreshness,
   formatWithDeviceTimezone,
@@ -61,6 +65,7 @@ export const TELEMETRY_REFRESH_AFTER_VALVE_MS = 3500;
 
 export function MonitorPage() {
   const { selectedDevice } = useSelectedDevice();
+  const { isDemoUser } = useAuth();
   const {
     data: telemetry,
     isLoading,
@@ -224,7 +229,8 @@ export function MonitorPage() {
       {/* 4. Seção Inferior em Duas Colunas no Desktop: Controle de Válvula + Saúde FreeRTOS */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* v5.54.0: âncora do atalho "Ir para o controle da válvula" (tour do convidado) */}
-        <div id="controle-irrigacao" className="lg:col-span-5 scroll-mt-40">
+        <div className="lg:col-span-5 space-y-6">
+        <div id="controle-irrigacao" className="scroll-mt-40">
           <ValveControlCard
             device={selectedDevice}
             telemetry={telemetry ?? null}
@@ -238,6 +244,11 @@ export function MonitorPage() {
               }, TELEMETRY_REFRESH_AFTER_VALVE_MS);
             }}
           />
+        </div>
+        {/* v5.85.0 (WEB-WATER-01): consumo de água estimado; âncora dos links futuros */}
+        <div id="agua" className="scroll-mt-40">
+          <WaterUsageCard key={selectedDevice.id} device={selectedDevice} isGuest={isDemoUser} />
+        </div>
         </div>
 
         {/* v5.57.0: âncora dos links do sininho (saúde da estação) */}

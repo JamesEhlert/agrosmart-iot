@@ -33,6 +33,7 @@ import {
 } from './device.types';
 import { isOtaStale, otaPhase, otaPhaseStep } from '../../firmware-update/model/otaLiveness';
 import { resolveDefaultManualSeconds } from '../../irrigation/model/manualDuration';
+import { parseWaterConfig } from '../../water/model/water';
 
 /**
  * Schema Zod para validar edições de configurações operacionais antes de salvar no Firestore.
@@ -394,6 +395,8 @@ export function parseDeviceFromFirestore(
     otaStatus,
     availableOta,
     hasUpdateAvailable,
+    // v5.85.0 (WEB-WATER-03): só leitura; inválida = sem calibração (mesma regra da AckToFirestore)
+    waterConfig: parseWaterConfig(root.water_config),
   };
 }
 

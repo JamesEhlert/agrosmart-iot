@@ -9,6 +9,8 @@
  * PROPÓSITO: Modal "Auditoria da Operação" exibindo todos os metadados técnicos de um
  *            evento do Firestore (`command_id`, `fw`, `part`, `heap`, `rssi` e motivo).
  * CHANGELOG:
+ * - v5.85.0 (WEB-WATER-01/03): bloco "Água" com os litros estimados, o tempo aberto, de onde veio o
+ *            tempo e a vazão usada (ou a água que a agenda pulada não usou).
  * - v5.25.0: [Auditoria 03] Suporte a fechamento por `Escape`, semântica ARIA de diálogo
  *            e exibição fiel quando `reason` ou `timestamp` não foram informados.
  * =====================================================================================
@@ -37,6 +39,7 @@ import {
   formatWithDeviceTimezone,
 } from '../../../shared/lib/formatters';
 import { InfoTip } from '../../../shared/ui/InfoTip';
+import { WaterAuditRows } from '../../water/components/WaterAuditRows';
 
 interface EventAuditModalProps {
   log: ActivityLogModel | null;
@@ -101,6 +104,9 @@ export function EventAuditModal({
           deviceId={deviceId}
           timezoneOffset={timezoneOffset}
         />
+
+        {/* v5.85.0 (WEB-WATER-01/03): litros estimados da rega e de onde vêm */}
+        <WaterAuditRows log={log} />
 
         <div className="space-y-3 text-xs">
           <div className="flex items-start gap-2.5">

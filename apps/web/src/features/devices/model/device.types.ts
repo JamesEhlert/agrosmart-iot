@@ -16,6 +16,8 @@
  * =====================================================================================
  */
 
+import type { WaterConfig } from '../../water/model/water';
+
 export type SensorCapability = 'air' | 'soil' | 'light' | 'rain' | 'uv';
 
 export const MAX_DEMO_FAILED_ATTEMPTS = 30;
@@ -138,4 +140,9 @@ export interface DeviceModel {
   otaStatus: DeviceOtaStatus;
   availableOta: DeviceAvailableOta;
   hasUpdateAvailable: boolean;
+  /**
+   * v5.85.0 (WEB-WATER-03): calibração da vazão em vigor (`water_config`, gravada só pelo script do
+   * titular). Só o documento do titular tem; na projeção do convidado (`demo_view`) é sempre null.
+   */
+  waterConfig?: WaterConfig | null;
 }

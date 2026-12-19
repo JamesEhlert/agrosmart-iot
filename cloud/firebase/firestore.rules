@@ -2,8 +2,16 @@
 // ARQUIVO: firestore.rules (Cloud Firestore Security Rules)
 // PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 // RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3D — Verificacao final de robustez)
-// ULTIMA ATUALIZACAO: 2026-12-11T08:15:00Z (UTC)
-// VERSAO: v5.36.0 (duracao da agenda em segundos: duration_s)
+// ULTIMA ATUALIZACAO: 2026-12-17T23:40:00Z (UTC)
+// VERSAO: v5.37.0 (leitura do total diario de agua: water_daily)
+// =====================================================================================
+// CHANGELOG v5.37.0 (web 5.85.0 — WEB-WATER-01 / RULES-WATER-01):
+// - WATER_DAILY (`devices/{id}/water_daily/{AAAA-MM-DD}`): titular e convidado com sessao ativa
+//   LEEM o total diario de agua (litros estimados, agua nao usada, contagens). Ninguem grava pelo
+//   cliente: so a AckToFirestore e o agendador (Admin SDK) (R62-R65).
+// - FLOW_CALIBRATIONS: continua negado para todos (as notas da calibracao sao so do titular, que ve
+//   o resumo em `devices/{id}.water_config`); bloco explicito para documentar a decisao (R66).
+// - `devices/{id}.water_config`: o titular continua sem poder gravar (so `settings` muda) (R67).
 // =====================================================================================
 // CHANGELOG v5.36.0 (web 5.78.0 — SCH-DUR-S-01):
 // - SCHEDULES: campo OPCIONAL `duration_s` (int 10..900), igual a rega manual. Quando vem,
@@ -377,6 +385,22 @@ service cloud.firestore {
           && resource.data.requested_by is map
           && resource.data.requested_by.get('user_id', '') == request.auth.uid;
         allow create, update, delete: if false;
+      }
+
+      // -------------------------
+      // WATER_DAILY (v5.37.0: total diario de agua; so a nuvem grava)
+      // -------------------------
+      match /water_daily/{dayId} {
+        allow read: if isOwnerOrActiveDemo(deviceId);
+        allow write: if false;
+      }
+
+      // -------------------------
+      // FLOW_CALIBRATIONS (v5.37.0: historico das calibracoes da vazao, com notas do titular;
+      // so o script do Cloud Shell, com a conta de servico, le e grava)
+      // -------------------------
+      match /flow_calibrations/{calId} {
+        allow read, write: if false;
       }
 
       // -------------------------

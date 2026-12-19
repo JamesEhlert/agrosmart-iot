@@ -20,6 +20,26 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.85.0 + rules 5.37.0] — 2026-12-19
+
+### Added
+- **Water use on screen.** A new "Water" card on the dashboard shows today, the last 7 days (bars) and the water saved
+  in 30 days by schedules skipped for rain or wet soil, plus the last watering. Every number is an **estimate**
+  (calibrated flow × time the valve stayed open, measured by the station) and carries "≈". "Where does this number
+  come from?" explains the flow (value, date, method, provisional or not, ±margin) and who asked for the water.
+  While the valve is still an LED on the bench, the card says so. The cloud has been computing these numbers since
+  ack 5.36.0 / sched 5.33.0.
+- **Audit log:** each watering shows its estimated litres; each skipped schedule shows the water it saved; the
+  operation detail has a "Water" block.
+
+### Security
+- Firestore rules 5.37.0: the daily water totals (`water_daily`) are **read-only** for the owner and for a guest with
+  an active pass; nobody writes them from the client. Flow calibrations (with the owner's notes) stay denied to every
+  client. Guests never read the station document, so they never see the calibration record. Tests R62–R67.
+
+### Notes
+- Tests: 766 unit tests (17 new), 17 end-to-end scenarios (2 new), 67/67 rules tests.
+
 ## [web 5.84.0] — 2026-12-19
 
 ### Added

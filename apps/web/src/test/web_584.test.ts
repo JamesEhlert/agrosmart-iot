@@ -427,6 +427,9 @@ describe('SCH-OVERLAP-01 telas', () => {
     const repo = src('features/schedules/api/scheduleRepository.ts');
     expect(repo).toContain('SCH-OVERLAP-SRV-01');
     const regras = readFirestoreRules();
-    expect(regras).toContain('// VERSAO: v5.36.0');
+    // web 5.85.0 (WEB-WATER-01) subiu as regras para v5.37.0 só para LER o `water_daily`; o bloco das
+    // agendas continua o mesmo da v5.36.0 (nenhuma comparação entre agendas).
+    expect(regras).toMatch(/\/\/ VERSAO: v5\.3[67]\.0/);
+    expect(regras).not.toMatch(/overlap|sobrepos/i);
   });
 });

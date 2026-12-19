@@ -87,7 +87,7 @@ as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud ac
   production.
 - Data is fictitious (`apps/web/e2e/fixtures.ts`): example station, example coordinates, example names.
 
-What it proves (15 scenarios; 14 run on both screen sizes and 1 only on desktop = 29 runs):
+What it proves (17 scenarios; 16 run on both screen sizes and 1 only on desktop = 33 runs):
 
 | Scenario | What must happen |
 |---|---|
@@ -106,6 +106,8 @@ What it proves (15 scenarios; 14 run on both screen sizes and 1 only on desktop 
 | Overlapping schedules: duplicate | The copy opens at the next free time, not on top of the original |
 | Overlapping schedules: old clashes | Clashes saved before 5.84.0 are listed with "Resolve"; a paused schedule cannot be switched on while it clashes |
 | Overlapping schedules: guest | The guest cannot place a schedule on top of the owner's; at the suggested time it is created in the session slot |
+| Water use: owner | The "Water" card shows today, 7 days and the water saved, the flow with its margin and the bench notice; the explanation opens; the audit log shows the litres of the watering; nothing is written |
+| Water use: guest | Same totals; the flow comes from the last watering in the log (the guest never reads the calibration); no command is sent |
 
 How to run it:
 ```bash

@@ -106,7 +106,7 @@ function runQuery(q: ColRef) {
   for (const c of q.constraints || []) {
     if (c.t === 'where') {
       docs = docs.filter((d) => {
-        const a = val(d.data()?.[c.f as string]) as number;
+        const a = (c.f === '__name__' ? d.id : val(d.data()?.[c.f as string])) as number;
         const b = val(c.v) as number;
         switch (c.op) {
           case '>=': return a >= b;
@@ -192,6 +192,8 @@ export function query(col: ColRef, ...cs: Constraint[]): ColRef {
   return { ...col, constraints: [...(col.constraints || []), ...cs] };
 }
 export const where = (f: string, op: string, v: unknown): Constraint => ({ t: 'where', f, op, v });
+/** web 5.85.0: filtro pelo ID do documento (o `water_daily` é consultado por intervalo de dias). */
+export const documentId = () => '__name__';
 export const orderBy = (f: string, dir = 'asc'): Constraint => ({ t: 'orderBy', f, dir });
 export const limit = (n: number): Constraint => ({ t: 'limit', n });
 export const startAfter = (d: { id: string }): Constraint => ({ t: 'startAfter', d });

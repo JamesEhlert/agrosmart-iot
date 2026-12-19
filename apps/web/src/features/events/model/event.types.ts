@@ -8,6 +8,9 @@
  * PROPÓSITO: Modelo e tradutores semânticos para a linha do tempo de auditoria
  *            (`devices/{deviceId}/history`).
  * CHANGELOG:
+ * - v5.85.0: (WEB-WATER-01) `water` = litros estimados da rega (bloco `water` da AckToFirestore 5.36.0+)
+ *            e `waterAvoided` = água que a agenda pulada não usou (`extra.water_avoided_l`, agendador
+ *            5.33.0+). Campos opcionais: registros antigos continuam iguais.
  * - v5.62.0: (WEB-51) motivo `station_unstable` (modo seguro por reinícios em série) traduzido
  *            e tratado como alerta.
  * - v5.51.0 (2026-12-01 UTC): `stationTzOffset` = fuso da estação NO MOMENTO do evento
@@ -30,6 +33,7 @@
  */
 
 import { parseFirestoreDate } from '../../devices/model/device.schema';
+import { parseWaterAvoided, parseWaterUsage, type WaterAvoidedCode, type WaterUsage } from '../../water/model/water';
 
 export type EventFilterKey = 'all' | 'schedule' | 'command' | 'alerts';
 
@@ -57,6 +61,10 @@ export interface ActivityLogModel {
   /** v5.36.0: status bruto do histórico (ex.: `unconfirmed`) e código do evento. */
   status?: string | null;
   eventCode?: string | null;
+  /** v5.85.0 (WEB-WATER-01): litros estimados da rega; null quando o registro não tem o bloco. */
+  water?: WaterUsage | null;
+  /** v5.85.0 (WEB-WATER-01): água que a agenda pulada deixou de usar (chuva, solo úmido). */
+  waterAvoided?: { liters: number; code: WaterAvoidedCode } | null;
 }
 
 export function parseScheduleLabel(value: unknown): string | null {
@@ -183,6 +191,8 @@ export function parseActivityLogFromFirestore(
     isUnregistered,
     status: typeof raw.status === 'string' ? raw.status : null,
     eventCode: typeof raw.event_code === 'string' ? raw.event_code : null,
+    water: parseWaterUsage(raw.water),
+    waterAvoided: parseWaterAvoided(raw.extra),
   };
 }
 

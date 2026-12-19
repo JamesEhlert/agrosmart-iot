@@ -15,6 +15,9 @@
  * web 5.83.0 (revisão de UX): UX-32 (sino: marcar como lidas, dispensar, limpar, trazer de volta e
  * clicar para ir ao problema), UX-31 (menu lateral recolhível, só no computador) e UX-33 (a página
  * Sobre avisa que os infográficos são clicáveis).
+ *
+ * web 5.85.0 (WEB-WATER-01/03): card "Água" no Monitor (titular e convidado, sem gravar nada) e os
+ * litros na linha da rega em Logs.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { DEVICE, FAKE_API, buildStore, telemetry } from './fixtures';
@@ -651,6 +654,65 @@ test('SCH-OVERLAP-01: convidado não cruza com a agenda do administrador', async
   const w = await scheduleWrites(page);
   expect(w).toHaveLength(1);
   expect(w[0]).toMatchObject({ op: 'set', path: `devices/${DEVICE}/schedules/demo-sessao-e2e-0`, data: { time: '06:45', created_by_demo: true } });
+  expect(st.commands).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+/** web 5.85.0: dia AAAA-MM-DD no fuso da estação (-3), como a AckToFirestore grava o `water_daily`. */
+const dayKey = (msAgo: number) => new Date(Date.now() - msAgo - 3 * 3_600_000).toISOString().slice(0, 10);
+
+function seedWater(store: ReturnType<typeof buildStore>) {
+  const iso = (min: number) => ({ __ts: new Date(Date.now() - min * 60_000).toISOString() });
+  store[`devices/${DEVICE}`] = {
+    ...store[`devices/${DEVICE}`],
+    water_config: { flow_lpm: 6, calibration_id: 'cal-20261212T0152Z', uncertainty_pct: 25, provisional: true, method: 'provisorio' },
+  };
+  store[`devices/${DEVICE}/water_daily/${dayKey(0)}`] = { schema: 1, irrigations: 2, open_seconds: 90, liters_est_total: 9, by_origin: { manual: 9 } };
+  store[`devices/${DEVICE}/water_daily/${dayKey(2 * 86_400_000)}`] = {
+    schema: 1, irrigations: 1, open_seconds: 300, liters_est_total: 30, by_origin: { schedule: 30 },
+    avoided_l: { soil_wet: 30 }, avoided_count: 1,
+  };
+  store[`devices/${DEVICE}/history/h-agua`] = {
+    timestamp: iso(5), station_tz_offset: -3, type: 'info', source: 'command',
+    message: 'Rega manual de 60 s concluída', result: 'success', command_id: 'cmd-agua-1',
+    water: { schema: 1, valve_open_s: 60, duration_source: 'station_clock', origin_class: 'manual', flow_lpm: 6,
+      calibration_id: 'cal-20261212T0152Z', liters_est: 6, uncertainty_pct: 25, calibration_provisional: true, liters_measured: null },
+  };
+}
+
+test('WEB-WATER-01: titular vê o consumo de água estimado, a explicação da vazão e os litros no histórico', async ({ page, context }) => {
+  const st = await setup(context, 'owner', seedWater);
+  await page.goto('/');
+  await skipTour(page);
+  const card = page.getByTestId('water-card');
+  await expect(card).toContainText('6 L/min · provisória · ±25 %');
+  await expect(card).toContainText('≈ 9,0 L');      // hoje
+  await expect(card).toContainText('≈ 39 L');       // 7 dias
+  await expect(card).toContainText('≈ 30 L');       // não usada (solo úmido)
+  await expect(page.getByTestId('water-last')).toContainText('≈ 6,0 L em 1 min');
+  await expect(page.getByTestId('water-bench-note')).toBeVisible();
+  await card.getByRole('button', { name: 'De onde vem esse número?' }).click();
+  await expect(page.getByTestId('water-explanation')).toContainText('torneira da casa');
+  await expect(page.getByTestId('water-explanation')).toContainText('Agendas');
+
+  await page.goto('/logs');
+  await expect(page.getByTestId('water-log-chip').first()).toContainText('≈ 6,0 L em 1 min');
+  expect(await page.evaluate(() => (window as unknown as { __E2E__: { writes?: unknown[] } }).__E2E__.writes ?? [])).toEqual([]);
+  expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-WATER-03: convidado vê os mesmos totais e a vazão vinda do histórico, sem a calibração do titular', async ({ page, context }) => {
+  const st = await setup(context, 'guest', seedWater);
+  await page.goto('/');
+  await skipTour(page);
+  const card = page.getByTestId('water-card');
+  await expect(card).toContainText('≈ 9,0 L');
+  await expect(card).toContainText('6 L/min · provisória · ±25 %');
+  await expect(page.getByTestId('water-no-calibration')).toHaveCount(0);
+  await card.getByRole('button', { name: 'De onde vem esse número?' }).click();
+  await expect(page.getByTestId('water-explanation')).toContainText('medida pelo dono da estação');
+  expect(await fakeErrors(page)).toEqual([]);
   expect(st.commands).toEqual([]);
   expect(st.external).toEqual([]);
 });

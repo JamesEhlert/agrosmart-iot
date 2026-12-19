@@ -9,6 +9,8 @@
  * PROPÓSITO: Linha do tempo paginada de auditoria, alertas de segurança e eventos OTA,
  *            agora como página própria "Logs & Auditoria".
  * CHANGELOG:
+ * - v5.85.0 (WEB-WATER-01): cada rega mostra os litros estimados ("≈ 6,0 L em 1 min") e cada agenda
+ *            pulada por chuva ou solo úmido mostra a água que não usou.
  * - v5.39.0 (F1.5): dica sob os filtros enquanto as categorias ainda não foram contadas.
  * - v5.37.0 (WEB-12): paginação de verdade (páginas de 50, Anterior/Próxima, "Página X de Y"),
  *            intervalo de datas ("Datas…", Este mês, Mês passado) e ordem Recentes/Antigos
@@ -29,6 +31,7 @@
  * =====================================================================================
  */
 
+import { WaterLogChip } from '../../water/components/WaterLogChip';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CloudLightning,
@@ -815,6 +818,8 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
                           <span className="font-semibold">{log.scheduleLabel}</span>
                         </p>
                       )}
+                      {/* v5.85.0 (WEB-WATER-01): litros da rega ou água que a agenda pulada não usou */}
+                      <WaterLogChip log={log} />
                     </div>
                   </div>
                   <ChevronRight className="w-4 h-4 text-ink-muted shrink-0" />

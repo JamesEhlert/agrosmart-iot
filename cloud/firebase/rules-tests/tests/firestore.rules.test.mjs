@@ -1,7 +1,7 @@
 // =====================================================================================
 // ARQUIVO: tests/firestore.rules.test.mjs
 // PROJETO: AgroSmart Precision IoT V5 — testes das Security Rules do Firestore
-// DATA: 2026-11-23 (UTC) — Fase 3D | 2026-11-24: R40–R50 (exclusao de logs, regras v5.32.0) | 2026-12-11: R57–R60 (agenda em segundos, regras v5.36.0) | 2026-12-17: R61 (limite conhecido das agendas sobrepostas, web 5.84.0)
+// DATA: 2026-11-23 (UTC) — Fase 3D | 2026-11-24: R40–R50 (exclusao de logs, regras v5.32.0) | 2026-12-11: R57–R60 (agenda em segundos, regras v5.36.0) | 2026-12-17: R61 (limite conhecido das agendas sobrepostas, web 5.84.0) | 2026-12-17: R62–R67 (agua: water_daily, regras v5.37.0)
 // COMO RODAR: firebase emulators:exec --only firestore "node --test tests/"
 //             (a variavel RULES_FILE escolhe o arquivo de regras; padrao: firestore.rules)
 // Nenhum dado real e usado: projeto "demo-agrosmart-rules", so no emulador local.
@@ -67,6 +67,9 @@ before(async () => {
     await setDoc(doc(db, p('/schedules/owner-s1')), sched());
     await setDoc(doc(db, `users/${DEMO_UID}`), { uid: DEMO_UID });
     await setDoc(doc(db, 'outra_colecao/x'), { a: 1 });
+    // v5.37.0 (WEB-WATER-01): total diario de agua e uma calibracao com nota (como a nuvem grava)
+    await setDoc(doc(db, p('/water_daily/2026-12-17')), { schema: 1, irrigations: 2, open_seconds: 120, liters_est_total: 12, avoided_l: { soil_wet: 6 }, avoided_count: 1 });
+    await setDoc(doc(db, p('/flow_calibrations/cal-20261212T0152Z')), { flow_lpm: 6, method: 'provisorio', notes: 'nota do titular' });
   });
 });
 
@@ -216,4 +219,33 @@ test('R61 [NOVO web 5.84] limite conhecido: regras aceitam duas agendas cruzadas
   // o convidado nao consegue "resolver" o conflito mexendo na agenda do titular
   await assertFails(updateDoc(doc(demo(), p('/schedules/owner-ov1')), { enabled: false }));
   await assertFails(deleteDoc(doc(demo(), p('/schedules/owner-ov1'))));
+});
+
+// ---------- web 5.85.0 (WEB-WATER-01 / RULES-WATER-01): agua ----------
+test('R62 [NOVO regras 5.37] titular le o total diario de agua (documento e lista)', async () => {
+  await assertSucceeds(getDoc(doc(owner(), p('/water_daily/2026-12-17'))));
+  await assertSucceeds(getDocs(collection(owner(), p('/water_daily'))));
+});
+test('R63 [NOVO regras 5.37] convidado com sessao ativa le o total diario; sessao errada nao', async () => {
+  await assertSucceeds(getDoc(doc(demo(), p('/water_daily/2026-12-17'))));
+  await assertSucceeds(getDocs(collection(demo(), p('/water_daily'))));
+  await assertFails(getDoc(doc(demo('sess-ERRADA-999'), p('/water_daily/2026-12-17'))));
+});
+test('R64 [NOVO regras 5.37] intruso e anonimo nao leem o total diario', async () => {
+  await assertFails(getDoc(doc(intruder(), p('/water_daily/2026-12-17'))));
+  await assertFails(getDocs(collection(anon(), p('/water_daily'))));
+});
+test('R65 [NOVO regras 5.37] ninguem grava o total diario pelo cliente (nem o titular)', async () => {
+  await assertFails(setDoc(doc(owner(), p('/water_daily/2026-12-18')), { liters_est_total: 1 }));
+  await assertFails(updateDoc(doc(owner(), p('/water_daily/2026-12-17')), { liters_est_total: 0 }));
+  await assertFails(deleteDoc(doc(owner(), p('/water_daily/2026-12-17'))));
+  await assertFails(setDoc(doc(demo(), p('/water_daily/2026-12-18')), { liters_est_total: 1 }));
+});
+test('R66 [NOVO regras 5.37] calibracoes da vazao (com notas) negadas a todos pelo cliente', async () => {
+  await assertFails(getDoc(doc(owner(), p('/flow_calibrations/cal-20261212T0152Z'))));
+  await assertFails(getDoc(doc(demo(), p('/flow_calibrations/cal-20261212T0152Z'))));
+  await assertFails(setDoc(doc(owner(), p('/flow_calibrations/cal-20261217T2300Z')), { flow_lpm: 99 }));
+});
+test('R67 [NOVO regras 5.37] titular nao grava water_config no documento da estacao', async () => {
+  await assertFails(updateDoc(doc(owner(), p()), { water_config: { flow_lpm: 60, calibration_id: 'cal-20261217T2300Z' } }));
 });
