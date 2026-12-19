@@ -34,6 +34,7 @@ import {
   quickChartStats,
   quickChartWindow,
 } from '../model/quickChart';
+import { aggRange, timezoneMinutes } from '../model/chartAgg';
 import { CHART_PALETTE, SENSOR_SERIES } from './TelemetryChartCard';
 
 echarts.use([LineChart, TooltipComponent, GridComponent, CanvasRenderer]);
@@ -62,6 +63,9 @@ export default function SensorQuickChartDialog({ deviceId, seriesKey, timezoneOf
         endDate: end,
         limit: QUICK_CHART_SERVER_LIMIT,
         downsample: QUICK_CHART_POINTS,
+        // v5.86.0 (DATA-01): 24 h pelos resumos de 15 min (2 itens no banco em vez de ~2.900 leituras)
+        agg: true,
+        tzMinutes: timezoneMinutes(timezoneOffset),
         signal,
       });
       return [...res.items].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
@@ -72,7 +76,7 @@ export default function SensorQuickChartDialog({ deviceId, seriesKey, timezoneOf
 
   const items: TelemetryModel[] = useMemo(() => data ?? [], [data]);
   const stats = useMemo(
-    () => (conf ? quickChartStats(items, conf.isValidSample, conf.getter) : null),
+    () => (conf ? quickChartStats(items, conf.isValidSample, conf.getter, (i) => aggRange(i, conf.key)) : null),
     [items, conf],
   );
 

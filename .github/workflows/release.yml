@@ -13,7 +13,7 @@ name: Release
 
 on:
   push:
-    tags: ["repo-v*", "web-v*", "fw-v*", "cmd-v*", "sched-v*", "ack-v*", "rules-v*", "presence-v*", "tel-v*"]
+    tags: ["repo-v*", "web-v*", "fw-v*", "cmd-v*", "sched-v*", "ack-v*", "rules-v*", "presence-v*", "tel-v*", "rollup-v*"]
   workflow_dispatch:
     inputs:
       mode:

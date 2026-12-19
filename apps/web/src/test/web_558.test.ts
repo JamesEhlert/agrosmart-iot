@@ -74,7 +74,8 @@ describe('WEB-27 eixo de tempo real', () => {
     expect(card).toContain('buildTimeSeriesData(');
     expect(card).toContain('connectNulls: false');
     expect(card).toContain('formatter: (val: number) => formatAxisTime(val, tzOffset, spanMs)');
-    expect(card).toContain('labelFormatter: (val: number) => formatWithDeviceTimezone(new Date(val), tzOffset, false)');
+    // web 5.86.0 (DATA-01): mesmo horário da estação; em períodos de meses mostra o ano e dispensa a hora
+    expect(card).toContain('labelFormatter: (val: number) => formatSpanMoment(val, tzOffset, spanMs)');
     expect(card).toContain('data-testid="chart-gaps"');
   });
 });

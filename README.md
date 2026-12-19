@@ -105,7 +105,8 @@ flowchart LR
 | Access control | Device ownership checked on the server for every route (no IDOR); per-user and per-station rate limits; 67 Firestore rules tests in the emulator; guest passes expire and can be revoked |
 | Device identity | One X.509 certificate per station, MQTT over mutual TLS, per-thing topics and policies |
 | Sensor health | Per-channel fault detection: humidity frozen while temperature moves, and the two independent thermometers (AHT20 vs BMP280) drifting apart |
-| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 766 unit tests (web 5.85.0) plus end-to-end tests in a real browser |
+| Time-series data | Raw readings are never deleted; a stream-triggered function keeps idempotent 15-minute rollups (count, mean, min, max), so a one-year chart reads about 365 items instead of about a million and still shows real spikes ([ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)) |
+| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 788 unit tests (web 5.86.0) plus end-to-end tests in a real browser |
 
 ## Measured results
 | Metric | Value |
@@ -184,8 +185,8 @@ AI assistants generated a large part of the code. I defined the requirements and
 
 ## Roadmap
 - **Now (Dec 2026):** field installation in the garden, on mains power, with the firmware that already passed over-the-air updates with the router dropping mid-download; then the backup battery (power-state firmware) and the external ESP32-C3 watchdog (the station side is already in firmware 5.35.0).
-- **Next:** hourly/daily aggregates for long-range charts; more alerts by e-mail (the station-offline alarm is live); water use per watering on the dashboard (the cloud already estimates litres from a calibrated flow rate), then a real flow sensor.
-- **Future (V6):** more local autonomy, data engineering (bronze/silver/gold) and BI dashboards.
+- **Next:** deploy the 15-minute rollups that make month and year charts light (code and tests are in this repository: [ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)); more alerts by e-mail (the station-offline alarm is live); water use per watering on the dashboard (the cloud already estimates litres from a calibrated flow rate), then a real flow sensor.
+- **Future (V6):** more local autonomy and a real data platform: immutable bronze files, a validated silver layer, a dimensional gold layer, BI dashboards and data science (anomaly detection, soil-moisture forecast, watering recommendations that only suggest). The phased plan, with what each phase must prove, is in [data platform: today and the V6 plan](docs/arquitetura/plataforma-de-dados.md) (Portuguese).
 
 ## Author
 **James Rafael Ehlert Reinard** — [LinkedIn](https://www.linkedin.com/in/james-ehlert-reinard/) · [GitHub](https://github.com/JamesEhlert)

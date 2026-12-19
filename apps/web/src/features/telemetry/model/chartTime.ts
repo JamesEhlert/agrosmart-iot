@@ -78,19 +78,37 @@ export function buildTimeSeriesData<T>(
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Partes de data/hora no fuso da estação (não no fuso do navegador de quem vê). */
-export function stationParts(ms: number, tzOffsetHours: number): { dd: string; mo: string; hh: string; mi: string; dayKey: string } {
+export function stationParts(
+  ms: number,
+  tzOffsetHours: number,
+): { dd: string; mo: string; yyyy: string; hh: string; mi: string; dayKey: string } {
   const off = Number.isFinite(tzOffsetHours) ? tzOffsetHours : -3;
   const d = new Date(ms + off * HOUR_MS);
   const dd = pad(d.getUTCDate());
   const mo = pad(d.getUTCMonth() + 1);
-  return { dd, mo, hh: pad(d.getUTCHours()), mi: pad(d.getUTCMinutes()), dayKey: `${d.getUTCFullYear()}-${mo}-${dd}` };
+  const yyyy = String(d.getUTCFullYear());
+  return { dd, mo, yyyy, hh: pad(d.getUTCHours()), mi: pad(d.getUTCMinutes()), dayKey: `${yyyy}-${mo}-${dd}` };
 }
 
-/** Rótulo do eixo: só a hora em janelas de até 36 h; data + hora em janelas maiores. */
+/** Acima disto o período atravessa meses: a hora deixa de ajudar e o ano passa a fazer falta (v5.86.0). */
+export const LONG_SPAN_MS = 60 * DAY_MS;
+
+/**
+ * Rótulo do eixo: só a hora em janelas de até 36 h; data + hora em janelas maiores; e só a data, com
+ * o ano, em janelas de meses (v5.86.0: no gráfico de 1 ano "17/12 00:00" não dizia de que ano).
+ */
 export function formatAxisTime(ms: number, tzOffsetHours: number, spanMs: number): string {
   const p = stationParts(ms, tzOffsetHours);
   if (spanMs <= 36 * HOUR_MS) return p.hh === '00' && p.mi === '00' ? `${p.dd}/${p.mo}` : `${p.hh}:${p.mi}`;
+  if (spanMs > LONG_SPAN_MS) return `${p.dd}/${p.mo}/${p.yyyy.slice(-2)}`;
   return `${p.dd}/${p.mo}\n${p.hh}:${p.mi}`;
+}
+
+/** Data de começo/fim do período na frase "De … até …": com o ano e sem a hora em janelas de meses. */
+export function formatSpanMoment(ms: number, tzOffsetHours: number, spanMs: number): string {
+  const p = stationParts(ms, tzOffsetHours);
+  if (spanMs > LONG_SPAN_MS) return `${p.dd}/${p.mo}/${p.yyyy}`;
+  return `${p.dd}/${p.mo} ${p.hh}:${p.mi}`;
 }
 
 /** "3 h 20 min", "45 min", "2 d 4 h" — duração de uma lacuna, para a barra de cobertura. */

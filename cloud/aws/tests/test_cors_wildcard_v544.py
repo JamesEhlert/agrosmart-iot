@@ -100,9 +100,9 @@ def _evento(origin=None):
 
 class _Casos:
     REL = None
-    # CORS-02 (SendCommand v5.46.0): sem ALLOWED_ORIGINS, o padrão tem só os domínios oficiais.
-    # A GetTelemetry ainda leva localhost no padrão até o próximo deploy dela (API-05 + CORS-02).
-    LOCAL_NO_PADRAO = True
+    # CORS-02 (SendCommand v5.46.0 e GetTelemetry v5.30.0): sem ALLOWED_ORIGINS, o padrão tem só os
+    # domínios oficiais; localhost só pela variável.
+    LOCAL_NO_PADRAO = False
 
     def test_curinga_sozinho_volta_para_lista_oficial(self):
         mod, log = _load(self.REL, "*")
@@ -147,7 +147,6 @@ class _Casos:
 
 class TestSendCommand(_Casos, unittest.TestCase):
     REL = SC_REL
-    LOCAL_NO_PADRAO = False
 
 
 class TestGetTelemetry(_Casos, unittest.TestCase):

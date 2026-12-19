@@ -56,7 +56,7 @@ function pega(texto, rx, rotulo) {
   return m;
 }
 const intPy = (txt, nome) => Number(pega(txt, new RegExp('^' + nome + '\\s*=\\s*(?:_env_int\\(\\s*"' + nome + '"\\s*,\\s*)?(\\d[\\d_]*)', 'm'), nome)[1].replace(/_/g, ''));
-const intEnvPy = (txt, nome) => Number(pega(txt, new RegExp('^' + nome + '\\s*=\\s*(?:_env_int|int)\\(\\s*(?:os\\.getenv\\()?\\s*"' + nome + '"\\s*,\\s*"?(\\d+)', 'm'), nome)[1]);
+const intEnvPy = (txt, nome) => Number(pega(txt, new RegExp('^' + nome + '\\s*=\\s*(?:_env_nonneg_int|_env_int|int)\\(\\s*(?:os\\.getenv\\()?\\s*"' + nome + '"\\s*,\\s*"?(\\d+)', 'm'), nome)[1]);
 const setPy = (txt, nome) => [...pega(txt, new RegExp('^' + nome + '\\s*=\\s*[\\{\\(]([^\\}\\)]*)[\\}\\)]', 'm'), nome)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
 const rxPy = (txt, nome) => pega(txt, new RegExp('^' + nome + '\\s*=\\s*re\\.compile\\(r"([^"]+)"\\)', 'm'), nome)[1];
 const sch = (n) => openapi.components.schemas[n];
@@ -105,6 +105,13 @@ confere('limite maximo com janela (MAX_RANGE_LIMIT)', pTel.limit.schema.maximum,
 confere('limite sem janela no texto (MAX_LIMIT)', /ate 200|até 200/.test(openapi.paths['/telemetry'].get.description), intEnvPy(GT, 'MAX_LIMIT') === 200);
 confere('pontos do downsample (MIN/MAX_DOWNSAMPLE_POINTS)', pTel.downsample.description.match(/(\d+)…(\d+)/).slice(1).map(Number), [intPy(GT, 'MIN_DOWNSAMPLE_POINTS'), intPy(GT, 'MAX_DOWNSAMPLE_POINTS')]);
 confere('janela maxima de 90 dias (MAX_TIME_WINDOW_SEC)', /90 dias/.test(openapi.paths['/telemetry'].get.description), /MAX_TIME_WINDOW_SEC\s*=\s*int\(os\.getenv\("MAX_TIME_WINDOW_SEC",\s*str\(90 \* 86400\)\)\)/.test(GT));
+const descTel = openapi.paths['/telemetry'].get.description;
+confere('limite por minuto do titular e do convidado (TEL_RATE_OWNER/DEMO_PER_MIN)', [Number((descTel.match(/(\d+) por minuto por\s+titular/) || [])[1]), Number((descTel.match(/(\d+) por minuto por sessão de convidado/) || [])[1])], [intEnvPy(GT, 'TEL_RATE_OWNER_PER_MIN'), intEnvPy(GT, 'TEL_RATE_DEMO_PER_MIN')]);
+confere('janela maxima com agg (MAX_AGG_WINDOW_SEC)', Number((descTel.match(/`agg=auto` \(no máximo (\d+) dias\)/) || [])[1]), 400 * (/MAX_AGG_WINDOW_SEC\s*=\s*_env_nonneg_int\("MAX_AGG_WINDOW_SEC",\s*400 \* 86400\)/.test(GT) ? 1 : 0));
+confere('pontos com agg (AGG_DEFAULT/MAX_POINTS)', (descTel.match(/padrão (\d+), máximo (\d+)\)/) || []).slice(1).map(Number), [intPy(GT, 'AGG_DEFAULT_POINTS'), intPy(GT, 'AGG_MAX_POINTS')]);
+confere('fuso do agg (AGG_TZ_MIN/MAX_MINUTES)', [pTel.tz.schema.minimum, pTel.tz.schema.maximum], ['AGG_TZ_MIN_MINUTES', 'AGG_TZ_MAX_MINUTES'].map((n) => Number(pega(GT, new RegExp('^' + n + '\\s*=\\s*(-?\\d+)', 'm'), n)[1])));
+confere('agg so aceita auto', pTel.agg.schema.enum, ['auto']);
+confere('429 documentado no /telemetry (API-05)', Boolean(openapi.paths['/telemetry'].get.responses['429']), /status_code\s*=\s*429|build_response\(\s*429/.test(GT));
 
 // ---------- 4. MQTT x firmware e AckToFirestore ----------
 console.log('MQTT (asyncapi.yaml) x firmware e AckToFirestore');

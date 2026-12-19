@@ -112,6 +112,14 @@ export interface FetchTelemetryHistoryParams {
   startDate?: Date;
   endDate?: Date;
   downsample?: number;
+  /**
+   * v5.86.0 (DATA-01): pede pontos resumidos (`agg=auto`, GetTelemetry 5.31.0+): média, mínima e máxima
+   * por intervalo, lidos dos resumos de 15 min em períodos longos. Uma Lambda antiga ignora o parâmetro e
+   * responde como antes (`downsample`), então o site funciona com as duas.
+   */
+  agg?: boolean;
+  /** Fuso da estação em minutos (múltiplo de 15), para alinhar os intervalos ao relógio local. */
+  tzMinutes?: number | null;
   signal?: AbortSignal;
 }
 
@@ -133,6 +141,12 @@ export async function fetchTelemetryHistory(
   if (params.downsample && params.downsample > 0) {
     query.set('downsample', String(params.downsample));
   }
+  if (params.agg && params.startDate && params.endDate) {
+    query.set('agg', 'auto');
+    if (typeof params.tzMinutes === 'number' && Number.isInteger(params.tzMinutes) && params.tzMinutes !== 0) {
+      query.set('tz', String(params.tzMinutes));
+    }
+  }
 
   const url = `${EnvConfig.aws.telemetryEndpoint}?${query.toString()}`;
   const raw = await awsAuthenticatedFetch<Record<string, unknown>>(url, {
@@ -148,6 +162,10 @@ export async function fetchTelemetryHistory(
     downsampled: parsed.downsampled,
     partial_window: parsed.partialWindow,
     has_next_token: Boolean(parsed.nextToken),
+    // v5.86.0 (DATA-01): de onde vieram os pontos (resumos de 15 min, leitura bruta ou caminho antigo)
+    agg_requested: Boolean(params.agg),
+    agg_mode: parsed.agg?.mode ?? null,
+    agg_bucket_s: parsed.agg?.bucketS ?? null,
   });
 
   return parsed;

@@ -9,6 +9,7 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 | Web app (React + TypeScript) | `web-v` | `apps/web/` |
 | Command function (AWS Lambda, Python) | `cmd-v` | `cloud/aws/lambdas/AgroSmart_V5_SendCommand/` |
 | Telemetry reading function (AWS Lambda, Python) | `tel-v` (since 5.29.0) | `cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/` |
+| Telemetry summary function (AWS Lambda, Python) | `rollup-v` (since 5.0.0) | `cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/` |
 | Acknowledgement function (AWS Lambda, Python) | `ack-v` | `cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/` |
 | Scheduler (AWS Lambda, Python) | `sched-v` | `cloud/aws/lambdas/AgroSmart_Scheduler_Logic/` |
 | Station firmware (ESP32) | `fw-v` | `firmware/station/` |
@@ -19,6 +20,38 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 This repository is generated from a private repository by an allowlist-based exporter with
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
+
+## [rollup 5.0.0] + [tel 5.31.0] + [web 5.86.0] — 2026-12-19
+
+Month and year charts without reading a million rows. The raw readings are kept exactly as they are.
+
+### Added
+- **Telemetry summary function 5.0.0 (new, `AgroSmart_V5_TelemetryRollup`).** Triggered by the DynamoDB stream of the
+  raw readings table (keys only), it keeps one item per station per UTC day with 96 slots of 15 minutes; each slot has
+  the count, mean, minimum and maximum of every chart sensor. A touched slot is **recomputed from the raw readings**,
+  so a repeated event, a re-sent reading or a late reading from the SD-card queue always gives the same result.
+  Writes use an optimistic lock. Manual modes: `backfill` (fill the history, resumable), `verify` (prove a stored day
+  equals the raw data) and `bounds`. Least-privilege role: it can only read the raw table.
+- **Telemetry reading function 5.31.0:** `GET /telemetry?agg=auto` (+ `tz`) answers a chart from the summaries plus the
+  last 30 minutes of raw readings, in at most 400 points, for windows of up to 400 days. Each point carries the mean
+  and `agg: { n, min, max }`. Up to 6 hours the answer still comes from raw readings. Same ownership check, rate limit
+  and guest field list as before. If the summaries are missing or unreadable, it falls back to the previous path.
+  Without `agg`, nothing changes.
+- **Web app 5.86.0:** chart periods of 6 h, 24 h, 7 days, 30 days and 1 year (plus custom dates up to 400 days). The
+  tooltip says what each point is ("mean of 2 h") with the real minimum and maximum; the summary cards use the real
+  extremes and a weighted mean; long periods show the year. Works unchanged with the older reading function.
+- **Docs:** [ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md);
+  [data platform: today and the V6 plan](docs/arquitetura/plataforma-de-dados.md) (bronze/silver/gold, BI and data
+  science roadmap); business rule RN-083; runbook RB-16; data model and OpenAPI updated (checked against the code in CI).
+
+### Why
+- A 24-hour chart read about 2,900 raw items; 7 days was cut at 6,000; a month was impossible. Now 24 hours reads
+  2 summary items and a year about 365.
+
+### Tests
+- 31 for the summary function (validity rules, repeated and late events, deletes, optimistic lock, time budget,
+  corrupted stored item, size, backfill/verify), 25 for the reading function (summaries plus tail, time zone, guest
+  projection, fallbacks, and the same validity rules on both sides), 22 new for the web app (788 in total).
 
 ## [web 5.85.0 + rules 5.37.0] — 2026-12-19
 
@@ -85,6 +118,7 @@ command; nothing new can open the valve.
   redelivery (12,656 cuts, no command executed twice); power loss at every byte of an SD-card queue append (4,492
   cuts, no corrupted line published, no stored reading lost); and fuzzing of the pure parsers that read untrusted
   data (RTC memory after a brownout, log secret filter, OTA URL, SD line).
+
 
 ## [repo 1.16.16] — Unreleased
 
@@ -201,6 +235,22 @@ Findings from the 2026-12-16 bench OTA test (router switched off on purpose duri
   still shows up right away, because every answer (even with the same old reading) renews the evidence; if it is the
   app that cannot reach the cloud, the card says so instead of blaming the station. Covered by unit tests and two
   end-to-end scenarios with a fake clock and a hidden tab (desktop and mobile).
+
+## [tel 5.30.0] — 2026-12-19
+
+_Never deployed on its own: it went live as part of tel 5.31.0 (there is no `tel-v5.30.0` tag)._
+
+### Security
+- **Per-person limit on telemetry reads (`GET /telemetry`).** A fixed 60-second window in the same DynamoDB table
+  the command function uses: 120 per minute for the owner and 60 per minute per guest session. A short read (latest
+  readings, `limit` up to 10) costs 1; a time-window, chart or large-page query costs 5. Over the limit the API
+  answers 429 with `Retry-After`, before reading Firestore or DynamoDB. If the limit table is unreachable the
+  function falls back to an in-memory counter and logs a throttled warning.
+- **Guests only receive the fields the web app shows.** Each reading is filtered through a closed list of fields; a
+  new firmware field reaches a guest only after it is added to the list. A test compares the list with the web app's
+  parser, so the two cannot drift apart silently. The owner still receives the full reading.
+- **No full user IDs in the logs** (first 8 characters plus a short hash, like the command function since 5.46.0).
+- **CORS default without localhost:** with no `ALLOWED_ORIGINS` set, only the official domains are allowed.
 
 ## [fw 5.34.1] — 2026-12-16
 

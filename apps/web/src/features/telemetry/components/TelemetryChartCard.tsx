@@ -4,10 +4,16 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T00:45:00-03:00
- * VERSÃO: v5.77.0 (gráfico logo abaixo dos sensores; chip escolhido aceso; nomes curtos; resumo em quadrinhos; sem jargão);
+ * VERSÃO: v5.86.0 (DATA-01: pontos resumidos pelo servidor, períodos de 30 dias e 1 ano);
+ *         v5.77.0 (gráfico logo abaixo dos sensores; chip escolhido aceso; nomes curtos; resumo em quadrinhos; sem jargão);
  *         v5.67.1 (rótulos do eixo da pressão sem repetição); v5.67.0 (pressão do ar com eixo próprio); v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
  * PROPÓSITO: Gráfico analítico multi-série renderizado em HTML5 Canvas via Apache ECharts.
  * CHANGELOG:
+ * - v5.86.0: (DATA-01) o gráfico pede pontos RESUMIDOS (`agg=auto`, GetTelemetry 5.31.0+): cada ponto é a
+ *            média de um intervalo (15 min em 24 h, 1 h em 7 dias, 1 dia em 1 ano), lida dos resumos de
+ *            15 min em vez de milhares de leituras de 30 s. Períodos novos: 30 dias e 1 ano (antes, 7 dias
+ *            já vinha cortado). O resumo (mín/média/máx) e a dica do ponto usam a mínima e a máxima reais
+ *            do intervalo. Com uma Lambda antiga o gráfico continua como era (o parâmetro é ignorado).
  * - v5.67.0: (SENS-01) série "Pressão do Ar" (hPa). Só aparece quando o período tem pressão
  *            (firmware 5.31.0+ com BMP280). Junto de outras séries usa o eixo da DIREITA,
  *            com escala própria: ~1010 hPa no mesmo eixo de 0-100% achataria tudo.
@@ -52,8 +58,27 @@ import {
   parseDateTimeLocalInputValue,
   toDateTimeLocalInputValue,
 } from '../../../shared/lib/formatters';
-import { buildTimeSeriesData, findGaps, formatAxisTime, formatGapDuration, gapThresholdMs } from '../model/chartTime';
+import {
+  buildTimeSeriesData,
+  findGaps,
+  formatAxisTime,
+  formatGapDuration,
+  formatSpanMoment,
+  gapThresholdMs,
+} from '../model/chartTime';
 import { formatQuickValue } from '../model/quickChart';
+import {
+  CHART_AGG_POINTS,
+  CHART_PRESETS,
+  MAX_CHART_WINDOW_DAYS,
+  aggRange,
+  bucketLabel,
+  exceedsMaxWindow,
+  presetWindowMs,
+  seriesStats,
+  timezoneMinutes,
+  type ChartPresetKey,
+} from '../model/chartAgg';
 import { userFacingError } from '../../../shared/lib/userFacingError';
 
 interface TelemetryChartCardProps {
@@ -62,7 +87,7 @@ interface TelemetryChartCardProps {
   initialSeries?: string | null;
 }
 
-type PresetRangeKey = '6h' | '24h' | '7d' | 'custom';
+type PresetRangeKey = ChartPresetKey;
 
 export interface SensorSeriesConfig {
   key: string;
@@ -122,11 +147,20 @@ export function chipTextColor(hex: string): string {
   return 1.05 / (L + 0.05) >= (L + 0.05) / 0.056 ? '#FFFFFF' : '#0D1218';
 }
 
-/** v5.77.0 (UX-14): frase da cobertura sem jargão (antes: "LTTB", "DynamoDB", "amostradas"). */
-export function coverageSentence(meta: { rawScannedCount: number; partialWindow: boolean; downsampled: boolean }, points: number): string {
+/**
+ * v5.77.0 (UX-14): frase da cobertura sem jargão (antes: "LTTB", "DynamoDB", "amostradas").
+ * v5.86.0 (DATA-01): com pontos resumidos pelo servidor diz o tamanho do intervalo de cada ponto.
+ */
+export function coverageSentence(
+  meta: { rawScannedCount: number; partialWindow: boolean; downsampled: boolean; bucketS?: number },
+  points: number,
+): string {
   const lidas = meta.rawScannedCount.toLocaleString('pt-BR');
   if (meta.partialWindow) {
     return `Período grande: o gráfico mostra só as ${lidas} leituras mais recentes. Escolha um período menor para ver tudo.`;
+  }
+  if (meta.downsampled && meta.bucketS && meta.bucketS > 0) {
+    return `Mostrando ${points.toLocaleString('pt-BR')} pontos, cada um com a média de ${bucketLabel(meta.bucketS)}, que resumem ${lidas} leituras deste período.`;
   }
   return meta.downsampled
     ? `Mostrando ${points.toLocaleString('pt-BR')} pontos que resumem ${lidas} leituras deste período.`
@@ -217,7 +251,6 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
   },
 ];
 
-const MAX_CHART_POINTS = 180;
 const SERVER_RANGE_LIMIT = 3000;
 
 /** v5.42.0: cores de eixo, grade, texto e fundo por tema (as cores das séries não mudam). */
@@ -259,6 +292,8 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
     partialWindow: boolean;
     coveredStartTs: number | null;
     coveredEndTs: number | null;
+    /** v5.86.0 (DATA-01): tamanho do intervalo de cada ponto (0 = leituras sem agrupar ou Lambda antiga). */
+    bucketS: number;
   } | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -272,11 +307,10 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
     targetPreset: PresetRangeKey,
   ): { start: Date; end: Date } | { validationError: string } => {
     const now = new Date();
-    if (targetPreset === '6h') {
-      return { start: new Date(now.getTime() - 6 * 3600 * 1000), end: now };
-    }
-    if (targetPreset === '7d') {
-      return { start: new Date(now.getTime() - 7 * 24 * 3600 * 1000), end: now };
+    // v5.86.0 (DATA-01): os períodos fixos vêm de uma lista só (chartAgg.ts), agora com 30 dias e 1 ano.
+    const presetMs = presetWindowMs(targetPreset);
+    if (presetMs !== null) {
+      return { start: new Date(now.getTime() - presetMs), end: now };
     }
     if (targetPreset === 'custom') {
       const parsedStart = parseDateTimeLocalInputValue(customStartLocal, tzOffset);
@@ -292,6 +326,11 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
         return {
           validationError:
             'Período inválido: o horário inicial deve ser anterior ao horário final (no fuso da estação).',
+        };
+      }
+      if (exceedsMaxWindow(parsedStart, clampedEnd)) {
+        return {
+          validationError: `Período grande demais: escolha até ${MAX_CHART_WINDOW_DAYS} dias.`,
         };
       }
       return { start: parsedStart, end: clampedEnd };
@@ -333,7 +372,10 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
         startDate: windowResult.start,
         endDate: windowResult.end,
         limit: SERVER_RANGE_LIMIT,
-        downsample: MAX_CHART_POINTS,
+        // v5.86.0 (DATA-01): pontos resumidos pelo servidor (média, mín e máx por intervalo).
+        downsample: CHART_AGG_POINTS,
+        agg: true,
+        tzMinutes: timezoneMinutes(tzOffset),
         signal: controller.signal,
       });
 
@@ -353,6 +395,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
         partialWindow: res.partialWindow,
         coveredStartTs: res.coveredStartTs,
         coveredEndTs: res.coveredEndTs,
+        bucketS: res.agg?.bucketS ?? 0,
       });
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') return;
@@ -472,6 +515,9 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
       ),
     }));
     const spanMs = timeInfo.spanMs;
+    // v5.86.0 (DATA-01): ponto resumido -> a dica mostra de quanto tempo é a média e a mínima/máxima reais.
+    const itemByTs = new Map(chartItems.map((item) => [item.timestamp.getTime(), item] as const));
+    const bucketText = coverageMeta && coverageMeta.bucketS > 0 ? bucketLabel(coverageMeta.bucketS) : '';
 
     const option: EChartsOption = {
       animationDuration: 450,
@@ -488,13 +534,27 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
         // v5.58.0: horário no fuso da estação (o eixo de tempo usaria o fuso do navegador).
         // Nomes das séries são constantes do código e os valores são números (sem HTML externo).
         formatter: (raw: unknown) => {
-          const params = (Array.isArray(raw) ? raw : [raw]) as Array<{ value: [number, number | null]; marker: string; seriesName: string }>;
+          const params = (Array.isArray(raw) ? raw : [raw]) as Array<{ value: [number, number | null]; marker: string; seriesName: string; seriesIndex: number }>;
           const first = params[0];
           if (!first) return '';
-          const head = formatWithDeviceTimezone(new Date(first.value[0]), tzOffset, true);
+          const point = itemByTs.get(first.value[0]);
+          const isAggPoint = Boolean(point?.agg) && bucketText !== '';
+          const dayPoint = isAggPoint && (coverageMeta?.bucketS ?? 0) >= 86_400;
+          const when = dayPoint
+            ? formatSpanMoment(first.value[0], tzOffset, Number.POSITIVE_INFINITY)
+            : formatWithDeviceTimezone(new Date(first.value[0]), tzOffset, true);
+          const head = `${when}${isAggPoint ? ` · média de ${bucketText}` : ''}`;
           const lines = params
             .filter((p) => p.value[1] !== null && p.value[1] !== undefined)
-            .map((p) => `${p.marker}${p.seriesName}: <b>${p.value[1]}</b>`);
+            .map((p) => {
+              const conf = activeConfigs[p.seriesIndex];
+              const range = point && conf ? aggRange(point, conf.key) : null;
+              const extremes =
+                range && range.min !== range.max
+                  ? ` <span style="opacity:0.75">(mín ${Number(range.min.toFixed(2))} · máx ${Number(range.max.toFixed(2))})</span>`
+                  : '';
+              return `${p.marker}${p.seriesName}: <b>${p.value[1]}</b>${extremes}`;
+            });
           return `${head}<br/>${lines.length ? lines.join('<br/>') : 'Sem leituras neste intervalo'}`;
         },
       },
@@ -559,7 +619,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
           bottom: 12,
           borderColor: pal.border,
           textStyle: { color: pal.muted },
-          labelFormatter: (val: number) => formatWithDeviceTimezone(new Date(val), tzOffset, false),
+          labelFormatter: (val: number) => formatSpanMoment(val, tzOffset, spanMs),
           fillerColor: 'rgba(46, 125, 50, 0.15)',
           handleStyle: {
             color: '#2E7D32',
@@ -573,29 +633,14 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
     window.requestAnimationFrame(() => {
       instance.resize();
     });
-  }, [chartItems, activeKeys, autoScaleY, tzOffset, availableSeries, isDataForCurrentDevice, pal, timeInfo]);
+  }, [chartItems, activeKeys, autoScaleY, tzOffset, availableSeries, isDataForCurrentDevice, pal, timeInfo, coverageMeta]);
 
   const summaryStats = useMemo(() => {
     if (!isDataForCurrentDevice || chartItems.length === 0) return [];
     return availableSeries
       .filter((s) => activeKeys.includes(s.key))
-      .map((conf) => {
-        const validItems = chartItems.filter((item) => conf.isValidSample(item));
-        if (validItems.length === 0) {
-          return { ...conf, last: null, min: null, avg: null, max: null, validCount: 0 };
-        }
-        let min = Infinity;
-        let max = -Infinity;
-        let sum = 0;
-        for (const item of validItems) {
-          const val = conf.getter(item);
-          if (val < min) min = val;
-          if (val > max) max = val;
-          sum += val;
-        }
-        const lastVal = conf.getter(validItems[validItems.length - 1]);
-        return { ...conf, last: lastVal, min, avg: sum / validItems.length, max, validCount: validItems.length };
-      });
+      // v5.86.0 (DATA-01): em pontos resumidos, mínima e máxima reais do intervalo e média ponderada.
+      .map((conf) => ({ ...conf, ...seriesStats(chartItems, conf.isValidSample, conf.getter, conf.key) }));
   }, [chartItems, activeKeys, availableSeries, isDataForCurrentDevice]);
 
   const toggleSensorKey = (key: string) => {
@@ -630,14 +675,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-line pb-3 sm:pb-4">
         {/* v5.75.0 (WEB-58): no celular quebra a linha em vez de rolar escondido (os botões pareciam cortados) */}
         <div className="flex flex-wrap items-center gap-2 max-w-full">
-          {(
-            [
-              { key: '6h', label: 'Últimas 6h', short: '6 h' },
-              { key: '24h', label: 'Últimas 24h', short: '24 h' },
-              { key: '7d', label: '7 Dias', short: '7 dias' },
-              { key: 'custom', label: 'Calendário', short: 'Datas' },
-            ] as const
-          ).map((btn) => {
+          {CHART_PRESETS.map((btn) => {
             const isSelected = preset === btn.key;
             return (
               <button
@@ -883,16 +921,16 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
           {coverageMeta.coveredStartTs && coverageMeta.coveredEndTs && (
             <span className="font-semibold">
               De{' '}
-              {formatWithDeviceTimezone(
-                new Date(coverageMeta.coveredStartTs * 1000),
+              {formatSpanMoment(
+                coverageMeta.coveredStartTs * 1000,
                 tzOffset,
-                false,
+                (coverageMeta.coveredEndTs - coverageMeta.coveredStartTs) * 1000,
               )}{' '}
               até{' '}
-              {formatWithDeviceTimezone(
-                new Date(coverageMeta.coveredEndTs * 1000),
+              {formatSpanMoment(
+                coverageMeta.coveredEndTs * 1000,
                 tzOffset,
-                false,
+                (coverageMeta.coveredEndTs - coverageMeta.coveredStartTs) * 1000,
               )}
             </span>
           )}

@@ -30,6 +30,8 @@ import {
   StationProtections,
   StationRecovery,
   StationStorage,
+  TelemetryAgg,
+  TelemetryAggMeta,
   TelemetryHistoryResponse,
   TelemetryModel,
 } from './telemetry.types';
@@ -71,6 +73,34 @@ export const PRESSURE_MAX_HPA = 1100;
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+/** v5.86.0 (DATA-01): só números finitos com nome de campo simples entram (nada de objeto aninhado). */
+function parseAggNumbers(val: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!isPlainRecord(val)) return out;
+  for (const [key, value] of Object.entries(val)) {
+    if (!/^[a-z_0-9]{1,40}$/.test(key)) continue;
+    const n = parseOptionalFloat(value);
+    if (n !== null) out[key] = n;
+  }
+  return out;
+}
+
+/** v5.86.0 (DATA-01): bloco `agg` de um ponto resumido; ausente ou malformado = leitura comum (null). */
+export function parseTelemetryAgg(val: unknown): TelemetryAgg | null {
+  if (!isPlainRecord(val)) return null;
+  const n = parseOptionalInt(val.n);
+  if (n === null || n <= 0) return null;
+  return { n, min: parseAggNumbers(val.min), max: parseAggNumbers(val.max) };
+}
+
+/** v5.86.0 (DATA-01): bloco `agg` da resposta (como o servidor montou os pontos). */
+export function parseTelemetryAggMeta(val: unknown): TelemetryAggMeta | null {
+  if (!isPlainRecord(val)) return null;
+  if (val.mode !== 'rollup' && val.mode !== 'raw') return null;
+  const bucket = parseOptionalInt(val.bucket_s);
+  return { mode: val.mode, bucketS: bucket !== null && bucket > 0 ? bucket : 0 };
 }
 
 /**
@@ -213,6 +243,7 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     pressureHpa,
     bmpErrors,
     timestamp,
+    agg: parseTelemetryAgg(raw.agg),
     fw: typeof sys.fw === 'string' && sys.fw.trim() ? sys.fw.trim().replace(/^[vV]/, '') : null,
     part: typeof sys.part === 'string' && sys.part.trim() ? sys.part.trim() : null,
     rssi: parseOptionalInt(sys.rssi),
@@ -375,5 +406,6 @@ export function parseTelemetryHistoryResponse(
       typeof root?.next_token === 'string' && root.next_token.trim()
         ? root.next_token.trim()
         : null,
+    agg: parseTelemetryAggMeta(root?.agg),
   };
 }

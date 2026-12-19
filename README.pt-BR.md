@@ -72,7 +72,8 @@ teste, uma medição ou uma decisão registrada.
 - **OTA assinado** (ECDSA P-256), conferido antes de baixar e antes de gravar, com volta automática; o download acontece logo depois de um reinício limpo, para o TLS ter memória contínua suficiente numa placa sem PSRAM.
 - **Controle de acesso no servidor** em todas as rotas, limites por usuário e por estação, 67 testes das regras do Firestore no emulador, passe de convidado com validade e revogação.
 - **Saúde dos sensores:** detecta umidade parada enquanto a temperatura varia e os dois termômetros independentes (AHT20 e BMP280) discordando.
-- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 766 testes automáticos (site 5.85.0) e testes de ponta a ponta num navegador de verdade.
+- **Dados em série temporal:** a leitura bruta nunca é apagada; uma função acionada pelo *stream* do banco mantém resumos de 15 minutos (quantidade, média, mínima e máxima) que podem ser recalculados quantas vezes for preciso. O gráfico de 1 ano lê cerca de 365 itens em vez de cerca de 1 milhão e ainda mostra os picos reais ([ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)).
+- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 788 testes automáticos (site 5.86.0) e testes de ponta a ponta num navegador de verdade.
 
 ## Rodar na sua máquina
 Todos os comandos rodam a partir da raiz do repositório. Não precisa de conta na nuvem, de placa nem de segredo.
@@ -103,6 +104,10 @@ ARDUINOJSON_SRC=/tmp/ArduinoJson/src bash firmware/station/test_host/rodar_todos
 No Windows, rode os comandos `bash` no WSL ou no Git Bash (o PlatformIO e o site funcionam direto no Windows).
 
 O diagrama da arquitetura, todos os resultados medidos, a estrutura do repositório e a tabela de lições aprendidas estão no [README em inglês](README.md); a versão completa e em português de cada assunto está no [mapa da documentação](docs/README.md).
+
+## Próximos passos
+- **Agora:** instalação no jardim e colocar em produção os resumos de 15 minutos dos gráficos.
+- **Futuro (V6):** mais autonomia local e uma plataforma de dados de verdade: arquivos bronze imutáveis, camada prata validada, camada ouro dimensional, painéis de BI e ciência de dados (anomalia, previsão da umidade do solo, recomendação de rega que só sugere). O plano em fases, com o que cada fase precisa provar, está em [plataforma de dados: hoje e plano da V6](docs/arquitetura/plataforma-de-dados.md).
 
 ## Como usei IA
 Assistentes de IA geraram boa parte do código. Eu defini requisitos e arquitetura, revisei cada mudança, testei no hardware e na nuvem reais, auditei a segurança e tomei as decisões. Este repositório é publicado por um exportador automático que barra segredos e dados pessoais antes de qualquer arquivo sair do meu repositório privado.

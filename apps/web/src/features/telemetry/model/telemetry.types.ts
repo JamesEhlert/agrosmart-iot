@@ -20,6 +20,23 @@
  * =====================================================================================
  */
 
+/** v5.86.0 (DATA-01): quantas leituras o ponto resume e os extremos reais de cada sensor no intervalo. */
+export interface TelemetryAgg {
+  n: number;
+  /** Mínima por campo da API (`soil_moisture`, `air_temp`…). */
+  min: Record<string, number>;
+  /** Máxima por campo da API. */
+  max: Record<string, number>;
+}
+
+/** v5.86.0 (DATA-01): como o servidor montou os pontos de uma consulta com `agg=auto`. */
+export interface TelemetryAggMeta {
+  /** `rollup` = resumos de 15 min; `raw` = leitura bruta (período curto). */
+  mode: 'rollup' | 'raw';
+  /** Tamanho do intervalo de cada ponto, em segundos (0 = leituras sem agrupar). */
+  bucketS: number;
+}
+
 export interface TelemetryModel {
   // 1. Grandezas dos 6 Sensores Ambientais e de Solo (Bloco 'sensors')
   airTemp: number;
@@ -40,6 +57,11 @@ export interface TelemetryModel {
   /** v5.67.0: falhas de leitura do BMP280 desde o boot (0 quando a versão não envia). */
   bmpErrors?: number;
   timestamp: Date;
+  /**
+   * v5.86.0 (DATA-01): presente quando o ponto RESUME um intervalo (GetTelemetry 5.31.0+ com `agg=auto`).
+   * Nesse caso `timestamp` é o início do intervalo e os valores dos sensores são médias.
+   */
+  agg?: TelemetryAgg | null;
 
   // 2. Métricas de Observabilidade e Saúde FreeRTOS (Bloco 'sys' - Schema V2)
   fw: string | null;
@@ -182,4 +204,6 @@ export interface TelemetryHistoryResponse {
   coveredStartTs: number | null;
   coveredEndTs: number | null;
   nextToken: string | null;
+  /** v5.86.0 (DATA-01): null quando o servidor respondeu pelo caminho antigo (sem resumos). */
+  agg?: TelemetryAggMeta | null;
 }

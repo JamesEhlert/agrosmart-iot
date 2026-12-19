@@ -1,11 +1,13 @@
 # Modelo de dados
 
-Onde cada dado mora, quem escreve, quem lê e por quanto tempo fica. São quatro lugares:
+Onde cada dado mora, quem escreve, quem lê e por quanto tempo fica:
 
 ```mermaid
 flowchart LR
   E[Estação ESP32<br/>NVS + cartão microSD] -- MQTT --> I[AWS IoT Core]
   I -- regra de telemetria --> D[(DynamoDB<br/>AgroTelemetryData_V5)]
+  D -- stream, só as chaves --> X[Função de resumos]
+  X --> Q[(DynamoDB<br/>AgroTelemetryRollup_V5)]
   I -- ACK e presença --> L[Lambdas]
   L --> F[(Firestore<br/>agrosmart-v5)]
   S[Site] -- REST --> L
@@ -109,8 +111,33 @@ Gravada pela regra do AWS IoT Core a partir do tópico de telemetria da estaçã
 | `sensors` | `air_temp`, `air_humidity`, `soil_moisture` (%), `soil_raw`, `soil_fault`, `soil_fault_kind` (só em falha: `high` ou `low`), `soil_mv` (tensão no pino, diagnóstico), `light_level`, `rain_raw`, `rain_pct`, `rain_detected`, `uv_index`, `pressure_hpa` (só com barômetro e leitura válida) |
 | `sys` | versão do firmware, partição, versão do formato (`schema`), saúde do hardware, uso do cartão e da fila, memória, contadores de erro (desde o formato 3, um contador só aparece quando é maior que zero) |
 
-Lida pela Lambda GetTelemetry (gráficos e tabela, até 90 dias por consulta) e pelo agendador (última
-leitura). O site nunca acessa o DynamoDB direto.
+Lida pela Lambda GetTelemetry (tabela e gráficos curtos, até 90 dias por consulta), pela função de resumos
+(só leitura) e pelo agendador (última leitura). O site nunca acessa o DynamoDB direto.
+
+### `AgroTelemetryRollup_V5` — resumos de 15 minutos (desde a função de resumos 5.0.0)
+Dado **derivado** da tabela acima: pode ser apagado e refeito a qualquer momento
+([ADR 0017](../adr/0017-fifteen-minute-rollups-for-long-charts.md),
+[plataforma de dados](../arquitetura/plataforma-de-dados.md)).
+
+| Chave | Tipo | Significado |
+|---|---|---|
+| `device_id` (partição) | texto | estação |
+| `bucket` (ordenação) | texto | `15m#AAAA-MM-DD`: um item por estação por **dia UTC** |
+
+| Campo | Conteúdo |
+|---|---|
+| `slots_z` | binário: JSON compacto comprimido (zlib) com 96 intervalos de 15 min. Para cada intervalo, quantas leituras houve; para cada sensor do gráfico (`soil_moisture`, `air_temp`, `air_humidity`, `pressure_hpa`, `light_level`, `rain_pct`, `uv_index`), quantidade válida, média, mínima e máxima |
+| `day`, `schema`, `res_s` | dia (`AAAA-MM-DD`), versão do formato (1) e tamanho do intervalo em segundos (900) |
+| `raw_count`, `slots_with_data` | leituras brutas resumidas no dia e intervalos que têm pelo menos uma |
+| `day_summary` | por sensor: quantidade, média, mínima e máxima do dia (legível sem descomprimir) |
+| `rev`, `updated_at` | contador de gravações (trava otimista: duas execuções ao mesmo tempo não se atropelam) e hora da última |
+
+Regras de validade (iguais na gravação e na leitura, com teste que compara as duas): solo com `soil_fault` não
+entra; temperatura e umidade do ar não entram com `sys.aht_ok` falso; pressão só entre 300 e 1100 hPa; leitura
+com relógio antes de 2024 ou mais de 1 dia no futuro é ignorada. Nenhum dado pessoal: só números de sensores.
+
+Gravada só pela função `AgroSmart_V5_TelemetryRollup`, chamada pelo *stream* da tabela de telemetria (que
+entrega só as chaves de cada gravação). Lida pela GetTelemetry com `agg=auto` (permissão só de leitura).
 
 ### `AgroSmart_RateLimit_V5` — limite de pedidos
 Chave `rl_key` = `<tipo>:<sujeito>:<janela de 60 s>`; `attempt_count` é incrementado numa única operação
@@ -133,7 +160,8 @@ item depois de ~2 min (TTL). O sujeito é guardado como *hash*, não como UID.
 
 | Dado | Hoje | Planejado |
 |---|---|---|
-| Telemetria (DynamoDB) | sem expiração | resumos diários e expiração da leitura bruta |
+| Telemetria bruta (DynamoDB) | sem expiração | arquivar em armazenamento barato e só então expirar ([plano da V6](../arquitetura/plataforma-de-dados.md)) |
+| Resumos de 15 min (DynamoDB) | sem expiração (cerca de 1 MB por estação por ano); dado derivado, refeito da leitura bruta | — |
 | Comandos e histórico (Firestore) | sem expiração | expiração automática (TTL) por tipo |
 | Limite de pedidos | ~2 min (TTL) | — |
 | Histórico no cartão | 180 dias | — |

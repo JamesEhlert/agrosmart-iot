@@ -20,3 +20,4 @@ Short records of important decisions: the context, what was decided, and the tra
 | [0014](0014-ota-only-in-the-field-with-probation.md) | OTA only in the field, with a probation period |
 | [0015](0015-test-image-only-on-ubuntu-lts.md) | The test image follows Ubuntu LTS only |
 | [0016](0016-manual-deploys-with-diagnose-and-confirm.md) | Manual deploys with a diagnose and confirm step |
+| [0017](0017-fifteen-minute-rollups-for-long-charts.md) | Fifteen-minute rollups for long charts, raw readings kept |

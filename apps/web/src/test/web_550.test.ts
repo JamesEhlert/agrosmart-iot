@@ -106,9 +106,10 @@ describe('WEB-550 localização da estação e fuso', () => {
       'pages/MonitorPage.tsx',
     ];
     // conta os argumentos de cada chamada respeitando parênteses aninhados
-    const argCounts = (code: string): number[] => {
+    // web 5.86.0: três chamadas do gráfico passaram para `formatSpanMoment` (mesmo fuso, com o ano em
+    // períodos de meses); as duas funções contam, e nas duas o fuso é o 2º argumento.
+    const argCounts = (code: string, key: string): number[] => {
       const out: number[] = [];
-      const key = 'formatWithDeviceTimezone(';
       for (let i = code.indexOf(key); i >= 0; i = code.indexOf(key, i + 1)) {
         let depth = 1;
         let commas = 0;
@@ -124,7 +125,7 @@ describe('WEB-550 localização da estação e fuso', () => {
     };
     let total = 0;
     for (const f of files) {
-      for (const n of argCounts(src(f))) {
+      for (const n of [...argCounts(src(f), 'formatWithDeviceTimezone('), ...argCounts(src(f), 'formatSpanMoment(')]) {
         total++;
         expect(n, f).toBeGreaterThanOrEqual(2);
       }

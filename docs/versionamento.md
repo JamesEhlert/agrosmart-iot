@@ -15,13 +15,14 @@ parte tem a sua própria versão**, e uma mudança só aumenta a versão da part
 | Agendador (Lambda Scheduler_Logic) | 5.34.0 | `sched-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_Scheduler_Logic.py`](../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
 | Presença (Lambda PresenceToFirestore) | 5.29.1 | `presence-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` |
 | Leituras (Lambda GetTelemetry) | 5.29.0 | `tel-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` e campo `fw_backend` dos logs, em [`AgroSmart_V5_GetTelemetry.py`](../cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetry.py) |
+| Resumos da telemetria (Lambda TelemetryRollup) | — (5.0.0 no código; ainda não implantada) | `rollup-vX.Y.Z` (desde 5.0.0) | cabeçalho `VERSAO:` e constante `VERSAO`, em [`AgroSmart_V5_TelemetryRollup.py`](../cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/AgroSmart_V5_TelemetryRollup.py) |
 | Autorizador (Lambda Node.js) | 5.33.0 | — | cabeçalho `VERSAO:` (o cabeçalho ainda diz 5.32.0; o código no ar é o de 23/11, 5.33.0) |
 | Regras do Firestore | 5.36.0 | `rules-vX.Y.Z` | comentário `VERSAO:` no topo de [`firestore.rules`](../cloud/firebase/firestore.rules) |
 | Repositório (CI, documentação, testes publicados) | 1.16.15 | `repo-vX.Y.Z` | [`CHANGELOG.md`](../CHANGELOG.md) |
 | Supervisor externo ESP32-C3 | 1.0.0 (código; ainda não gravado na placa) | — (publicado junto de uma `repo-v`) | `SUP_VERSION` em [`platformio.ini`](../firmware/supervisor-c3/platformio.ini) do supervisor |
 
 As tags `cmd-v`, `ack-v`, `rules-v` e `tel-v` passaram a ser usadas a partir das versões 5.40.0, 5.35.0,
-5.33.0 e 5.29.0. As Lambdas sem tag própria seguem a mesma regra de versão; a tag é criada na próxima mudança
+5.33.0 e 5.29.0; a `rollup-v` nasce com a função, na 5.0.0 (dezembro de 2026). As Lambdas sem tag própria seguem a mesma regra de versão; a tag é criada na próxima mudança
 de cada uma. Uma tag que aparece no histórico mas não está na tabela marca uma versão que foi
 **revertida** (o motivo fica no CHANGELOG): o histórico não é reescrito.
 

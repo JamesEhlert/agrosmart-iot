@@ -36,6 +36,9 @@ COMPONENTS = {
     # repo 1.16.12 (16/12/2026): tel-v was documented (CONTRIBUTING, versioning) but missing here, so
     # tel-v5.29.0 got "skip (not a release tag)" and no GitHub Release.
     "tel": ("Telemetry reading function", ("tel", "gettelemetry"), "cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/"),
+    # rollup 5.0.0 (18/12/2026, DATA-01): the function that keeps the 15-minute summaries of the telemetry.
+    "rollup": ("Telemetry summary function", ("rollup", "telemetryrollup"),
+               "cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/"),
 }
 TAG_RE = re.compile(r"^(?P<comp>" + "|".join(COMPONENTS) + r")-v(?P<ver>\d+\.\d+\.\d+)$")
 # Shaped like a component tag ("abc-v1.2.0") but with a prefix COMPONENTS does not know: an error, not a skip.

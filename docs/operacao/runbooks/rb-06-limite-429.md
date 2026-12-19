@@ -15,6 +15,7 @@
 | Proteção do relé, por estação | 6 LIGAR seguidos, depois 1 a cada 30 s; 2 s entre fechar e reabrir | SendCommand **e** firmware | RN-006 |
 | Resgate de passe de convidado | 6 tentativas/min por IP; 30 falhas em 15 min bloqueiam os códigos errados por 10 min (o certo entra, desde a 5.46.0) | SendCommand | RN-051 |
 | Uso do convidado | 5 min por acionamento, 30 min por sessão, intervalo entre LIGAR | SendCommand | RN-052 |
+| Leituras (`GET /telemetry`), em janela de 60 s | Titular: 120/min.<br>Convidado: 60/min **por sessão**.<br>Leitura curta custa 1; período, gráfico ou página grande custa 5 | GetTelemetry (desde a 5.30.0) | RN-056 |
 
 **DESLIGAR nunca é barrado pela proteção do relé.** Pelo limite por pessoa, só numa inundação (3× o
 limite).
@@ -30,6 +31,10 @@ limite).
      sentido.
    - **Titular batendo no limite por pessoa:** quase sempre é o site repetindo pedidos (um botão
      apertado várias vezes, uma aba duplicada). Feche as abas extras.
+   - **Leituras (motivo `telemetry_rate_limited`):** o site normal gasta cerca de 30 por minuto mesmo
+     esperando a confirmação de um comando. Bater em 120 (titular) ou 60 (convidado) quase sempre é
+     muitas abas abertas na mesma conta ou na mesma sessão. No log da função de leituras, o aviso
+     `tel_rate_limit_fallback_ram` diz que o contador está só na memória (sem acesso à tabela de limites).
 3. **Pico de 4XX (alarme) sem queixa de ninguém:** provavelmente um robô ou um teste.
    - **Confirmar:** o log de acesso da API mostra rotas, códigos e horários. O IP fica guardado por 30
      dias e não deve ser copiado para fora da AWS.

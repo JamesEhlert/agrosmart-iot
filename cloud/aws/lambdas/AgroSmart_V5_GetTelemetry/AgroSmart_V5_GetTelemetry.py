@@ -4,14 +4,51 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetr
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 & 3 — F1.1, F1.5, F3.3, F3.4)
 DATA DE CRIACAO: 2026-02-18 06:45
-ULTIMA ATT: 2026-12-10T10:30:00Z (UTC)
-VERSAO: v5.29.0 (FLAG-01: REQUIRE_AUTH/ENFORCE_DEVICE_OWNERSHIP fail-closed)
+ULTIMA ATT: 2026-12-18T01:30:00Z (UTC)
+VERSAO: v5.31.0 (DATA-01: graficos de periodos longos pelos resumos de 15 min)
 =====================================================================================
 PROPÓSITO ARQUITETURAL:
 Função AWS Lambda acionada pelo Amazon API Gateway (`GET /telemetry`) para consultar
 séries temporais de telemetria armazenadas na tabela `AgroTelemetryData_V5` do Amazon
 DynamoDB, com validação estrita de propriedade Multi-Tenant (`owner_uid`) ou sessão
 temporária Zero-Credential (`demo_sid` e `demo_device_id`) via `private/demo_auth`.
+
+CHANGELOG v5.31.0 (2026-12-18, backlog DATA-01: gráficos leves em períodos longos):
+- Parâmetro novo e opcional `agg=auto` (com `start_time`/`end_time`). Sem ele, NADA muda (v5.30.0).
+  - Período de até 6 h: lê a leitura bruta como antes; se passar do número de pontos pedido, agrupa em
+    intervalos (1, 2, 5... min) com MÉDIA, mínima e máxima de verdade (antes: 1 leitura a cada N, que
+    escondia picos).
+  - Período maior: lê a tabela de resumos `AgroTelemetryRollup_V5` (1 item por dia com 96 intervalos de
+    15 min, mantida pela Lambda TelemetryRollup). 24 h = 2 itens em vez de ~2.900; 1 ano = ~366 itens
+    (antes, 7 dias já vinha cortado em 6.000 leituras). Os últimos 30 a 45 min vêm sempre da leitura bruta,
+    para o fim do gráfico estar em dia mesmo se o resumo atrasar.
+  - O servidor escolhe o tamanho do intervalo (15 min ... 7 dias) para caber em `downsample` pontos
+    (padrão 240, teto 400) e alinha os intervalos ao fuso da estação (`tz`, em minutos).
+  - Cada ponto tem o formato de uma leitura (`timestamp` = início do intervalo, `sensors` = médias) mais o
+    bloco `agg` (`n`, `min`, `max`). Sensor sem leitura válida no intervalo: solo sai com `soil_fault`,
+    ar com `sys.aht_ok=false` (o site já interrompe a linha nesses casos).
+  - Janela máxima com `agg=auto`: 400 dias (`MAX_AGG_WINDOW_SEC`); sem ele continua 90 dias.
+  - Resumo fora do ar, sem permissão ou sem nenhum dia no período: WARN `telemetry_rollup_unavailable`
+    (só o tipo do erro) e a resposta sai pelo caminho antigo. `ROLLUP_TABLE` vazia desliga os resumos.
+- Mesmas travas de antes, na mesma ordem: limite de pedidos (custo 5), posse da estação ou sessão do
+  convidado, e só então qualquer leitura. O convidado recebe os pontos pela mesma projeção (TEL-PROJ-01;
+  `agg` entrou em `GUEST_TOP_FIELDS` porque o site passou a ler).
+
+CHANGELOG v5.30.0 (2026-12-15, backlog API-05, TEL-PROJ-01, LOG-MIN-01 e CORS-02):
+- API-05: limite de pedidos em janela fixa de 60 s na tabela `AgroSmart_RateLimit_V5` (a mesma da SendCommand),
+  ANTES de qualquer leitura no Firestore ou no DynamoDB. Orçamento por minuto: titular 120 (por UID), convidado
+  60 (por sessão `demo_sid`). Custo de cada pedido: leitura curta (sem janela de tempo e `limit` <= 10, como a
+  "última leitura" a cada 30 s e a conferência da válvula a cada 2,5 s) = 1; consulta por período, gráfico ou
+  página grande = 5. Estourou: HTTP 429 `reason=telemetry_rate_limited`, `retry_after_sec` e `Retry-After`
+  (o site já trata o 429). DynamoDB fora do ar ou sem permissão: plano B em RAM por container, WARN
+  `tel_rate_limit_fallback_ram` no máximo 1 vez a cada 5 min. `TEL_RATE_OWNER_PER_MIN`/`TEL_RATE_DEMO_PER_MIN`
+  = 0 desliga. A chave guarda só um hash do UID/sessão (nunca o valor).
+- TEL-PROJ-01: o convidado recebe só os campos que o site lê (`GUEST_*_FIELDS`, conferidos contra o código do
+  site no teste `test_get_telemetry_v530.py`). Campo novo do firmware não chega ao convidado até alguém decidir.
+  O titular continua recebendo a linha inteira.
+- LOG-MIN-01: nenhuma linha de log leva o UID inteiro. `user_id` vira `uid8` (8 primeiros caracteres) +
+  `uid_hash` (SHA-256, 12 hex), igual à SendCommand 5.46.0; UID dentro de texto de erro vira `<uid8…>`.
+- CORS-02: sem `ALLOWED_ORIGINS`, o padrão tem só os domínios oficiais (localhost só pela variável).
 
 CHANGELOG v5.29.0 (2026-12-10, auditoria de segurança de 10/12: FLAG-01):
 - `REQUIRE_AUTH` e `ENFORCE_DEVICE_OWNERSHIP` só desligam com o valor explícito "false". Antes, qualquer
@@ -51,6 +88,7 @@ import math
 import os
 import re
 import time
+import zlib
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -75,6 +113,7 @@ def _agro_fetch_secret_or_ssm(secret_id: str, region_name: str = "us-east-2", bo
 
 from boto3.dynamodb.conditions import Key
 from botocore.config import Config as BotoConfig
+from botocore.exceptions import ClientError
 
 # =====================================================================================
 # CONTEXTVARS E LOG ESTRUTURADO JSON COM CRONÓMETRO DE EXECUÇÃO (ELAPSED_MS)
@@ -96,10 +135,36 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
 _LOG_RANK = {"DEBUG": 10, "INFO": 20, "WARN": 30, "WARNING": 30, "ERROR": 40}
 
 
+def _uid8(uid: Any) -> str:
+    """v5.30.0 (LOG-MIN-01): os 8 primeiros caracteres do UID (o titular reconhece "sou eu")."""
+    return str(uid).strip()[:8]
+
+
+def _uid_hash(uid: Any) -> str:
+    """v5.30.0 (LOG-MIN-01): pseudônimo estável do UID (SHA-256, 12 hex), igual ao da SendCommand."""
+    return hashlib.sha256(str(uid).strip().encode("utf-8")).hexdigest()[:12]
+
+
+def _mask_uid_fields(fields: Dict[str, Any], uid: Optional[str]) -> None:
+    """v5.30.0 (LOG-MIN-01): troca `user_id` por `uid8` + `uid_hash` e tira o UID inteiro de textos."""
+    explicit = fields.pop("user_id", None)
+    alvo = str(explicit or uid or "").strip()
+    if not alvo:
+        return
+    fields.setdefault("uid8", _uid8(alvo))
+    fields.setdefault("uid_hash", _uid_hash(alvo))
+    if len(alvo) < 9:
+        return
+    troca = f"<{_uid8(alvo)}…>"
+    for k, v in list(fields.items()):
+        if isinstance(v, str) and alvo in v:
+            fields[k] = v.replace(alvo, troca)
+
+
 def _log(level: str, event_name: str, **fields: Any) -> None:
     """
-    Emite log estruturado em JSON no CloudWatch com `request_id`, `user_id`,
-    `device_id` e `elapsed_ms` injetados automaticamente via `contextvars`.
+    Emite log estruturado em JSON no CloudWatch com `request_id`, `uid8`/`uid_hash`
+    (nunca o UID inteiro, v5.30.0), `device_id` e `elapsed_ms` injetados via `contextvars`.
     """
     lvl_upper = level.upper()
     if _LOG_RANK.get(lvl_upper, 20) < _LOG_RANK.get(LOG_LEVEL, 20):
@@ -109,9 +174,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     if rid and "request_id" not in fields:
         fields["request_id"] = rid
 
-    uid = _current_user_id.get()
-    if uid and "user_id" not in fields:
-        fields["user_id"] = uid
+    _mask_uid_fields(fields, _current_user_id.get())
 
     did = _current_device_id.get()
     if did and "device_id" not in fields:
@@ -125,7 +188,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "GetTelemetry",
-        "fw_backend": "v5.29.0",
+        "fw_backend": "v5.31.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -176,11 +239,11 @@ MAX_DOWNSAMPLE_POINTS = 1500
 
 TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "3600"))
 
+# v5.30.0 (CORS-02): o padrão tem só os domínios oficiais. Para testar o site local (localhost:5173),
+# coloque a origem na variável ALLOWED_ORIGINS; sem a variável, localhost não vale em produção.
 DEFAULT_ALLOWED_ORIGINS = (
     "https://agrosmart-v5.web.app,"
-    "https://agrosmart-v5.firebaseapp.com,"
-    "http://localhost:5173,"
-    "http://127.0.0.1:5173"
+    "https://agrosmart-v5.firebaseapp.com"
 )
 ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS).strip()
 # v5.28.0 (CORS-01): curinga "*" nunca vale (fail-closed). Se aparecer na configuração, é ignorado;
@@ -192,6 +255,79 @@ if "*" in [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",")]:
 
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
 
+
+def _env_nonneg_int(name: str, default: int) -> int:
+    """Inteiro >= 0 do ambiente; valor ausente, inválido ou negativo volta ao padrão."""
+    try:
+        val = int(str(os.getenv(name, str(default))).strip())
+    except (TypeError, ValueError):
+        return default
+    return val if val >= 0 else default
+
+
+# v5.30.0 (API-05): limite de pedidos por pessoa (titular) e por sessão (convidado), janela fixa de 60 s.
+RATE_LIMIT_TABLE = os.getenv("RATE_LIMIT_TABLE", "AgroSmart_RateLimit_V5").strip()
+TEL_RATE_WINDOW_SEC = 60
+TEL_RATE_OWNER_PER_MIN = _env_nonneg_int("TEL_RATE_OWNER_PER_MIN", 120)
+TEL_RATE_DEMO_PER_MIN = _env_nonneg_int("TEL_RATE_DEMO_PER_MIN", 60)
+TEL_RATE_LIGHT_MAX_LIMIT = 10   # sem janela de tempo e limit <= 10 = leitura curta
+TEL_RATE_COST_LIGHT = 1
+TEL_RATE_COST_HEAVY = 5         # período, gráfico ou página grande (até 3.000/6.000 itens lidos)
+MAX_TRACKED_RATE_KEYS = 2000
+RATE_FALLBACK_LOG_EVERY_SEC = 300.0
+_ram_rate_windows: Dict[str, Tuple[int, int]] = {}
+_rate_fallback_logged_mono: Dict[str, float] = {}
+
+# v5.31.0 (DATA-01): gráficos pelos resumos de 15 min (tabela mantida pela Lambda TelemetryRollup).
+# O formato do resumo (AGG_SCHEMA, 96 intervalos, zlib+JSON) é o mesmo de AgroSmart_V5_TelemetryRollup.py;
+# o teste test_get_telemetry_v531.py grava com uma função e lê com a outra para garantir que não divergem.
+ROLLUP_TABLE = os.getenv("ROLLUP_TABLE", "AgroTelemetryRollup_V5").strip()
+AGG_SCHEMA = 1
+AGG_RES_S = 900
+AGG_SLOTS_PER_DAY = 86400 // AGG_RES_S
+AGG_BUCKET_PREFIX = "15m#"
+AGG_SENSORS = (
+    "soil_moisture", "air_temp", "air_humidity", "pressure_hpa", "light_level", "rain_pct", "uv_index",
+)
+AGG_PRESSURE_MIN_HPA = 300.0
+AGG_PRESSURE_MAX_HPA = 1100.0
+AGG_RAW_MAX_SPAN_SEC = _env_nonneg_int("AGG_RAW_MAX_SPAN_SEC", 6 * 3600)   # até aqui: leitura bruta
+MAX_AGG_WINDOW_SEC = _env_nonneg_int("MAX_AGG_WINDOW_SEC", 400 * 86400) or 400 * 86400
+AGG_TAIL_SEC = 1800               # os últimos 30 a 45 min saem sempre da leitura bruta
+AGG_TAIL_MAX_ITEMS = 400
+AGG_DEFAULT_POINTS = 240
+AGG_MAX_POINTS = 400
+AGG_MAX_ROLLUP_PAGES = 8          # ~8 MB de resumos (~3 KB por dia: mais de 5 anos)
+AGG_ROLLUP_LADDER = (900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800)
+AGG_RAW_LADDER = (60, 120, 300, 600, 900, 1800, 3600)
+AGG_TZ_MIN_MINUTES = -720
+AGG_TZ_MAX_MINUTES = 840
+
+# v5.30.0 (TEL-PROJ-01): campos que o convidado recebe = os que o site lê (telemetry.schema.ts e
+# telemetryApi.ts). O teste test_get_telemetry_v530.py confere estas listas contra o código do site:
+# se o site passar a ler um campo novo, o teste falha até alguém decidir se o convidado pode vê-lo.
+GUEST_TOP_FIELDS = frozenset({
+    "device_id", "timestamp", "telemetry_seq", "telemetry_id", "valve_state", "sensors", "sys",
+    "agg",  # v5.31.0 (DATA-01): quantidade, mínima e máxima do intervalo (só dos sensores acima)
+})
+GUEST_SENSOR_FIELDS = frozenset({
+    "air_temp", "air_humidity", "soil_moisture", "soil_raw", "soil_fault", "soil_fault_kind", "soil_mv",
+    "light_level", "rain_raw", "rain_pct", "rain_detected", "uv_index", "pressure_hpa",
+    "battery_v", "battery_pct",
+})
+GUEST_SYS_FIELDS = frozenset({
+    "fw", "part", "health", "uptime_s", "heap", "rssi", "boot_id", "boot_count", "session_seq",
+    "reset_reason", "ts_source", "tele_int_ms", "soil_dry", "soil_wet", "wifi_disc", "mqtt_reconn",
+    "valve_state", "battery_v", "battery_pct",
+    "sd_ok", "rtc_ok", "aht_ok", "soil_fault", "sd_err", "sd_err_ago", "corrupt_lines", "rain_interlocks",
+    "bmp_err", "aht_hum_frozen", "aht_drift", "safe", "crash_streak", "i2c_err", "i2c_rec", "aht_frozen",
+    "tel_trim", "sd_used_pct", "sd_free_mb", "hist_days", "hist_del", "pending_bytes", "tel_unconf",
+    "sd_vfail", "sd_repair", "sd_lost", "q_full",
+    "disp", "disp_def", "disp_left_s", "btn_min", "btn_fault", "disp_tap_ign", "disp_pause",
+    "ack_outbox_used", "ack_outbox_free", "ack_outbox_pending", "ack_outbox_fault", "flood_rejects",
+    "cmd_rejected", "ack_write_fail", "ack_abandoned", "ack_repaired", "nvs_free",
+})
+
 _DEFAULT_BOTO_CONFIG = BotoConfig(
     connect_timeout=3,
     read_timeout=3,
@@ -200,6 +336,8 @@ _DEFAULT_BOTO_CONFIG = BotoConfig(
 
 dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION, config=_DEFAULT_BOTO_CONFIG)
 table = dynamodb.Table(TABLE_NAME)
+# v5.30.0 (API-05): cliente de baixo nível para o UpdateItem condicional do limite de pedidos.
+ddb_client = boto3.client("dynamodb", region_name=AWS_REGION, config=_DEFAULT_BOTO_CONFIG)
 
 try:
     import firebase_admin
@@ -270,7 +408,10 @@ def _resolve_cors_origin(event: Optional[Dict[str, Any]] = None) -> Optional[str
 
 
 def build_response(
-    status_code: int, body: Dict[str, Any], event: Optional[Dict[str, Any]] = None
+    status_code: int,
+    body: Dict[str, Any],
+    event: Optional[Dict[str, Any]] = None,
+    extra_headers: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Constrói resposta HTTP padronizada mantendo compatibilidade total com Web."""
     if status_code >= 400 and isinstance(body, dict):
@@ -288,6 +429,8 @@ def build_response(
     }
     if cors_origin:
         headers_out["Access-Control-Allow-Origin"] = cors_origin
+    if extra_headers:
+        headers_out.update(extra_headers)
 
     return {
         "statusCode": status_code,
@@ -743,6 +886,146 @@ def _has_enough_lambda_time(context: Any) -> bool:
         return True
 
 
+# =====================================================================================
+# v5.30.0 (API-05): LIMITE DE PEDIDOS POR PESSOA / SESSÃO DE CONVIDADO
+# =====================================================================================
+def _hash_rate_subject(raw: str) -> str:
+    """Identificador curto e estável para a chave do limite (nunca grava o UID ou a sessão por inteiro)."""
+    return hashlib.sha256(str(raw).encode("utf-8")).hexdigest()[:16]
+
+
+def _rate_window(now_epoch: int) -> Tuple[int, int]:
+    """Janela fixa de 60 s: (número da janela, segundos até a próxima, no mínimo 1)."""
+    window = int(now_epoch) // TEL_RATE_WINDOW_SEC
+    retry_after = max(1, (window + 1) * TEL_RATE_WINDOW_SEC - int(now_epoch))
+    return window, retry_after
+
+
+def _request_cost(has_time_window: bool, limit: int) -> int:
+    """Leitura curta (sem período, limit <= 10) custa 1; período, gráfico ou página grande custa 5."""
+    if not has_time_window and int(limit) <= TEL_RATE_LIGHT_MAX_LIMIT:
+        return TEL_RATE_COST_LIGHT
+    return TEL_RATE_COST_HEAVY
+
+
+def _log_rate_fallback(reason: str, **fields: Any) -> None:
+    """WARN do plano B no máximo 1 vez a cada 5 min por motivo (não inunda o log nem o alarme de WARN)."""
+    now_m = time.monotonic()
+    last = _rate_fallback_logged_mono.get(reason)
+    if last is not None and (now_m - last) < RATE_FALLBACK_LOG_EVERY_SEC:
+        return
+    _rate_fallback_logged_mono[reason] = now_m
+    _log("WARN", "tel_rate_limit_fallback_ram", reason=reason, **fields)
+
+
+def _consume_ram_rate_window(rl_key: str, window: int, max_count: int, cost: int) -> bool:
+    """Plano B em RAM (por container) quando o DynamoDB falha ou não está configurado."""
+    if len(_ram_rate_windows) >= MAX_TRACKED_RATE_KEYS:
+        for k in [k for k, v in _ram_rate_windows.items() if v[0] < window]:
+            _ram_rate_windows.pop(k, None)
+        while len(_ram_rate_windows) >= MAX_TRACKED_RATE_KEYS:
+            _ram_rate_windows.pop(next(iter(_ram_rate_windows)), None)
+    w, n = _ram_rate_windows.get(rl_key, (window, 0))
+    if w != window:
+        n = 0
+    if n + cost > max_count:
+        _ram_rate_windows[rl_key] = (window, n)
+        return False
+    _ram_rate_windows[rl_key] = (window, n + cost)
+    return True
+
+
+def _consume_rate_window(prefix: str, subject: str, max_count: int, cost: int, now_epoch: int) -> Tuple[bool, int]:
+    """
+    Consome `cost` unidades da janela de 60 s de `prefix:subject` (mesmo desenho da SendCommand 5.40.0):
+      - `UpdateItem` com `ConditionExpression` (atômico sob concorrência) e TTL `expires_at`;
+      - `ConditionalCheckFailedException` -> (False, segundos até a próxima janela);
+      - outro erro (ou tabela não configurada) -> plano B em RAM, WARN espaçado.
+    `max_count <= 0` desliga (sempre permite, sem tocar no DynamoDB).
+    """
+    window, retry_after = _rate_window(now_epoch)
+    if max_count <= 0:
+        return True, retry_after
+    cost = max(1, int(cost))
+    if cost > max_count:
+        return False, retry_after
+    rl_key = f"{prefix}:{subject}:{window}"
+    if not RATE_LIMIT_TABLE:
+        _log_rate_fallback("rate_limit_table_unconfigured", kind=prefix)
+        return _consume_ram_rate_window(rl_key, window, max_count, cost), retry_after
+    try:
+        ddb_client.update_item(
+            TableName=RATE_LIMIT_TABLE,
+            Key={"rl_key": {"S": rl_key}},
+            UpdateExpression=(
+                "ADD attempt_count :cost "
+                "SET expires_at = if_not_exists(expires_at, :exp), last_attempt_epoch = :now"
+            ),
+            ConditionExpression="attribute_not_exists(attempt_count) OR attempt_count <= :room",
+            ExpressionAttributeValues={
+                ":cost": {"N": str(cost)},
+                ":room": {"N": str(int(max_count) - cost)},
+                ":exp": {"N": str((window + 2) * TEL_RATE_WINDOW_SEC)},
+                ":now": {"N": str(int(now_epoch))},
+            },
+        )
+        return True, retry_after
+    except ClientError as exc:
+        err_code = exc.response.get("Error", {}).get("Code", "") if hasattr(exc, "response") else ""
+        if err_code == "ConditionalCheckFailedException":
+            return False, retry_after
+        _log_rate_fallback("dynamodb_client_error", error_code=err_code or "unknown", kind=prefix)
+        return _consume_ram_rate_window(rl_key, window, max_count, cost), retry_after
+    except Exception as exc:
+        _log_rate_fallback("dynamodb_unexpected_error", error_type=type(exc).__name__, kind=prefix)
+        return _consume_ram_rate_window(rl_key, window, max_count, cost), retry_after
+
+
+def _check_rate_limit(
+    user_uid: str, is_demo: bool, demo_sid: str, has_time_window: bool, limit: int,
+    now_epoch: Optional[int] = None,
+) -> Optional[int]:
+    """Aplica o API-05. Devolve None se pode seguir, ou os segundos do `Retry-After` para o HTTP 429."""
+    if not user_uid:
+        return None
+    now_epoch = int(time.time()) if now_epoch is None else int(now_epoch)
+    if is_demo:
+        prefix, subject, max_count = "tel_demo", _hash_rate_subject(demo_sid or user_uid), TEL_RATE_DEMO_PER_MIN
+    else:
+        prefix, subject, max_count = "tel_user", _hash_rate_subject(user_uid), TEL_RATE_OWNER_PER_MIN
+    cost = _request_cost(has_time_window, limit)
+    ok, retry_after = _consume_rate_window(prefix, subject, max_count, cost, now_epoch)
+    if ok:
+        return None
+    _log("WARN", "telemetry_rate_limited", is_demo=is_demo, cost=cost, max_per_min=max_count,
+         retry_after_sec=retry_after)
+    return retry_after
+
+
+# =====================================================================================
+# v5.30.0 (TEL-PROJ-01): O CONVIDADO RECEBE SÓ OS CAMPOS QUE O SITE LÊ
+# =====================================================================================
+def _project_item_for_guest(item: Any) -> Dict[str, Any]:
+    """Cópia da linha só com os campos permitidos (raiz, `sensors` e `sys`). Campo desconhecido não sai."""
+    if not isinstance(item, dict):
+        return {}
+    out: Dict[str, Any] = {}
+    for key in GUEST_TOP_FIELDS:
+        if key not in item:
+            continue
+        if key == "sensors":
+            val = item[key]
+            if isinstance(val, dict):
+                out[key] = {k: v for k, v in val.items() if k in GUEST_SENSOR_FIELDS}
+        elif key == "sys":
+            val = item[key]
+            if isinstance(val, dict):
+                out[key] = {k: v for k, v in val.items() if k in GUEST_SYS_FIELDS}
+        else:
+            out[key] = item[key]
+    return out
+
+
 def _query_dynamodb_window(
     key_condition: Any,
     target_items_limit: int,
@@ -750,6 +1033,7 @@ def _query_dynamodb_window(
     allow_multi_page: bool = False,
     lightweight_chart_projection: bool = False,
     context: Any = None,
+    chart_flags_projection: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]], int, bool]:
     """Executa a consulta na tabela do DynamoDB com projeção leve opcional e guarda de tempo."""
     collected: List[Dict[str, Any]] = []
@@ -771,7 +1055,15 @@ def _query_dynamodb_window(
         if current_lek:
             query_params["ExclusiveStartKey"] = current_lek
 
-        if lightweight_chart_projection:
+        if chart_flags_projection:
+            # v5.31.0 (DATA-01): sensores + as 2 marcas de falha que decidem se a leitura vale no gráfico.
+            query_params["ProjectionExpression"] = "device_id, #ts, #sensors, #sy.aht_ok, #sy.soil_fault"
+            query_params["ExpressionAttributeNames"] = {
+                "#ts": "timestamp",
+                "#sensors": "sensors",
+                "#sy": "sys",
+            }
+        elif lightweight_chart_projection:
             query_params["ProjectionExpression"] = "device_id, #ts, #sensors"
             query_params["ExpressionAttributeNames"] = {
                 "#ts": "timestamp",
@@ -800,6 +1092,381 @@ def _query_dynamodb_window(
             break
 
     return collected, current_lek, pages_fetched, truncated_by_1mb
+
+
+# =====================================================================================
+# v5.31.0 (DATA-01): PONTOS RESUMIDOS PARA OS GRÁFICOS (`agg=auto`)
+# =====================================================================================
+def _agg_num(val: Any) -> Optional[float]:
+    """Número finito ou None (Decimal do DynamoDB, int, float ou texto; booleano não é número)."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError, ArithmeticError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _agg_flag(val: Any, default: bool) -> bool:
+    """Booleano tolerante, como o `parseBoolWithDefault` do site."""
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    if isinstance(val, (int, float, Decimal)):
+        return val != 0
+    txt = str(val).strip().lower()
+    if txt in ("true", "1", "yes", "on"):
+        return True
+    if txt in ("false", "0", "no", "off"):
+        return False
+    return default
+
+
+def _agg_clamp(v: float, lo: float, hi: float) -> float:
+    return lo if v < lo else hi if v > hi else v
+
+
+def _agg_values(item: Dict[str, Any]) -> Dict[str, float]:
+    """
+    Valores VÁLIDOS de uma leitura bruta para o gráfico. Mesmas regras do site (telemetry.schema.ts) e da
+    Lambda TelemetryRollup (`extract_values`): solo fora em `soil_fault`, ar fora sem `aht_ok`, pressão só
+    entre 300 e 1100 hPa, chuva pelo `rain_pct` (ou calculada do `rain_raw`).
+    """
+    sensors = item.get("sensors") if isinstance(item.get("sensors"), dict) else {}
+    sys_blk = item.get("sys") if isinstance(item.get("sys"), dict) else {}
+    out: Dict[str, float] = {}
+
+    soil_fault = _agg_flag(sensors.get("soil_fault"), False) or _agg_flag(sys_blk.get("soil_fault"), False)
+    soil = _agg_num(sensors.get("soil_moisture"))
+    if soil is not None and not soil_fault:
+        out["soil_moisture"] = _agg_clamp(soil, 0.0, 100.0)
+
+    if _agg_flag(sys_blk.get("aht_ok"), True):
+        temp = _agg_num(sensors.get("air_temp"))
+        if temp is not None:
+            out["air_temp"] = temp
+        hum = _agg_num(sensors.get("air_humidity"))
+        if hum is not None:
+            out["air_humidity"] = _agg_clamp(hum, 0.0, 100.0)
+
+    pres = _agg_num(sensors.get("pressure_hpa"))
+    if pres is not None and AGG_PRESSURE_MIN_HPA <= pres <= AGG_PRESSURE_MAX_HPA:
+        out["pressure_hpa"] = pres
+
+    light = _agg_num(sensors.get("light_level"))
+    if light is not None:
+        out["light_level"] = _agg_clamp(light, 0.0, 100.0)
+
+    rain = _agg_num(sensors.get("rain_pct"))
+    if rain is not None:
+        out["rain_pct"] = _agg_clamp(float(round(rain)), 0.0, 100.0)
+    else:
+        rain_raw = _agg_num(sensors.get("rain_raw"))
+        if rain_raw is not None:
+            out["rain_pct"] = _agg_clamp(float(math.trunc(((4095 - rain_raw) * 100) / (4095 - 1500))), 0.0, 100.0)
+
+    uv = _agg_num(sensors.get("uv_index"))
+    if uv is not None:
+        out["uv_index"] = max(0.0, uv)
+    return out
+
+
+def _agg_choose_bucket(span_s: int, max_points: int, ladder: Tuple[int, ...]) -> int:
+    """Menor intervalo da escada que faz o período caber em `max_points` pontos."""
+    span = max(1, int(span_s))
+    for bucket in ladder:
+        if math.ceil(span / bucket) <= max_points:
+            return bucket
+    return ladder[-1]
+
+
+def _agg_bucket_start(ts: int, bucket_s: int, tz_s: int) -> int:
+    """Início do intervalo que contém `ts`, alinhado ao relógio local da estação (`tz_s`)."""
+    return ((int(ts) + tz_s) // bucket_s) * bucket_s - tz_s
+
+
+def _agg_merge(acc: Dict[int, Dict[str, Any]], key: int, n_total: int,
+               per_sensor: Dict[str, Tuple[float, float, float, float]]) -> None:
+    """Soma num intervalo: `per_sensor[nome] = (n, soma, mín, máx)`."""
+    b = acc.get(key)
+    if b is None:
+        b = acc[key] = {"n": 0, "s": {}}
+    b["n"] += int(n_total)
+    for name, (cnt, total, lo, hi) in per_sensor.items():
+        st = b["s"].get(name)
+        if st is None:
+            b["s"][name] = [cnt, total, lo, hi]
+        else:
+            st[0] += cnt
+            st[1] += total
+            if lo < st[2]:
+                st[2] = lo
+            if hi > st[3]:
+                st[3] = hi
+
+
+def _agg_add_raw(acc: Dict[int, Dict[str, Any]], item: Dict[str, Any], bucket_s: int, tz_s: int) -> bool:
+    ts = _agg_num(item.get("timestamp"))
+    if ts is None or ts <= 0:
+        return False
+    vals = _agg_values(item)
+    _agg_merge(acc, _agg_bucket_start(int(ts), bucket_s, tz_s), 1, {k: (1, v, v, v) for k, v in vals.items()})
+    return True
+
+
+def _agg_round(v: float) -> Any:
+    r = round(float(v), 2)
+    return int(r) if r.is_integer() else r
+
+
+def _agg_items(device_id: str, acc: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Um item por intervalo, do mais novo para o mais antigo, no MESMO formato de uma leitura:
+    `timestamp` = início do intervalo, `sensors` = médias, e `agg` = {n, min, max}.
+    """
+    out: List[Dict[str, Any]] = []
+    for key in sorted(acc, reverse=True):
+        b = acc[key]
+        if b["n"] <= 0:
+            continue
+        sensors: Dict[str, Any] = {}
+        mins: Dict[str, Any] = {}
+        maxs: Dict[str, Any] = {}
+        for name in AGG_SENSORS:
+            st = b["s"].get(name)
+            if not st or st[0] <= 0:
+                continue
+            sensors[name] = _agg_round(st[1] / st[0])
+            mins[name] = _agg_round(st[2])
+            maxs[name] = _agg_round(st[3])
+        if "soil_moisture" not in sensors:
+            sensors["soil_fault"] = True     # nenhuma leitura válida do solo no intervalo
+        out.append({
+            "device_id": device_id,
+            "timestamp": int(key),
+            "sensors": sensors,
+            "sys": {"aht_ok": "air_temp" in sensors or "air_humidity" in sensors},
+            "agg": {"n": int(b["n"]), "min": mins, "max": maxs},
+        })
+    return out
+
+
+def _agg_day(ts: int) -> str:
+    return datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def _agg_decode_day(item: Dict[str, Any]) -> Optional[Tuple[int, Dict[str, Any]]]:
+    """(início do dia UTC, resumo) de um item da tabela de resumos; formato desconhecido = None."""
+    try:
+        bucket = item["bucket"]["S"]
+        if not bucket.startswith(AGG_BUCKET_PREFIX):
+            return None
+        day = datetime.datetime.strptime(bucket[len(AGG_BUCKET_PREFIX):], "%Y-%m-%d").replace(
+            tzinfo=datetime.timezone.utc)
+        blob = item["slots_z"]["B"]
+        payload = json.loads(zlib.decompress(bytes(blob)).decode("utf-8"))
+        if payload.get("v") != AGG_SCHEMA or payload.get("res") != AGG_RES_S:
+            return None
+        if len(payload["n"]) != AGG_SLOTS_PER_DAY:
+            return None
+        return int(day.timestamp()), payload
+    except Exception:
+        return None
+
+
+def _query_rollup_days(device_id: str, day_from: str, day_to: str,
+                       context: Any) -> Tuple[List[Dict[str, Any]], bool]:
+    """Itens de resumo dos dias pedidos (mais novos primeiro) e se a leitura foi cortada por limite."""
+    items: List[Dict[str, Any]] = []
+    params: Dict[str, Any] = {
+        "TableName": ROLLUP_TABLE,
+        "KeyConditionExpression": "#d = :d AND #b BETWEEN :a AND :b",
+        "ExpressionAttributeNames": {"#d": "device_id", "#b": "bucket"},
+        "ExpressionAttributeValues": {
+            ":d": {"S": device_id},
+            ":a": {"S": AGG_BUCKET_PREFIX + day_from},
+            ":b": {"S": AGG_BUCKET_PREFIX + day_to},
+        },
+        "ScanIndexForward": False,
+    }
+    pages = 0
+    t0 = time.perf_counter()
+    while True:
+        resp = ddb_client.query(**params)
+        pages += 1
+        items.extend(resp.get("Items") or [])
+        lek = resp.get("LastEvaluatedKey")
+        if not lek:
+            return items, False
+        if (
+            pages >= AGG_MAX_ROLLUP_PAGES
+            or (time.perf_counter() - t0) >= MAX_QUERY_TIME_SEC
+            or not _has_enough_lambda_time(context)
+        ):
+            return items, True
+        params["ExclusiveStartKey"] = lek
+
+
+def _agg_response(items: List[Dict[str, Any]], raw_count: int, downsampled: bool, partial: bool,
+                  covered_start: Optional[int], covered_end: Optional[int], meta: Dict[str, Any],
+                  caller_is_demo: bool) -> Dict[str, Any]:
+    if caller_is_demo:
+        items = [_project_item_for_guest(it) for it in items]
+    return {
+        "data": items,
+        "count": len(items),
+        "raw_scanned_count": int(raw_count),
+        "downsampled": bool(downsampled),
+        "truncated_by_1mb": False,
+        "partial_window": bool(partial),
+        "covered_start_ts": covered_start,
+        "covered_end_ts": covered_end,
+        "next_token": None,
+        "agg": meta,
+    }
+
+
+def _agg_from_raw(device_id: str, t_start: int, t_end: int, max_points: int, tz_min: int,
+                  caller_is_demo: bool, context: Any) -> Dict[str, Any]:
+    """Período curto: leitura bruta; se passar de `max_points`, agrupa com média, mínima e máxima."""
+    key_condition = Key("device_id").eq(device_id) & Key("timestamp").between(t_start, t_end)
+    t0 = time.perf_counter()
+    raw_items, lek, pages, _ = _query_dynamodb_window(
+        key_condition=key_condition,
+        target_items_limit=MAX_CHART_RAW_SCAN_ITEMS,
+        allow_multi_page=True,
+        context=context,
+        chart_flags_projection=True,
+    )
+    dynamo_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    raw_count = len(raw_items)
+    covered_end = int(raw_items[0]["timestamp"]) if raw_items and "timestamp" in raw_items[0] else None
+    covered_start = int(raw_items[-1]["timestamp"]) if raw_items and "timestamp" in raw_items[-1] else None
+    bucket_s = 0
+    items = raw_items
+    if raw_count > max_points:
+        bucket_s = _agg_choose_bucket(t_end - t_start, max_points, AGG_RAW_LADDER)
+        acc: Dict[int, Dict[str, Any]] = {}
+        for it in raw_items:
+            _agg_add_raw(acc, it, bucket_s, tz_min * 60)
+        items = _agg_items(device_id, acc)
+    _log("INFO", "telemetry_agg_completed", agg_mode="raw", bucket_s=bucket_s, raw_scanned_count=raw_count,
+         returned_count=len(items), pages_fetched=pages, dynamo_latency_ms=dynamo_ms,
+         guest_projection=caller_is_demo)
+    meta = {"mode": "raw", "bucket_s": bucket_s, "tz_min": tz_min}
+    return _agg_response(items, raw_count, bucket_s > 0, lek is not None, covered_start, covered_end, meta,
+                         caller_is_demo)
+
+
+def _agg_from_rollup(device_id: str, t_start: int, t_end: int, max_points: int, tz_min: int,
+                     caller_is_demo: bool, context: Any, now_epoch: int) -> Optional[Dict[str, Any]]:
+    """
+    Período longo: resumos de 15 min (1 item por dia) + os últimos minutos pela leitura bruta.
+    Devolve None quando não há nenhum dia resumido no período (quem chama usa o caminho antigo).
+    """
+    first_slot = (t_start // AGG_RES_S) * AGG_RES_S
+    t0 = time.perf_counter()
+    day_items, partial = _query_rollup_days(device_id, _agg_day(first_slot), _agg_day(t_end), context)
+    if not day_items:
+        return None
+
+    # intervalo de 15 min -> (leituras, {sensor: (n, soma, mín, máx)})
+    slots: Dict[int, Tuple[int, Dict[str, Tuple[float, float, float, float]]]] = {}
+    updated_at = 0
+    days_ok = 0
+    for raw_day in day_items:
+        decoded = _agg_decode_day(raw_day)
+        if decoded is None:
+            continue
+        days_ok += 1
+        day_ts, payload = decoded
+        try:
+            updated_at = max(updated_at, int(float(raw_day.get("updated_at", {}).get("N", 0))))
+        except (TypeError, ValueError):
+            pass
+        counts = payload["n"]
+        blocks = payload.get("s") if isinstance(payload.get("s"), dict) else {}
+        for i in range(AGG_SLOTS_PER_DAY):
+            n_total = counts[i]
+            if not isinstance(n_total, int) or n_total <= 0:
+                continue
+            ts = day_ts + i * AGG_RES_S
+            if ts < first_slot or ts > t_end:
+                continue
+            per: Dict[str, Tuple[float, float, float, float]] = {}
+            for name in AGG_SENSORS:
+                blk = blocks.get(name)
+                try:
+                    cnt, avg, lo, hi = blk["n"][i], blk["avg"][i], blk["min"][i], blk["max"][i]
+                    if cnt and cnt > 0 and avg is not None and lo is not None and hi is not None:
+                        per[name] = (int(cnt), float(avg) * int(cnt), float(lo), float(hi))
+                except (TypeError, KeyError, IndexError, ValueError):
+                    continue
+            slots[ts] = (n_total, per)
+    if days_ok == 0:
+        return None
+
+    # Fim do período perto de agora: os últimos intervalos saem da leitura bruta (resumo pode estar atrasado).
+    tail_from = ((now_epoch - AGG_TAIL_SEC) // AGG_RES_S) * AGG_RES_S
+    tail_count = 0
+    if t_end >= tail_from:
+        tail_start = max(tail_from, first_slot)
+        tail_items, _lek, _pages, _ = _query_dynamodb_window(
+            key_condition=Key("device_id").eq(device_id) & Key("timestamp").between(tail_start, t_end),
+            target_items_limit=AGG_TAIL_MAX_ITEMS,
+            allow_multi_page=True,
+            context=context,
+            chart_flags_projection=True,
+        )
+        tail_acc: Dict[int, Dict[str, Any]] = {}
+        for it in tail_items:
+            if _agg_add_raw(tail_acc, it, AGG_RES_S, 0):
+                tail_count += 1
+        for ts in [k for k in slots if k >= tail_start]:
+            del slots[ts]
+        for ts, b in tail_acc.items():
+            slots[ts] = (b["n"], {name: (st[0], st[1], st[2], st[3]) for name, st in b["s"].items()})
+
+    bucket_s = _agg_choose_bucket(t_end - first_slot + 1, max_points, AGG_ROLLUP_LADDER)
+    acc: Dict[int, Dict[str, Any]] = {}
+    raw_count = 0
+    for ts, (n_total, per) in slots.items():
+        raw_count += n_total
+        _agg_merge(acc, _agg_bucket_start(ts, bucket_s, tz_min * 60), n_total, per)
+    items = _agg_items(device_id, acc)
+    covered_start = min(slots) if slots else None
+    covered_end = min(t_end, max(slots) + AGG_RES_S - 1) if slots else None
+    _log("INFO", "telemetry_agg_completed", agg_mode="rollup", bucket_s=bucket_s, rollup_days=days_ok,
+         tail_raw=tail_count, raw_scanned_count=raw_count, returned_count=len(items),
+         partial_window=partial or None, dynamo_latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+         guest_projection=caller_is_demo)
+    meta = {
+        "mode": "rollup", "bucket_s": bucket_s, "res_s": AGG_RES_S, "days": days_ok, "tail_raw": tail_count,
+        "rollup_updated_at": updated_at or None, "tz_min": tz_min,
+    }
+    return _agg_response(items, raw_count, True, partial, covered_start, covered_end, meta, caller_is_demo)
+
+
+def _agg_query(device_id: str, t_start: int, t_end: int, max_points: int, tz_min: int,
+               caller_is_demo: bool, context: Any) -> Optional[Dict[str, Any]]:
+    """Resposta de `agg=auto`, ou None para seguir pelo caminho antigo (resumo indisponível)."""
+    if (t_end - t_start) <= AGG_RAW_MAX_SPAN_SEC:
+        return _agg_from_raw(device_id, t_start, t_end, max_points, tz_min, caller_is_demo, context)
+    if not ROLLUP_TABLE:
+        return None
+    try:
+        result = _agg_from_rollup(device_id, t_start, t_end, max_points, tz_min, caller_is_demo, context,
+                                  int(time.time()))
+    except Exception as err:
+        # Tabela ausente, sem permissão, DynamoDB instável: o gráfico não pode parar por causa do resumo.
+        _log("WARN", "telemetry_rollup_unavailable", error=type(err).__name__)
+        return None
+    if result is None:
+        _log("INFO", "telemetry_rollup_empty_fallback_raw")
+    return result
+
 
 
 # =====================================================================================
@@ -856,6 +1523,30 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         except Exception:
             return build_response(400, {"error": "downsample inválido"}, event)
 
+    # v5.31.0 (DATA-01): `agg=auto` pede pontos resumidos (média, mínima e máxima por intervalo).
+    agg_raw = params.get("agg")
+    agg_mode = False
+    agg_points = AGG_DEFAULT_POINTS
+    agg_tz_min = 0
+    if agg_raw is not None and str(agg_raw).strip() != "":
+        if str(agg_raw).strip().lower() != "auto":
+            return build_response(400, {"error": "agg inválido"}, event)
+        if not has_time_window:
+            return build_response(400, {"error": "agg exige start_time e end_time"}, event)
+        if next_token:
+            return build_response(400, {"error": "agg não aceita next_token"}, event)
+        agg_mode = True
+        if downsample_target is not None:
+            agg_points = min(downsample_target, AGG_MAX_POINTS)
+        tz_raw = params.get("tz")
+        if tz_raw is not None and str(tz_raw).strip() != "":
+            try:
+                agg_tz_min = _parse_int(tz_raw, default=0)
+            except Exception:
+                return build_response(400, {"error": "tz inválido"}, event)
+            if not (AGG_TZ_MIN_MINUTES <= agg_tz_min <= AGG_TZ_MAX_MINUTES) or agg_tz_min % 15 != 0:
+                return build_response(400, {"error": "tz inválido"}, event)
+
     effective_max_limit = MAX_RANGE_LIMIT if has_time_window else MAX_LIMIT
 
     try:
@@ -875,6 +1566,28 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
     if REQUIRE_AUTH and not user_uid:
         return build_response(401, {"message": "Unauthorized"}, event)
 
+    caller_is_demo = auth_ctx.get("is_demo") == "true"
+
+    # v5.30.0 (API-05): antes de qualquer leitura no Firestore (posse) ou no DynamoDB (telemetria).
+    retry_after = _check_rate_limit(
+        user_uid=user_uid,
+        is_demo=caller_is_demo,
+        demo_sid=auth_ctx.get("demo_sid", ""),
+        has_time_window=has_time_window,
+        limit=limit,
+    )
+    if retry_after is not None:
+        return build_response(
+            429,
+            {
+                "error": "Muitas consultas em pouco tempo. Aguarde alguns segundos e tente de novo.",
+                "reason": "telemetry_rate_limited",
+                "retry_after_sec": retry_after,
+            },
+            event,
+            extra_headers={"Retry-After": str(retry_after), "Access-Control-Expose-Headers": "Retry-After"},
+        )
+
     if ENFORCE_DEVICE_OWNERSHIP:
         if _get_firestore() is None:
             return build_response(
@@ -888,7 +1601,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             user_uid=user_uid,
             caller_demo_sid=auth_ctx.get("demo_sid", ""),
             caller_demo_device_id=auth_ctx.get("demo_device_id", ""),
-            caller_is_demo_jwt=(auth_ctx.get("is_demo") == "true"),
+            caller_is_demo_jwt=caller_is_demo,
         )
         if not ok:
             return build_response(403, {"message": "Forbidden"}, event)
@@ -912,7 +1625,14 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                 )
             if t_start > t_end:
                 t_start, t_end = t_end, t_start
-            if (t_end - t_start) > MAX_TIME_WINDOW_SEC:
+            if agg_mode and (t_end - t_start) > MAX_AGG_WINDOW_SEC:
+                return build_response(
+                    400,
+                    {"error": "A janela temporal solicitada excede o máximo permitido (%d dias)"
+                              % (MAX_AGG_WINDOW_SEC // 86400)},
+                    event,
+                )
+            if not agg_mode and (t_end - t_start) > MAX_TIME_WINDOW_SEC:
                 return build_response(
                     400,
                     {"error": "A janela temporal solicitada excede o máximo permitido (90 dias)"},
@@ -935,6 +1655,14 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                 return build_response(
                     400, {"error": "Token inválido ou expirado"}, event
                 )
+
+        if agg_mode and t_start is not None and t_end is not None:
+            agg_result = _agg_query(device_id, t_start, t_end, agg_points, agg_tz_min, caller_is_demo, context)
+            if agg_result is not None:
+                return build_response(200, agg_result, event)
+            # Resumo indisponível: a resposta sai pelo caminho antigo (leitura bruta, 1 a cada N).
+            if downsample_target is None:
+                downsample_target = agg_points
 
         is_downsample_mode = bool(downsample_target is not None and has_time_window)
         scan_limit = (
@@ -963,6 +1691,10 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             final_items = _downsample_items_uniform(raw_items, downsample_target)
             was_downsampled = True
 
+        # v5.30.0 (TEL-PROJ-01): convidado recebe só os campos que o site lê; titular, a linha inteira.
+        if caller_is_demo:
+            final_items = [_project_item_for_guest(it) for it in final_items]
+
         encoded_next_token: Optional[str] = None
         if lek and not is_downsample_mode:
             encoded_next_token = _encode_next_token(
@@ -986,6 +1718,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             raw_scanned_count=raw_count,
             returned_count=len(final_items),
             was_downsampled=was_downsampled,
+            guest_projection=caller_is_demo,
             pages_fetched=pages_fetched,
             dynamo_latency_ms=dynamo_ms,
         )

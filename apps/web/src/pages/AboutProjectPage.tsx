@@ -111,7 +111,7 @@ export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação 
  */
 export const STATION_IN_GARDEN = false;
 
-export const SITE_TESTS_FLOOR = 760;  // v5.85.0: 766 testes; v5.84.0: 749 testes; v5.83.0: 713 testes; v5.82.1: 694 testes (piso honesto, até 10% abaixo); v5.81.3: 670
+export const SITE_TESTS_FLOOR = 780;  // v5.86.0: 788 testes; v5.85.0: 766 testes; v5.84.0: 749 testes; v5.83.0: 713 testes; v5.82.1: 694 testes (piso honesto, até 10% abaixo); v5.81.3: 670
 
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },
@@ -389,7 +389,7 @@ const MILESTONES: ReadonlyArray<{ when: string; title: string; text: string; lin
   { when: 'dez/2026', title: 'Confirmação que resiste a rede bloqueada', text: 'Incidente real investigado com os registros da nuvem e do navegador; a tela ganhou um segundo caminho de confirmação.' },
   { when: 'dez/2026', title: 'Sensor de pressão e aviso de chuva provável', text: 'AHT20 e BMP280: a queda da pressão em 3 h, cruzada com a previsão, avisa chuva; dois termômetros revelam sensor travado.' },
   { when: 'dez/2026', title: 'Repositório reproduzível com CI', text: 'Qualquer pessoa clona e roda os testes; 10 verificações automáticas no GitHub e nota de segurança do OpenSSF Scorecard.' },
-  { when: 'dez/2026', title: 'Documentação de engenharia', text: 'Arquitetura arc42, modelo de ameaças, análise de modos de falha, 15 decisões registradas e esquema elétrico conferido contra o firmware.' },
+  { when: 'dez/2026', title: 'Documentação de engenharia', text: 'Arquitetura arc42, modelo de ameaças, análise de modos de falha, 16 decisões registradas e esquema elétrico conferido contra o firmware.' },
   { when: 'dez/2026', title: 'Refatoração em produção com prova', text: 'A função de comandos virou módulos sem mudar nenhum teste de comportamento, com versão imutável e volta automática no deploy.' },
   { when: 'dez/2026', title: 'Operação: alertas e versões assinadas', text: 'E-mail quando a estação para de mandar leituras e quando volta; alarme também para falhas que terminariam como “sucesso”; cada versão publicada com notas e proveniência assinada.' },
   { when: 'dez/2026', title: 'Testes com um comando', text: 'Uma imagem Docker com as mesmas versões do CI roda todas as suítes (firmware, nuvem, regras e site) numa máquina qualquer.' },

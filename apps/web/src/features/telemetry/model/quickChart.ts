@@ -2,7 +2,7 @@
  * =====================================================================================
  * ARQUIVO: src/features/telemetry/model/quickChart.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.73.0 (UX-08)
+ * VERSÃO: v5.86.0 (DATA-01: 24 h lidas dos resumos de 15 min); v5.73.0 (UX-08)
  * PROPÓSITO: Regras puras do "gráfico rápido" que abre ao tocar num card de sensor:
  *            sempre as últimas 24 h, sem escolha de período (para isso há a página de gráficos).
  *
@@ -35,13 +35,19 @@ export interface QuickChartStats {
   avg: number | null;
 }
 
-/** Mínimo, média e máximo só das leituras válidas (falha de sensor não entra na conta). */
+/**
+ * Mínimo, média e máximo só das leituras válidas (falha de sensor não entra na conta).
+ * v5.86.0 (DATA-01): `rangeOf` devolve a mínima, a máxima e a quantidade de leituras de um ponto
+ * resumido; com ele os extremos são os reais do intervalo e a média pesa cada ponto pelo que resume.
+ */
 export function quickChartStats<T>(
   items: readonly T[],
   isValid: (item: T) => boolean,
   valueOf: (item: T) => number,
+  rangeOf?: (item: T) => { min: number; max: number; n: number } | null,
 ): QuickChartStats {
   let count = 0;
+  let weight = 0;
   let sum = 0;
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
@@ -49,13 +55,18 @@ export function quickChartStats<T>(
     if (!isValid(item)) continue;
     const v = valueOf(item);
     if (!Number.isFinite(v)) continue;
+    const range = rangeOf ? rangeOf(item) : null;
+    const w = range ? Math.max(1, range.n) : 1;
     count += 1;
-    sum += v;
-    if (v < min) min = v;
-    if (v > max) max = v;
+    weight += w;
+    sum += v * w;
+    const lo = range ? Math.min(range.min, v) : v;
+    const hi = range ? Math.max(range.max, v) : v;
+    if (lo < min) min = lo;
+    if (hi > max) max = hi;
   }
   if (count === 0) return { count: 0, min: null, max: null, avg: null };
-  return { count, min, max, avg: sum / count };
+  return { count, min, max, avg: sum / weight };
 }
 
 /** "22,4 °C", "68 %", "1004 hPa", "3,2" (UV). */

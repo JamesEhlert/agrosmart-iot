@@ -24,7 +24,8 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | [Arquitetura (arc42)](arquitetura/README.md) | Metas, restrições, contexto e contêineres (C4), fluxos, implantação, conceitos transversais, cenários de qualidade, riscos e dívida técnica |
 | [Função de comandos](arquitetura/funcao-de-comandos.md) | Como a Lambda principal foi dividida em módulos, o caminho de um LIGAR, os testes e o que falta |
 | [Architecture (English summary)](architecture.md) | Os três fluxos principais, em inglês |
-| [ADRs](adr/README.md) | 10 decisões, com contexto e consequências |
+| [ADRs](adr/README.md) | 16 decisões, com contexto e consequências |
+| [Plataforma de dados: hoje e plano da V6](arquitetura/plataforma-de-dados.md) | Como os gráficos de meses e anos ficaram leves (resumos de 15 min), o que projetos parecidos fazem e o plano em fases de bronze/prata/ouro, BI e ciência de dados |
 | [Segurança: visão geral](security.md) | Controles, cadeia de suprimentos, Scorecard (inglês) |
 | [Modelo de ameaças](seguranca/modelo-de-ameacas.md) | Ativos, fronteiras de confiança, 37 ameaças STRIDE, riscos aceitos e pendências |
 | [Privacidade e LGPD](seguranca/privacidade-lgpd.md) | Registro das operações de tratamento, bases legais, retenção |
@@ -50,7 +51,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | Documento | Para quem |
 |---|---|
 | [Solução de problemas](solucao-de-problemas.md) | Quem usa o site: parte do sintoma que a pessoa vê |
-| [Runbooks de operação](operacao/README.md) | Quem opera: alarme recebido, estação offline, OTA que voltou, sensor, cartão SD, 429, troca de certificado, desfazer deploy, reprocessar mensagens |
+| [Runbooks de operação](operacao/README.md) | Quem opera: alarme recebido, estação offline, OTA que voltou, sensor, cartão SD, 429, troca de certificado, desfazer deploy, reprocessar mensagens, resumos da telemetria |
 
 ## Convenções
 - **Idioma:**

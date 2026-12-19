@@ -148,7 +148,8 @@ flowchart LR
     ACK["AckToFirestore"]
     PRE["PresenceToFirestore"]
     IOT["IoT Core<br/>broker MQTT + regras"]
-    DDB[("DynamoDB<br/>leituras · limites")]
+    ROL["TelemetryRollup<br/>resumos de 15 min"]
+    DDB[("DynamoDB<br/>leituras · resumos · limites")]
     S3[("S3<br/>firmware assinado")]
     SSM[("Parameter Store<br/>credenciais e chaves")]
   end
@@ -171,6 +172,8 @@ flowchart LR
   SCH -- "publica comando" --> IOT
   SCH --> OM
   IOT -- "leituras" --> DDB
+  DDB -- "stream: chaves gravadas" --> ROL
+  ROL -- "resumo do dia" --> DDB
   IOT -- "confirmações" --> ACK
   IOT -- "presença" --> PRE
   ACK --> FS
@@ -395,7 +398,7 @@ flowchart TB
     APIGW["API Gateway REST, estágio prod"]
     LAMB["6 Lambdas ativas (Python 3.11 e Node.js)<br/>+ 2 ferramentas de manutenção inativas"]
     IOTC["IoT Core: 1 Thing, 1 certificado, 3 regras"]
-    DATA["DynamoDB (2 tabelas) · S3 (3 buckets) · SSM"]
+    DATA["DynamoDB (3 tabelas) · S3 (3 buckets) · SSM"]
     OBS["CloudWatch: logs 30 dias, 9 alarmes ·<br/>CloudTrail · Budgets · Device Defender"]
     EVB["EventBridge: agendador (1 min)<br/>e aquecimento da SendCommand (5 min)"]
   end
@@ -490,6 +493,7 @@ As decisões ficam em [ADRs](../adr/README.md) curtos (contexto, decisão, conse
 | [0008](../adr/0008-docs-as-code-with-verified-contracts.md) | Documentação como código, com contratos conferidos contra o código |
 | [0009](../adr/0009-composition-root-for-the-command-function.md) | Raiz de composição para dividir a função de comandos |
 | [0010](../adr/0010-local-fail-safe-valve.md) | A estação garante sozinha o estado seguro da válvula |
+| [0017](../adr/0017-fifteen-minute-rollups-for-long-charts.md) | Resumos de 15 minutos para gráficos longos, com a leitura bruta guardada ([plataforma de dados](plataforma-de-dados.md)) |
 
 ## 10. Requisitos de qualidade
 

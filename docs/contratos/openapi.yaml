@@ -204,7 +204,20 @@ paths:
         - **Últimas leituras:** sem janela de tempo; `limit` até 200, da mais nova para a mais antiga.
         - **Janela de tempo:** `start_time` e `end_time` juntos (no máximo 90 dias); `limit` até 3000;
           com `downsample`, devolve no máximo N pontos espalhados por igual (gráficos).
+        - **Gráfico com pontos resumidos (tel 5.31.0, RN-083):** janela de tempo + `agg=auto` (no máximo 400 dias).
+          Cada ponto é a **média** de um intervalo, com `agg` trazendo quantas leituras ele resume e a mínima e a
+          máxima reais. Até 6 horas a resposta sai da leitura bruta; acima disso, dos resumos de 15 minutos, com os
+          últimos 30 minutos lidos da leitura bruta. O servidor escolhe o tamanho do intervalo (15 min, 30 min,
+          1 h, 2 h, 3 h, 6 h, 12 h, 1 dia, 2 dias ou 7 dias) para caber em `downsample` pontos (padrão 240, máximo 400)
+          e alinha os intervalos ao fuso `tz`. Se os resumos não estiverem disponíveis, a resposta vem pelo modo de
+          janela comum (sem `agg` nos pontos). `next_token` não vale junto de `agg`.
         A posse da estação é conferida a cada pedido (convidado sem cache: revogação vale na hora).
+        **Limite de pedidos (tel 5.30.0, RN-056):** janela fixa de 60 s, com orçamento de 120 por minuto por
+        titular e 60 por minuto por sessão de convidado. Leitura curta (sem janela de tempo e `limit` até 10)
+        custa 1; consulta por janela de tempo ou com `limit` acima de 10 custa 5. Estourou: 429 com
+        `Retry-After`, antes de qualquer leitura.
+        **Convidado (tel 5.30.0):** cada leitura volta só com os campos que o site usa; campo novo da estação
+        só aparece para o convidado depois de entrar na lista. O titular recebe a leitura inteira.
       parameters:
         - name: device_id
           in: query
@@ -230,6 +243,14 @@ paths:
           in: query
           description: Continuação devolvida pela resposta anterior. Vale só para o mesmo usuário, estação e janela.
           schema: { type: string }
+        - name: agg
+          in: query
+          description: Pede pontos resumidos (média, mínima e máxima por intervalo). Exige `start_time` e `end_time`; janela de até 400 dias.
+          schema: { type: string, enum: [auto] }
+        - name: tz
+          in: query
+          description: Fuso da estação em minutos a leste de UTC (ex. -180 para UTC-3), múltiplo de 15, para alinhar os intervalos ao relógio local. Só vale com `agg`. Padrão 0 (UTC).
+          schema: { type: integer, minimum: -720, maximum: 840, multipleOf: 15, default: 0 }
       responses:
         '200':
           description: Leituras encontradas (pode ser uma lista vazia).
@@ -248,6 +269,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Erro' }
+        '429':
+          $ref: '#/components/responses/MuitosPedidos'
         '500':
           description: Erro interno, sem detalhes.
           content:
@@ -393,6 +416,14 @@ components:
         telemetry_seq: { type: integer }
         sensors: { type: object, additionalProperties: true }
         sys: { type: object, additionalProperties: true }
+        agg:
+          type: object
+          description: Só em ponto resumido (`agg=auto`). O `timestamp` é o início do intervalo e `sensors` traz as médias.
+          required: [n, min, max]
+          properties:
+            n: { type: integer, description: Leituras que o ponto resume. }
+            min: { type: object, additionalProperties: { type: number }, description: Mínima real de cada sensor no intervalo. }
+            max: { type: object, additionalProperties: { type: number }, description: Máxima real de cada sensor no intervalo. }
       additionalProperties: true
     PaginaTelemetria:
       type: object
@@ -407,6 +438,17 @@ components:
         covered_start_ts: { type: ['integer', 'null'] }
         covered_end_ts: { type: ['integer', 'null'] }
         next_token: { type: ['string', 'null'] }
+        agg:
+          type: object
+          description: Presente quando o pedido trouxe `agg=auto` e a resposta veio com pontos resumidos (ou da leitura bruta em janela curta).
+          properties:
+            mode: { type: string, enum: [rollup, raw], description: '`rollup` = resumos de 15 min + ponta da leitura bruta; `raw` = só leitura bruta (janela de até 6 h).' }
+            bucket_s: { type: integer, description: Tamanho de cada ponto em segundos; 0 = leituras sem agrupar. }
+            res_s: { type: integer, description: Resolução dos resumos usados (900). }
+            days: { type: integer, description: Dias de resumo lidos. }
+            tail_raw: { type: integer, description: Leituras brutas lidas para a ponta recente. }
+            rollup_updated_at: { type: ['integer', 'null'], description: 'Última atualização entre os resumos lidos (época Unix em segundos).' }
+            tz_min: { type: integer }
 
     Erro:
       type: object
@@ -445,7 +487,7 @@ components:
           schema: { $ref: '#/components/schemas/Erro' }
           example: { message: Unauthorized }
     MuitosPedidos:
-      description: Limite atingido (RN-006, RN-007, RN-051, RN-052). `Retry-After` diz quantos segundos esperar.
+      description: Limite atingido (RN-006, RN-007, RN-051, RN-052, RN-056). `Retry-After` diz quantos segundos esperar.
       headers:
         Retry-After:
           schema: { type: integer }

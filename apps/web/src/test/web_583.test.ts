@@ -278,8 +278,8 @@ describe('web 5.83.0 — página Sobre (UX-33, DOC-ABOUT-04, DOC-ABOUT-05)', () 
     const pasta = candidatos.find((c) => existsSync(c));
     expect(pasta, `pasta de ADRs não encontrada: ${candidatos.join(' | ')}`).toBeTruthy();
     const adrs = readdirSync(pasta as string).filter((n) => /^\d{4}-.*\.md$/.test(n));
-    expect(adrs.length).toBe(15);
-    expect(src('features/about/engineeringDocs.ts')).toContain('Quinze decisões registradas');
+    expect(adrs.length).toBe(16); // 5.86.0: ADR 0017 (resumos de 15 min)
+    expect(src('features/about/engineeringDocs.ts')).toContain('Dezesseis decisões registradas');
     expect(src('pages/AboutProjectPage.tsx')).toContain(`${adrs.length} decisões registradas`);
   });
 
