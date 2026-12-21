@@ -18,8 +18,9 @@
 > Academic and portfolio project (started as my Systems Analysis and Development capstone). Not affiliated with the company Agrosmart.
 
 ## In 60 seconds
-A **working** irrigation system, not a mock-up: an ESP32 station switching a real valve (running on the bench,
-being installed in a garden), AWS IoT and serverless functions, Firebase and a React dashboard. You can operate the real valve with a temporary guest pass.
+A **working** irrigation system, not a mock-up: an ESP32 station with real sensors switching a real relay (an LED
+stands in for the 220 V solenoid valve until the permanent garden installation), AWS IoT and serverless functions,
+Firebase and a React dashboard. You can operate the real station with a temporary guest pass.
 It is built like production software: each claim below points to a test, a measurement or a decision.
 
 ![Animation: how a command travels from the click to the valve and back as a confirmation](docs/images/command-flow.en.gif)
@@ -34,7 +35,7 @@ It is built like production software: each claim below points to a test, a measu
 | Someone is told when the station goes silent | e-mail ≈ 25 min after the last reading (measured on 11 Dec 2026), and again when it is back | [Failure modes, FM-09](docs/operacao/modos-de-falha.md) |
 
 **Pick your path**
-- **1 minute:** the screenshots below, or open the [live project page](https://agrosmart-v5.web.app/sobre): an interactive
+- **1 minute:** the screenshots below ([every screen](docs/telas.md), desktop and phone), or open the [live project page](https://agrosmart-v5.web.app/sobre): an interactive
   architecture map and a "what if…?" failure simulator, in Portuguese, no login needed.
 - **10 minutes:** nine [case studies](docs/estudos-de-caso.md) (problem → decision → measured result → proof)
   and the [architecture diagrams](docs/arquitetura/README.md). Both in Portuguese.
@@ -44,13 +45,17 @@ It is built like production software: each claim below points to a test, a measu
   the source archive and a signed build provenance.
 
 ## Screenshots
+Rendered from the web app's code by an automated browser with **sample data** (fictitious station, place and user;
+no production access), so they always match the current version. **All screens**, desktop and phone, are in the
+[screen gallery](docs/telas.md) (Portuguese).
+
 | Dashboard (desktop) | Operation audit (desktop) |
 |---|---|
-| ![Real-time dashboard with sensors, weather, irrigation control and station health](docs/images/desktop-monitor.png) | ![Audit of one irrigation command: timeline from request to the station's confirmation](docs/images/desktop-audit.png) |
+| ![Real-time dashboard with sensors, weather, irrigation control, water and station health](docs/images/telas/computador/10-monitor.png) | ![Audit of one irrigation command: timeline from request to the station's confirmation, with estimated litres](docs/images/telas/computador/41-auditoria.png) |
 
-| Mobile dashboard | Mobile audit: physical button refused by a safety rule |
+| Mobile dashboard | Irrigation confirmed by the station (mobile) |
 |---|---|
-| <img src="docs/images/mobile-monitor.png" alt="Mobile dashboard with sensors in two columns and bottom navigation" width="300"> | <img src="docs/images/mobile-audit.png" alt="Mobile audit sheet showing a refused button press and its timeline" width="300"> |
+| <img src="docs/images/telas/celular/10-monitor.png" alt="Mobile dashboard with sensors in two columns and bottom navigation" width="300"> | <img src="docs/images/telas/celular/12-monitor-regando.png" alt="Mobile irrigation card showing the station's confirmation and the stop button" width="300"> |
 
 ## For reviewers: where to look
 1. **Run the tests yourself:** every part of the system has a one-command test suite — see [Run it on your machine](#run-it-on-your-machine). The badges above run the same commands on every release.
@@ -64,7 +69,19 @@ It is built like production software: each claim below points to a test, a measu
 - Opens and closes an irrigation valve from the web, from weekly schedules, or from physical buttons on the station.
 - Skips scheduled irrigation when rain is forecast (Open-Meteo) or the rain sensor is wet.
 - Keeps a full audit trail: every command is confirmed by the station itself (ACK) and logged.
+- Estimates the water used by every watering (calibrated flow rate × valve-open time measured by the station) and shows it per watering and per day.
+- Charts any period, from the last 6 hours to a whole year, from 15-minute summaries computed in the cloud.
 - Lets recruiters operate the real station with a temporary, revocable guest pass.
+
+## Tech stack
+| Layer | Technologies |
+|---|---|
+| Device | ESP32 (C++17, Arduino core, FreeRTOS tasks), PlatformIO, MQTT over mutual TLS, microSD write-ahead queue, NVS, signed OTA (ECDSA P-256), external ESP32-C3 watchdog |
+| Cloud (AWS, `us-east-2`) | IoT Core (rules, per-thing policies), Lambda (Python, Node.js authorizer), API Gateway, DynamoDB (+ Streams), S3, CloudWatch alarms, SNS e-mail |
+| Firebase | Authentication (Google + custom tokens for guests), Firestore with security rules, Hosting |
+| Web | React 18, TypeScript, Vite, TanStack Query, Zod, ECharts, Tailwind CSS |
+| Quality | Vitest, Playwright (end to end and [generated screenshots](docs/telas.md)), unittest/pytest with fakes and characterization tests, Firestore emulator, g++ host tests with AddressSanitizer/UBSan and fault injection, OpenAPI/AsyncAPI contracts checked in CI |
+| Delivery and security | GitHub Actions (actions pinned by SHA), gitleaks, OpenSSF Scorecard, SBOM, signed build provenance, Dependabot, Docker test image, allowlist-based public exporter |
 
 ## Architecture
 ```mermaid
@@ -76,7 +93,7 @@ flowchart LR
     IOT[IoT Core<br/>MQTT + mTLS]
     DDB[(DynamoDB<br/>telemetry)]
     API[API Gateway<br/>+ Firebase authorizer]
-    L[Lambdas<br/>SendCommand · GetTelemetry · Scheduler · Ack · Presence]
+    L[Lambdas<br/>SendCommand · GetTelemetry · Scheduler · Ack · Presence · Rollup]
     S3[(S3<br/>signed OTA)]
   end
   subgraph Firebase
@@ -185,7 +202,8 @@ AI assistants generated a large part of the code. I defined the requirements and
 
 ## Roadmap
 - **Now (Dec 2026):** field installation in the garden, on mains power, with the firmware that already passed over-the-air updates with the router dropping mid-download; then the backup battery (power-state firmware) and the external ESP32-C3 watchdog (the station side is already in firmware 5.35.0).
-- **Next:** deploy the 15-minute rollups that make month and year charts light (code and tests are in this repository: [ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)); more alerts by e-mail (the station-offline alarm is live); water use per watering on the dashboard (the cloud already estimates litres from a calibrated flow rate), then a real flow sensor.
+- **Done in December:** 15-minute rollups live, so month and year charts stay light ([ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)); water use per watering on the dashboard (estimated from a calibrated flow rate); screenshots of every screen generated from the code ([gallery](docs/telas.md)).
+- **Next:** more alerts by e-mail (the station-offline alarm is live), a real flow sensor to measure the litres instead of estimating them, and a power-saving mode for the backup battery.
 - **Future (V6):** more local autonomy and a real data platform: immutable bronze files, a validated silver layer, a dimensional gold layer, BI dashboards and data science (anomaly detection, soil-moisture forecast, watering recommendations that only suggest). The phased plan, with what each phase must prove, is in [data platform: today and the V6 plan](docs/arquitetura/plataforma-de-dados.md) (Portuguese).
 
 ## Author

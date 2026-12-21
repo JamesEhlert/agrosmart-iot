@@ -1,0 +1,133 @@
+[
+  {
+    "arquivo": "01-login",
+    "titulo": "Entrar",
+    "descricao": "Tela de entrada: titular entra com a conta Google; recrutadores e convidados usam a aba Convidado."
+  },
+  {
+    "arquivo": "02-login-convidado",
+    "titulo": "Entrar como convidado",
+    "descricao": "O convidado digita o código do passe temporário gerado pelo titular (acesso limitado e com prazo)."
+  },
+  {
+    "arquivo": "03-sobre-publica",
+    "titulo": "Sobre o projeto (página pública)",
+    "descricao": "Página aberta sem login, com as provas, as decisões e a linha do tempo do projeto."
+  },
+  {
+    "arquivo": "10-monitor",
+    "titulo": "Monitor",
+    "descricao": "Painel em tempo real: situação da estação, controle da válvula, sensores, previsão do tempo e água."
+  },
+  {
+    "arquivo": "11-monitor-inteiro",
+    "titulo": "Monitor (página inteira)",
+    "descricao": "O Monitor de cima a baixo, com a saúde da estação e o consumo de água.",
+    "inteira": true
+  },
+  {
+    "arquivo": "12-monitor-regando",
+    "titulo": "Rega em andamento",
+    "descricao": "Depois de \"Iniciar irrigação\", a tela só diz \"Irrigando\" quando a própria estação confirma (ACK)."
+  },
+  {
+    "arquivo": "13-sensor-24h",
+    "titulo": "Gráfico rápido de um sensor",
+    "descricao": "Tocar num card de sensor abre o gráfico das últimas 24 h sem sair do Monitor."
+  },
+  {
+    "arquivo": "14-previsao",
+    "titulo": "Previsão do tempo",
+    "descricao": "Previsão de 7 dias e chance de chuva nas próximas horas (dados de exemplo)."
+  },
+  {
+    "arquivo": "20-graficos",
+    "titulo": "Gráficos",
+    "descricao": "Gráficos por sensor e período, com última leitura, mínima, média e máxima."
+  },
+  {
+    "arquivo": "21-leituras",
+    "titulo": "Histórico de leituras",
+    "descricao": "Tabela das leituras da estação, com filtros de período e exportação."
+  },
+  {
+    "arquivo": "30-agendas",
+    "titulo": "Agendas",
+    "descricao": "Regas agendadas por dia da semana, com pausa, filtros e resumo."
+  },
+  {
+    "arquivo": "31-agenda-nova",
+    "titulo": "Nova agenda",
+    "descricao": "Formulário da agenda: horário, dias, duração e aviso de agenda sobreposta."
+  },
+  {
+    "arquivo": "40-logs",
+    "titulo": "Logs",
+    "descricao": "Tudo o que a estação fez, por dia: regas, regas puladas (solo úmido, chuva), botão da caixa, ajustes e OTA."
+  },
+  {
+    "arquivo": "41-auditoria",
+    "titulo": "Auditoria de uma operação",
+    "descricao": "Linha do tempo de um comando, do pedido no servidor à confirmação da estação, com os litros estimados."
+  },
+  {
+    "arquivo": "50-config-rega",
+    "titulo": "Configurações: Rega",
+    "descricao": "Meta de umidade do solo, tempo padrão da rega e regras automáticas."
+  },
+  {
+    "arquivo": "51-config-local",
+    "titulo": "Configurações: Local e previsão",
+    "descricao": "Local da estação (fictício) usado na previsão do tempo."
+  },
+  {
+    "arquivo": "52-config-estacao",
+    "titulo": "Configurações: Sensor e display",
+    "descricao": "Calibração do sensor de solo, display e botão da caixa."
+  },
+  {
+    "arquivo": "53-config-firmware",
+    "titulo": "Configurações: Firmware",
+    "descricao": "Versão da estação e atualização remota assinada (OTA)."
+  },
+  {
+    "arquivo": "54-config-convidado",
+    "titulo": "Configurações: Convidado",
+    "descricao": "O titular gera e revoga o passe temporário do convidado."
+  },
+  {
+    "arquivo": "60-avisos",
+    "titulo": "Avisos",
+    "descricao": "Sino de avisos: marcar como lidos, dispensar e ir direto ao problema."
+  },
+  {
+    "arquivo": "61-busca",
+    "titulo": "Busca rápida (Ctrl K)",
+    "descricao": "Paleta de comandos para ir a qualquer tela ou ação pelo teclado."
+  },
+  {
+    "arquivo": "70-sobre",
+    "titulo": "Sobre o projeto",
+    "descricao": "Arquitetura, provas e decisões, dentro do próprio site."
+  },
+  {
+    "arquivo": "80-convidado-tour",
+    "titulo": "Convidado: boas-vindas",
+    "descricao": "Na primeira entrada, o convidado recebe um tour curto do que pode fazer."
+  },
+  {
+    "arquivo": "81-convidado-monitor",
+    "titulo": "Convidado: Monitor",
+    "descricao": "O convidado vê a estação e pode regar por pouco tempo; não vê o nome do local nem dados pessoais."
+  },
+  {
+    "arquivo": "82-convidado-config",
+    "titulo": "Convidado: Configurações",
+    "descricao": "Para o convidado, as configurações são só leitura."
+  },
+  {
+    "arquivo": "90-monitor-tema-claro",
+    "titulo": "Monitor no tema claro",
+    "descricao": "O mesmo Monitor no tema claro."
+  }
+]

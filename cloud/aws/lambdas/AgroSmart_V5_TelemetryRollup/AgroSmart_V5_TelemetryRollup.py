@@ -3,9 +3,22 @@
 ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_TelemetryRollup/AgroSmart_V5_TelemetryRollup.py
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 DATA DE CRIACAO: 2026-12-18
-ULTIMA ATT: 2026-12-18T01:00:00Z (UTC)
-VERSAO: v5.0.0 (DATA-01: resumos de 15 min da telemetria)
+ULTIMA ATT: 2026-12-21T19:00:00Z (UTC)
+VERSAO: v5.1.0 (DATA-QUAL-01: leitura fisicamente impossível fica fora do resumo)
 =====================================================================================
+CHANGELOG v5.1.0 (2026-12-21, backlog DATA-QUAL-01):
+- Os cards de mínima/máxima de 30 dias e 1 ano mostravam 0 %, 0,0 °C, 149,8 °C e −29,6 °C: leituras antigas
+  que o firmware marcou como válidas sem serem (FW-AHT-ZERO-01: leitura do AHT20 que falha sai 0,0 °C e 0 %
+  com `aht_ok=true` quando o sensor reinicia na hora; sem CRC, um byte corrompido no fio vira 149,8 °C).
+- `extract_values` agora descarta o ar inteiro (temperatura E umidade, que vêm da mesma leitura do AHT20) quando
+  a temperatura sai de −20..70 °C ou a umidade sai de (0, 100] %; e o solo quando o `soil_raw` está fora de
+  100..4080 (ADC encostado no teto ou no chão: os mesmos limites do `soil_fault` do firmware desde a 5.32.2).
+- Mesmas regras na GetTelemetry 5.32.0 (`_agg_values`) e no site 5.86.1 (`sensorPlausibility.ts`).
+- DATA-QUAL-02: bloco QUARENTENA (igual na GetTelemetry) lista períodos em que a leitura não era o clima do jardim
+  (sensor com defeito, teste com ar quente, geladeira); os sensores marcados saem do resumo nesses períodos.
+  Escolha do titular: quarentena, não apagar (a leitura bruta fica). Mudar = PR + deploy + BACKFILL.
+- O histórico se corrige com o "backfill" (recalcula os resumos dos dias antigos a partir da leitura bruta,
+  que continua intacta). Formato do resumo igual (ROLLUP_SCHEMA 1).
 PROPÓSITO ARQUITETURAL:
 A estação grava uma leitura a cada 30 s (bancada) ou 15 min (jardim) na tabela `AgroTelemetryData_V5`.
 Um gráfico de 24 h lia ~2.900 itens; 7 dias (~20.000) já vinha cortado. Esta função mantém um RESUMO:
@@ -46,13 +59,13 @@ import os
 import re
 import time
 import zlib
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 import boto3
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 
-VERSAO = "v5.0.0"
+VERSAO = "v5.1.0"
 AWS_REGION = os.getenv("AWS_REGION", "us-east-2")
 RAW_TABLE = os.getenv("RAW_TABLE", "AgroTelemetryData_V5").strip()
 ROLLUP_TABLE = os.getenv("ROLLUP_TABLE", "AgroTelemetryRollup_V5").strip()
@@ -71,6 +84,14 @@ SENSORS = (
 )
 PRESSURE_MIN_HPA = 300.0
 PRESSURE_MAX_HPA = 1100.0
+# v5.1.0 (DATA-QUAL-01): faixa física plausível (iguais na GetTelemetry e no site, sensorPlausibility.ts).
+# Ar: folga sobre o recorde de frio do Brasil (−14 °C) e sobre a caixa ao sol; o AHT20 mede −40..85 °C, mas
+# −29,6 °C num jardim brasileiro é leitura corrompida. Umidade 0 % ao ar livre não existe (é o 0/0 da falha).
+AIR_TEMP_MIN_C = -20.0
+AIR_TEMP_MAX_C = 70.0
+# Solo: ADC no teto/chão = sensor fora da terra, saturado ou cabo solto (limites do `soil_fault` da fw 5.32.2+).
+SOIL_RAW_MIN_VALID = 100
+SOIL_RAW_MAX_VALID = 4080
 
 # --- limites de proteção ---
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
@@ -197,10 +218,100 @@ def _clamp(v: float, lo: float, hi: float) -> float:
     return lo if v < lo else hi if v > hi else v
 
 
+# >>> QUARENTENA DE DADOS (DATA-QUAL-02, 21/12/2026) — bloco IDÊNTICO na TelemetryRollup e na GetTelemetry
+# (o teste backend/tests/test_quarentena_dados.py compara os dois). Períodos em que a leitura NÃO era o clima do
+# jardim (sensor do ar com defeito, teste com ar quente, geladeira). Escolha do titular: quarentena, não apagar: a
+# leitura bruta fica guardada; os sensores marcados saem dos resumos e dos pontos resumidos (gráficos, médias,
+# mínimas e máximas). Mudar = PR (o titular aprova cada período no diff) + deploy das duas funções + BACKFILL do
+# infra 6. Início e fim em UTC com "Z" (o fim não entra). Grupos: ar (temperatura + umidade do AHT), temp_ar,
+# umidade_ar, pressao, solo, chuva, luz, uv ou tudo. Configuração errada derruba a importação de propósito (o deploy
+# testa e volta sozinho).
+QUARENTENA_GRUPOS = {
+    "ar": ("air_temp", "air_humidity"),
+    "temp_ar": ("air_temp",),
+    "umidade_ar": ("air_humidity",),
+    "pressao": ("pressure_hpa",),
+    "solo": ("soil_moisture",),
+    "chuva": ("rain_pct",),
+    "luz": ("light_level",),
+    "uv": ("uv_index",),
+}
+QUARENTENA_GRUPOS["tudo"] = tuple(c for g in ("ar", "pressao", "solo", "chuva", "luz", "uv") for c in QUARENTENA_GRUPOS[g])
+
+# (inicio UTC, fim UTC exclusivo, grupos, motivo). Períodos do raio-X dos resumos de 21/12/2026 18:30:06Z
+# (tools/aws/raio_x_resumos.py, relatório sha256 f5182be6…dd93c, 113 dias de 06/03 a 21/12).
+QUARENTENA_TEXTO: Tuple[Tuple[str, str, Tuple[str, ...], str], ...] = (
+    ("2026-03-06T00:00:00Z", "2026-12-09T00:00:00Z", ("umidade_ar",),
+     "sensor de ar antigo com defeito: umidade presa perto de 100 % (48 dias com mais da metade do dia >= 98 %; "
+     "100 % o dia inteiro em 07-11/11); trocado pelo AHT20+BMP280 em 08/12 (pressão aparece nesse dia)"),
+    ("2026-07-03T00:00:00Z", "2026-07-04T00:00:00Z", ("ar",),
+     "teste na geladeira: mínima 3,9 °C e média do dia 9,3 °C (abaixo de 5 °C das 08:30 às 11:45Z)"),
+    ("2026-11-05T15:30:00Z", "2026-11-05T16:45:00Z", ("ar",),
+     "teste com ar quente: máxima 52,6 °C das 15:30 às 16:15Z, mais 30 min para o sensor esfriar"),
+    ("2026-11-24T03:45:00Z", "2026-11-24T04:00:00Z", ("ar",),
+     "leitura corrompida (149,8 °C e 1 %) sem CRC do AHT (FW-AHT-ZERO-01): o intervalo inteiro sai"),
+)
+
+
+def _quarentena_epoch(txt: str) -> int:
+    if not isinstance(txt, str) or not txt.endswith("Z"):
+        raise ValueError(f"data sem 'Z' (UTC): {txt!r}")
+    return int(datetime.datetime.fromisoformat(txt[:-1] + "+00:00").timestamp())
+
+
+def quarentena_compilar(janelas: Iterable[Tuple[str, str, Tuple[str, ...], str]]) -> Tuple[Tuple[int, int, FrozenSet[str]], ...]:
+    out = []
+    for ini, fim, grupos, motivo in janelas:
+        a, b = _quarentena_epoch(ini), _quarentena_epoch(fim)
+        if b <= a:
+            raise ValueError(f"janela com fim antes do início: {ini} .. {fim}")
+        if not grupos or any(g not in QUARENTENA_GRUPOS for g in grupos):
+            raise ValueError(f"grupo desconhecido em {ini} .. {fim}: {grupos}")
+        if not isinstance(motivo, str) or len(motivo.strip()) < 5:
+            raise ValueError(f"janela sem motivo: {ini} .. {fim}")
+        out.append((a, b, frozenset(c for g in grupos for c in QUARENTENA_GRUPOS[g])))
+    return tuple(sorted(out))
+
+
+QUARENTENA_JANELAS = quarentena_compilar(QUARENTENA_TEXTO)
+
+
+def campos_em_quarentena(ts) -> FrozenSet[str]:
+    """Campos de `sensors` que não valem para uma leitura com este horário (epoch em segundos)."""
+    if not QUARENTENA_JANELAS or ts is None:
+        return frozenset()
+    try:
+        t = int(ts)
+    except (TypeError, ValueError):
+        return frozenset()
+    fora = set()
+    for a, b, campos in QUARENTENA_JANELAS:
+        if a <= t < b:
+            fora |= campos
+    return frozenset(fora)
+# <<< QUARENTENA DE DADOS
+
+
+def air_plausible(temp: Optional[float], hum: Optional[float]) -> bool:
+    """
+    v5.1.0 (DATA-QUAL-01): temperatura e umidade vêm da MESMA leitura do AHT20; se uma é impossível, a
+    leitura inteira está estragada. Falta de um dos dois também é leitura estragada (o firmware manda os dois).
+    """
+    if temp is None or hum is None:
+        return False
+    return AIR_TEMP_MIN_C <= temp <= AIR_TEMP_MAX_C and 0.0 < hum <= 100.0
+
+
+def soil_raw_plausible(raw: Optional[float]) -> bool:
+    """v5.1.0 (DATA-QUAL-01): sem `soil_raw` (firmware antigo) não há como julgar: vale a leitura."""
+    return raw is None or SOIL_RAW_MIN_VALID <= raw <= SOIL_RAW_MAX_VALID
+
+
 def extract_values(item: Dict[str, Any]) -> Dict[str, float]:
     """
     Valores VÁLIDOS de uma leitura bruta, com as mesmas regras do gráfico do site:
-    solo fora quando `soil_fault`; temperatura e umidade do ar fora quando `sys.aht_ok` é falso;
+    solo fora quando `soil_fault` ou com o ADC no teto/chão; temperatura e umidade do ar fora quando
+    `sys.aht_ok` é falso ou a leitura é fisicamente impossível (v5.1.0, DATA-QUAL-01);
     pressão só entre 300 e 1100 hPa; chuva pelo `rain_pct` (ou calculada do `rain_raw`).
     """
     sensors = _map(item.get("sensors"))
@@ -209,16 +320,15 @@ def extract_values(item: Dict[str, Any]) -> Dict[str, float]:
 
     soil_fault = _flag(sensors.get("soil_fault"), False) or _flag(sys_blk.get("soil_fault"), False)
     soil = _num(sensors.get("soil_moisture"))
-    if soil is not None and not soil_fault:
+    if soil is not None and not soil_fault and soil_raw_plausible(_num(sensors.get("soil_raw"))):
         out["soil_moisture"] = _clamp(soil, 0.0, 100.0)
 
     if _flag(sys_blk.get("aht_ok"), True):
         temp = _num(sensors.get("air_temp"))
-        if temp is not None:
-            out["air_temp"] = temp
         hum = _num(sensors.get("air_humidity"))
-        if hum is not None:
-            out["air_humidity"] = _clamp(hum, 0.0, 100.0)
+        if air_plausible(temp, hum):
+            out["air_temp"] = temp  # type: ignore[assignment]
+            out["air_humidity"] = hum  # type: ignore[assignment]
 
     pres = _num(sensors.get("pressure_hpa"))
     if pres is not None and PRESSURE_MIN_HPA <= pres <= PRESSURE_MAX_HPA:
@@ -239,6 +349,10 @@ def extract_values(item: Dict[str, Any]) -> Dict[str, float]:
     uv = _num(sensors.get("uv_index"))
     if uv is not None:
         out["uv_index"] = max(0.0, uv)
+
+    # v5.1.0 (DATA-QUAL-02): período em quarentena (teste com ar quente, sensor com defeito...).
+    for campo in campos_em_quarentena(_num(item.get("timestamp"))):
+        out.pop(campo, None)
     return out
 
 

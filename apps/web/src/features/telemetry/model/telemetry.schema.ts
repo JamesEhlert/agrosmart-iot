@@ -8,6 +8,9 @@
  * PROPÓSITO: Desserialização defensiva e geração automática de alertas de integridade
  *            física dos periféricos do ESP32 (SPI MicroSD, I2C RTC, I2C AHT e ADC Solo).
  * CHANGELOG:
+ * - v5.86.1: (DATA-QUAL-01) leitura do ar fisicamente impossível (0,0 °C com 0 %, 149,8 °C, −29,6 °C) conta
+ *            como falha do AHT (`ahtOk=false`, fica fora dos gráficos e das médias, aviso próprio); solo com
+ *            `soil_raw` no teto/chão do ADC fica fora (`soilFault`). Regras em `sensorPlausibility.ts`.
  * - v5.67.0: (SENS-01/02) lê `sensors.pressure_hpa` (300..1100 hPa) e `sys.bmp_err`; avisos próprios
  *            para barômetro sem leitura, umidade parada (`aht_hum_frozen`) e AHT x BMP discordando
  *            (`aht_drift`), todos do firmware 5.31.0+.
@@ -25,6 +28,7 @@
  */
 
 import { describeSoilFault, parseSoilFaultKind, soilFaultKind } from './soilReading';
+import { isAirHumidityPlausible, isAirTempPlausible, isSoilRawPlausible } from './sensorPlausibility';
 import {
   StationLocalControls,
   StationProtections,
@@ -126,13 +130,26 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
       ? parseBoolWithDefault(sensors.rain_detected, false)
       : rainPct > 50;
 
+  // v5.86.1 (DATA-QUAL-01): ADC do solo no teto/chão sem `soil_fault` (firmware antigo) também é falha.
+  const soilRawForFault = parseOptionalFloat(sensors.soil_raw);
   const soilFault =
     parseBoolWithDefault(sensors.soil_fault, false) ||
-    parseBoolWithDefault(sys.soil_fault, false);
+    parseBoolWithDefault(sys.soil_fault, false) ||
+    !isSoilRawPlausible(soilRawForFault);
 
   const sdOk = parseBoolWithDefault(sys.sd_ok, true);
   const rtcOk = parseBoolWithDefault(sys.rtc_ok, true);
-  const ahtOk = parseBoolWithDefault(sys.aht_ok, true);
+  // v5.86.1 (DATA-QUAL-01): o firmware até a 5.35.2 manda 0,0 °C e 0 % com `aht_ok=true` quando a leitura
+  // falha e o sensor reinicia na hora (FW-AHT-ZERO-01). Leitura impossível = falha do AHT nesta leitura.
+  // Campo ausente não conta (pacote sem sensor de ar, ou ponto resumido só com um dos dois).
+  const ahtReported = parseBoolWithDefault(sys.aht_ok, true);
+  const airTempRaw = parseOptionalFloat(sensors.air_temp);
+  const airHumRaw = parseOptionalFloat(sensors.air_humidity);
+  const airImplausible =
+    ahtReported &&
+    ((airTempRaw !== null && !isAirTempPlausible(airTempRaw)) ||
+      (airHumRaw !== null && !isAirHumidityPlausible(airHumRaw)));
+  const ahtOk = ahtReported && !airImplausible;
   const sdErrors = parseOptionalInt(sys.sd_err) ?? 0;
   const corruptLines = parseOptionalInt(sys.corrupt_lines) ?? 0;
   const rainInterlocks = parseOptionalInt(sys.rain_interlocks) ?? 0;
@@ -160,7 +177,11 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   if (!rtcOk) {
     hardwareAlerts.push('Módulo RTC DS3231 (Relógio I2C) não detectado.');
   }
-  if (!ahtOk) {
+  if (airImplausible) {
+    hardwareAlerts.push(
+      'Sensor de Temp./Umidade do Ar mandou uma leitura impossível: ela fica fora dos gráficos e das médias.',
+    );
+  } else if (!ahtOk) {
     hardwareAlerts.push('Sensor de Temp./Umidade do Ar (AHT I2C) com falha de leitura.');
   }
   // v5.69.0 (WEB-SOIL-01): "fora do solo" (leitura alta) e "sem sinal" (leitura baixa) têm textos próprios.

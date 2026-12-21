@@ -16,9 +16,9 @@
 > Projeto acadêmico e de portfólio (nasceu no meu TCC de Análise e Desenvolvimento de Sistemas). Sem relação com a empresa Agrosmart.
 
 ## Em 60 segundos
-Um sistema de irrigação **funcionando**, não uma maquete: estação ESP32 comandando uma válvula de verdade (na
-bancada, a caminho do jardim), AWS IoT com funções serverless, Firebase e painel em React. Você pode operar a válvula real com um passe de
-convidado temporário. Foi construído como software de produção: cada afirmação abaixo aponta para um
+Um sistema de irrigação **funcionando**, não uma maquete: estação ESP32 com sensores reais comandando um relé de
+verdade (um LED faz o papel da válvula solenoide de 220 V até a instalação definitiva no jardim), AWS IoT com
+funções serverless, Firebase e painel em React. Você pode operar a estação real com um passe de convidado temporário. Foi construído como software de produção: cada afirmação abaixo aponta para um
 teste, uma medição ou uma decisão registrada.
 
 ![Animação: o caminho de um comando, do clique até a válvula e de volta como confirmação](docs/images/command-flow.pt.gif)
@@ -33,7 +33,7 @@ teste, uma medição ou uma decisão registrada.
 | Alguém fica sabendo quando a estação some | e-mail cerca de 25 min depois da última leitura (medido em 11/12/2026), e outro quando ela volta | [Modos de falha, FM-09](docs/operacao/modos-de-falha.md) |
 
 **Escolha o seu caminho**
-- **1 minuto:** as telas abaixo, ou a [página do projeto](https://agrosmart-v5.web.app/sobre): mapa interativo da arquitetura e
+- **1 minuto:** as telas abaixo ([todas as telas](docs/telas.md), no computador e no celular), ou a [página do projeto](https://agrosmart-v5.web.app/sobre): mapa interativo da arquitetura e
   um simulador "E se…?" das falhas, sem login.
 - **10 minutos:** os nove [estudos de caso](docs/estudos-de-caso.md) (problema → decisão → resultado medido
   → prova) e os [diagramas da arquitetura](docs/arquitetura/README.md).
@@ -43,13 +43,17 @@ teste, uma medição ou uma decisão registrada.
   e a proveniência assinada.
 
 ## Telas
+Geradas a partir do código do site por um navegador automático com **dados fictícios** (estação, local e titular de
+exemplo; nenhum acesso à produção), então sempre batem com a versão atual. **Todas as telas**, no computador e no
+celular, estão na [galeria de telas](docs/telas.md).
+
 | Painel (computador) | Auditoria de um comando (computador) |
 |---|---|
-| ![Painel em tempo real com sensores, clima, controle da irrigação e saúde da estação](docs/images/desktop-monitor.png) | ![Auditoria de um comando de irrigação: linha do tempo do pedido até a confirmação da estação](docs/images/desktop-audit.png) |
+| ![Painel em tempo real com sensores, clima, controle da irrigação, água e saúde da estação](docs/images/telas/computador/10-monitor.png) | ![Auditoria de um comando de irrigação: linha do tempo do pedido até a confirmação da estação, com os litros estimados](docs/images/telas/computador/41-auditoria.png) |
 
-| Painel no celular | Auditoria no celular: botão físico recusado por uma regra de segurança |
+| Painel no celular | Rega confirmada pela estação (celular) |
 |---|---|
-| <img src="docs/images/mobile-monitor.png" alt="Painel no celular com sensores em duas colunas e navegação inferior" width="300"> | <img src="docs/images/mobile-audit.png" alt="Folha de auditoria no celular mostrando um aperto de botão recusado e sua linha do tempo" width="300"> |
+| <img src="docs/images/telas/celular/10-monitor.png" alt="Painel no celular com sensores em duas colunas e navegação inferior" width="300"> | <img src="docs/images/telas/celular/12-monitor-regando.png" alt="Card da irrigação no celular com a confirmação da estação e o botão de parar" width="300"> |
 
 ## Para quem vai avaliar: onde olhar
 1. **Rode os testes você mesmo:** cada parte do sistema tem uma suíte de testes de um comando só — veja [Rodar na sua máquina](#rodar-na-sua-máquina). Os selos acima rodam os mesmos comandos a cada versão.
@@ -63,7 +67,19 @@ teste, uma medição ou uma decisão registrada.
 - Liga e desliga a válvula pelo site, por agendas semanais ou pelos botões físicos da estação.
 - Pula a rega agendada quando há chuva prevista (Open-Meteo) ou o sensor de chuva está molhado.
 - Registra tudo: cada comando é confirmado pela própria estação (ACK) e auditado.
+- Estima a água gasta em cada rega (vazão calibrada × tempo de válvula aberta medido pela estação) e mostra por rega e por dia.
+- Mostra gráficos de qualquer período, das últimas 6 horas a um ano inteiro, a partir de resumos de 15 minutos calculados na nuvem.
 - Recrutadores podem operar a estação real com um passe de convidado temporário e revogável.
+
+## Tecnologias
+| Camada | Tecnologias |
+|---|---|
+| Estação | ESP32 (C++17, núcleo Arduino, tarefas FreeRTOS), PlatformIO, MQTT com TLS mútuo, fila no microSD, NVS, OTA assinado (ECDSA P-256), supervisor externo ESP32-C3 |
+| Nuvem (AWS, `us-east-2`) | IoT Core (regras, política por estação), Lambda (Python, autorizador em Node.js), API Gateway, DynamoDB (+ Streams), S3, alarmes do CloudWatch, e-mail pelo SNS |
+| Firebase | Authentication (Google e token próprio para o convidado), Firestore com regras de segurança, Hosting |
+| Site | React 18, TypeScript, Vite, TanStack Query, Zod, ECharts, Tailwind CSS |
+| Qualidade | Vitest, Playwright (ponta a ponta e [prints gerados](docs/telas.md)), unittest/pytest com dublês e testes de caracterização, emulador do Firestore, testes do firmware no PC (g++) com AddressSanitizer/UBSan e injeção de falhas, contratos OpenAPI/AsyncAPI conferidos no CI |
+| Entrega e segurança | GitHub Actions (ações fixadas por SHA), gitleaks, OpenSSF Scorecard, SBOM, proveniência assinada, Dependabot, imagem Docker de testes, exportador do público por lista de permissões |
 
 ## Destaques de engenharia
 - **Comandos idempotentes:** cada comando tem um `command_id` único; repetir o mesmo número nunca abre a válvula duas vezes.
@@ -106,7 +122,9 @@ No Windows, rode os comandos `bash` no WSL ou no Git Bash (o PlatformIO e o site
 O diagrama da arquitetura, todos os resultados medidos, a estrutura do repositório e a tabela de lições aprendidas estão no [README em inglês](README.md); a versão completa e em português de cada assunto está no [mapa da documentação](docs/README.md).
 
 ## Próximos passos
-- **Agora:** instalação no jardim e colocar em produção os resumos de 15 minutos dos gráficos.
+- **Feito em dezembro:** resumos de 15 minutos no ar (gráficos de mês e ano leves, [ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)), água gasta por rega no painel (estimada pela vazão calibrada) e prints de todas as telas gerados a partir do código ([galeria](docs/telas.md)).
+- **Agora:** instalação no jardim, depois a bateria de reserva (com modo economia) e o supervisor externo ESP32-C3.
+- **Próximo:** mais alertas por e-mail (o de estação fora do ar já funciona) e um sensor de vazão de verdade, para medir os litros em vez de estimar.
 - **Futuro (V6):** mais autonomia local e uma plataforma de dados de verdade: arquivos bronze imutáveis, camada prata validada, camada ouro dimensional, painéis de BI e ciência de dados (anomalia, previsão da umidade do solo, recomendação de rega que só sugere). O plano em fases, com o que cada fase precisa provar, está em [plataforma de dados: hoje e plano da V6](docs/arquitetura/plataforma-de-dados.md).
 
 ## Como usei IA

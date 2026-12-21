@@ -550,7 +550,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
               const conf = activeConfigs[p.seriesIndex];
               const range = point && conf ? aggRange(point, conf.key) : null;
               const extremes =
-                range && range.min !== range.max
+                range && range.min !== null && range.max !== null && range.min !== range.max
                   ? ` <span style="opacity:0.75">(mín ${Number(range.min.toFixed(2))} · máx ${Number(range.max.toFixed(2))})</span>`
                   : '';
               return `${p.marker}${p.seriesName}: <b>${p.value[1]}</b>${extremes}`;

@@ -2,7 +2,7 @@
  * =====================================================================================
  * ARQUIVO: src/features/telemetry/model/chartAgg.ts
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
- * VERSÃO: v5.86.0 (DATA-01)
+ * VERSÃO: v5.86.1 (DATA-QUAL-01: extremo impossível de resumo antigo não vira mínima/máxima); v5.86.0 (DATA-01)
  * PROPÓSITO: Regras puras dos gráficos com pontos RESUMIDOS (GetTelemetry 5.31.0+, `agg=auto`).
  *            A estação grava uma leitura a cada 30 s; um gráfico de 24 h lia ~2.900 leituras e o de
  *            7 dias vinha cortado. Agora o servidor devolve um ponto por intervalo (15 min, 1 h, 1 dia…)
@@ -14,6 +14,7 @@
  * =====================================================================================
  */
 
+import { isAggExtremePlausible } from './sensorPlausibility';
 import type { TelemetryModel } from './telemetry.types';
 
 const HOUR_MS = 3_600_000;
@@ -92,13 +93,19 @@ export const AGG_FIELD_BY_SERIES: Readonly<Record<string, string>> = {
 };
 
 export interface AggRange {
-  min: number;
-  max: number;
+  /** v5.86.1: null quando o extremo gravado é fisicamente impossível (resumo anterior à TelemetryRollup 5.1.0). */
+  min: number | null;
+  max: number | null;
   /** Leituras que o ponto resume. */
   n: number;
 }
 
-/** Mínima e máxima reais do intervalo para a série; null quando o ponto é uma leitura comum. */
+/**
+ * Mínima e máxima reais do intervalo para a série; null quando o ponto é uma leitura comum.
+ * v5.86.1 (DATA-QUAL-01): resumo gravado antes da TelemetryRollup 5.1.0 pode trazer um extremo impossível
+ * (149,8 °C, −29,6 °C, 0 %); esse extremo vira null e o ponto entra na mínima/máxima só pela média
+ * (o peso `n` continua o mesmo).
+ */
 export function aggRange(item: Pick<TelemetryModel, 'agg'>, seriesKey: string): AggRange | null {
   const agg = item.agg;
   const field = AGG_FIELD_BY_SERIES[seriesKey];
@@ -106,7 +113,11 @@ export function aggRange(item: Pick<TelemetryModel, 'agg'>, seriesKey: string): 
   const min = agg.min[field];
   const max = agg.max[field];
   if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
-  return { min, max, n: agg.n };
+  return {
+    min: isAggExtremePlausible(field, min) ? min : null,
+    max: isAggExtremePlausible(field, max) ? max : null,
+    n: agg.n,
+  };
 }
 
 export interface SeriesStats {
@@ -143,8 +154,8 @@ export function seriesStats(
     count += 1;
     weight += w;
     sum += v * w;
-    const lo = range ? Math.min(range.min, v) : v;
-    const hi = range ? Math.max(range.max, v) : v;
+    const lo = range && range.min !== null ? Math.min(range.min, v) : v;
+    const hi = range && range.max !== null ? Math.max(range.max, v) : v;
     if (lo < min) min = lo;
     if (hi > max) max = hi;
     last = v;

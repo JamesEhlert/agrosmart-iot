@@ -21,6 +21,51 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.16.22] — Unreleased
+
+### Documentation
+- **Screenshots of every screen, rendered from the code.** `npm run prints` (Playwright, `apps/web/e2e/prints/`) opens
+  the web app with the same fake Firebase and API as the end-to-end test, fictitious data and a fixed clock, and
+  saves each screen on a desktop (1440 × 900) and a phone (390 × 844 at 2×): sign-in, dashboard, irrigation
+  confirmed by the station, sensor and forecast dialogs, charts, readings, schedules, logs and the operation audit,
+  the five settings tabs, notifications, search, the about page, the guest view and the light theme. Any request
+  that tries to leave the machine fails the run. The images (256-colour PNG, no metadata) are in the new
+  [screen gallery](docs/telas.md); the README now shows them instead of the four hand-taken screenshots from web
+  5.27, which also showed the owner's name.
+- **README:** new **Tech stack** table, "What it does" now covers water use per watering and charts from 6 hours to a
+  year, the architecture diagram shows the rollup function, and the roadmap is up to date. The opening now says
+  exactly what is on the bench: a real relay, with an LED standing in for the 220 V solenoid valve until the
+  permanent garden installation.
+
+## [rollup 5.1.0] + [tel 5.32.0] + [web 5.86.1] — 2026-12-21
+
+Physically impossible readings no longer reach the charts.
+
+### Fixed
+- **Min/max cards of the 30-day and 1-year charts showed 0 %, 0.0 °C, 149.8 °C and −29.6 °C.** Old readings that the
+  firmware had flagged as valid: when an AHT20 read fails the station sends 0.0 °C / 0 % and, if the sensor re-initialises
+  right away, `sys.aht_ok = true`; without a CRC check, a corrupted byte on the I2C bus becomes 149.8 °C. The firmware
+  fix ships in a later firmware release; this release fixes the derived data and the screen.
+- **One plausible range in three places** (the web test reads both Python files and compares the numbers): the whole air
+  reading (temperature and humidity come from the same AHT20 read) is dropped when the temperature is outside
+  −20..70 °C or the humidity outside (0, 100] %; soil is dropped when `soil_raw` is outside 100..4080 (ADC stuck at the
+  top or bottom).
+- **Summary function 5.1.0:** a 15-minute slot with one corrupted reading keeps the min, mean and max of the good ones.
+  Same stored format. Old days are rebuilt with the manual `backfill` mode from the raw readings, which stay untouched.
+- **Telemetry reading function 5.32.0:** same rule for points built from raw readings (up to 6 h and the most recent
+  tail of long ranges). Auth, ownership, rate limit and guest projection are unchanged.
+### Added
+- **Data quarantine by period** (summary 5.1.0 + reading function 5.32.0): periods when the readings were not the
+  garden's weather (faulty air sensor, hot-air and fridge tests) are listed in code with a reason and kept out of the
+  summaries and charts. The raw readings are never deleted; removing a period and re-running the backfill undoes it.
+  First list (from a read-only scan of 113 summary days): the old air sensor's humidity from 6 Mar to 8 Dec 2026
+  (stuck near 100 %; replaced by the AHT20+BMP280 on 8 Dec), the fridge test on 3 Jul, the hot-air test on
+  5 Nov 15:30–16:45Z and the corrupted 149.8 °C reading on 24 Nov 03:45–04:00Z.
+
+### Fixed (continued)
+- **Web 5.86.1:** an impossible air reading counts as an AHT failure (out of charts, averages and CSV, with its own
+  alert); an impossible extreme in an old summary is ignored and the point counts by its mean, with the same weight.
+
 ## [rollup 5.0.0] + [tel 5.31.0] + [web 5.86.0] — 2026-12-19
 
 Month and year charts without reading a million rows. The raw readings are kept exactly as they are.

@@ -240,15 +240,21 @@ class TestValoresValidos(_Base):
         self.assertEqual(self.mod.extract_values(item)["rain_pct"], 50.0)
 
     def test_limites_e_valores_estranhos(self):
+        # v5.1.0 (DATA-QUAL-01): umidade -3 % agora é leitura impossível e tira o ar inteiro (antes virava 0 %);
+        # os limites dos outros sensores seguem iguais. Casos novos em test_telemetry_rollup_v510.py.
         v = self.mod.extract_values(_bruta(T0, soil=140, hum=-3, light=250, uv=-1))
-        self.assertEqual((v["soil_moisture"], v["air_humidity"], v["light_level"], v["uv_index"]), (100.0, 0.0, 100.0, 0.0))
+        self.assertEqual((v["soil_moisture"], v["light_level"], v["uv_index"]), (100.0, 100.0, 0.0))
+        self.assertNotIn("air_humidity", v)
+        self.assertNotIn("air_temp", v)
         item = _bruta(T0, sensors_extra={"air_temp": {"S": "nan"}, "soil_moisture": {"NULL": True}})
         v = self.mod.extract_values(item)
         self.assertNotIn("air_temp", v)
         self.assertNotIn("soil_moisture", v)
 
     def test_aceita_dicionario_comum(self):
-        v = self.mod.extract_values({"sensors": {"soil_moisture": 40, "air_temp": "21.5"}, "sys": {"aht_ok": "true"}})
+        # v5.1.0: o firmware manda temperatura e umidade juntas; só uma delas = leitura estragada.
+        v = self.mod.extract_values({"sensors": {"soil_moisture": 40, "air_temp": "21.5", "air_humidity": "60"},
+                                     "sys": {"aht_ok": "true"}})
         self.assertEqual(v["soil_moisture"], 40.0)
         self.assertEqual(v["air_temp"], 21.5)
         self.assertEqual(self.mod.extract_values({"sensors": "x", "sys": None}), {})

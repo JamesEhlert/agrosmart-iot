@@ -44,7 +44,7 @@ export function quickChartStats<T>(
   items: readonly T[],
   isValid: (item: T) => boolean,
   valueOf: (item: T) => number,
-  rangeOf?: (item: T) => { min: number; max: number; n: number } | null,
+  rangeOf?: (item: T) => { min: number | null; max: number | null; n: number } | null,
 ): QuickChartStats {
   let count = 0;
   let weight = 0;
@@ -60,8 +60,9 @@ export function quickChartStats<T>(
     count += 1;
     weight += w;
     sum += v * w;
-    const lo = range ? Math.min(range.min, v) : v;
-    const hi = range ? Math.max(range.max, v) : v;
+    // v5.86.1 (DATA-QUAL-01): extremo impossível de um resumo antigo chega null; vale a média do ponto.
+    const lo = range && range.min !== null ? Math.min(range.min, v) : v;
+    const hi = range && range.max !== null ? Math.max(range.max, v) : v;
     if (lo < min) min = lo;
     if (hi > max) max = hi;
   }

@@ -12,6 +12,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 |---|---|
 | Entender o projeto em 5 minutos | [README](../README.pt-BR.md) ([English](../README.md)) |
 | Ver problemas reais e como foram resolvidos | [Estudos de caso](estudos-de-caso.md) (9 casos, cada um com a prova) |
+| Ver todas as telas do site, no computador e no celular | [Galeria de telas](telas.md) (geradas a partir do código, com dados fictícios) |
 | Entender o desenho do sistema | [Arquitetura (arc42)](arquitetura/README.md) |
 | Saber por que uma decisão foi tomada | [Decisões de arquitetura (ADRs)](adr/README.md) |
 | Rodar os testes na sua máquina | Seção "Run it on your machine" do [README](../README.md) e a [estratégia de testes](testing.md) |

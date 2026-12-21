@@ -11,12 +11,16 @@ confirmed acknowledgements, schedules, firmware updates and the recruiter guest 
 npm ci
 npm test            # Vitest unit tests
 npm run test:e2e    # Playwright: guest demo end to end, with fake Firebase and API (no network)
+npm run prints      # Playwright: screenshots of every screen (desktop + phone) with sample data, same fakes
 npm run build       # type check + production build + bundle size budget
 npm run dev         # local dev server (needs the configuration below)
 ```
 
 In this repository the same commands run in the **Web app** workflow (`.github/workflows/web.yml`). Test
 counts and what each layer proves: [`docs/testing.md`](../../docs/testing.md).
+`npm run prints` is not part of CI: it is run by hand when a screen changes and writes the images shown in the
+[screen gallery](../../docs/telas.md) (`e2e/prints/`; fictitious data, a fixed clock, and any request that tries to
+leave the machine fails the run).
 
 ## Configuration and the placeholders you will see
 
