@@ -111,7 +111,7 @@ export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação 
  */
 export const STATION_IN_GARDEN = false;
 
-export const SITE_TESTS_FLOOR = 780;  // v5.86.0: 788 testes; v5.85.0: 766 testes; v5.84.0: 749 testes; v5.83.0: 713 testes; v5.82.1: 694 testes (piso honesto, até 10% abaixo); v5.81.3: 670
+export const SITE_TESTS_FLOOR = 830;  // v5.87.0: 838 testes; v5.86.0: 788 testes; v5.85.0: 766 testes; v5.84.0: 749 testes; v5.83.0: 713 testes; v5.82.1: 694 testes (piso honesto, até 10% abaixo); v5.81.3: 670
 
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },

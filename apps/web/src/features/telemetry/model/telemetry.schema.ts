@@ -4,10 +4,14 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-07T21:30:00Z (UTC)
- * VERSÃO: v5.62.0
+ * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: valor ausente fica null; solo fora de 0 a 100 % fica sem valor); v5.62.0
  * PROPÓSITO: Desserialização defensiva e geração automática de alertas de integridade
  *            física dos periféricos do ESP32 (SPI MicroSD, I2C RTC, I2C AHT e ADC Solo).
  * CHANGELOG:
+ * - v5.87.0: (WEB-NULL-ZERO-01, auditoria do front de 21/12) campo de sensor ausente ou `null` vira `null`
+ *            (antes virava 0 e a tela mostrava "0 %" com "Tudo certo"); `soil_moisture` fora de 0..100 %
+ *            vira "sem leitura" com aviso (antes era cortado para 0 ou 100); chuva sem `rain_raw` nem
+ *            `rain_pct` fica sem valor (antes "0 %, sem chuva").
  * - v5.86.1: (DATA-QUAL-01) leitura do ar fisicamente impossível (0,0 °C com 0 %, 149,8 °C, −29,6 °C) conta
  *            como falha do AHT (`ahtOk=false`, fica fora dos gráficos e das médias, aviso próprio); solo com
  *            `soil_raw` no teto/chão do ADC fica fora (`soilFault`). Regras em `sensorPlausibility.ts`.
@@ -66,10 +70,14 @@ function parseOptionalFloat(val: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function parseFiniteNumber(val: unknown, fallback = 0): number {
-  const parsed = parseOptionalFloat(val);
-  return parsed !== null ? parsed : fallback;
+/** web 5.87.0 (WEB-NULL-ZERO-01): ausente continua ausente; presente é limitado à faixa do mostrador. */
+function clampOrNull(val: number | null, min: number, max: number): number | null {
+  return val === null ? null : Math.max(min, Math.min(max, val));
 }
+
+/** web 5.87.0: faixa aceita para a umidade do solo em % (o firmware calcula 0..100). */
+export const SOIL_PCT_MIN = 0;
+export const SOIL_PCT_MAX = 100;
 
 /** v5.67.0: faixa física aceita para a pressão (igual ao firmware: 300 a 1100 hPa). */
 export const PRESSURE_MIN_HPA = 300;
@@ -114,11 +122,13 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   const sensors = isPlainRecord(raw.sensors) ? raw.sensors : {};
   const sys = isPlainRecord(raw.sys) ? raw.sys : {};
 
-  const rainRaw = parseOptionalInt(sensors.rain_raw) ?? 4095;
-  const computedRainPct = Math.max(
-    0,
-    Math.min(100, Math.trunc(((4095 - rainRaw) * 100) / (4095 - 1500))),
-  );
+  // web 5.87.0 (WEB-NULL-ZERO-01): sem `rain_raw` e sem `rain_pct` não há leitura de chuva (antes o
+  // valor ausente virava 4095 = "0 %, sem chuva").
+  const rainRaw = parseOptionalInt(sensors.rain_raw);
+  const computedRainPct =
+    rainRaw === null
+      ? null
+      : Math.max(0, Math.min(100, Math.trunc(((4095 - rainRaw) * 100) / (4095 - 1500))));
   const explicitRainPct = parseOptionalFloat(sensors.rain_pct);
   const rainPct =
     explicitRainPct !== null
@@ -128,7 +138,7 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   const rainDetected =
     sensors.rain_detected !== undefined && sensors.rain_detected !== null
       ? parseBoolWithDefault(sensors.rain_detected, false)
-      : rainPct > 50;
+      : rainPct !== null && rainPct > 50;
 
   // v5.86.1 (DATA-QUAL-01): ADC do solo no teto/chão sem `soil_fault` (firmware antigo) também é falha.
   const soilRawForFault = parseOptionalFloat(sensors.soil_raw);
@@ -136,6 +146,12 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     parseBoolWithDefault(sensors.soil_fault, false) ||
     parseBoolWithDefault(sys.soil_fault, false) ||
     !isSoilRawPlausible(soilRawForFault);
+
+  // web 5.87.0 (WEB-NULL-ZERO-01): umidade do solo fora de 0..100 % é leitura impossível: fica sem valor
+  // e com aviso. Não vira `soilFault` (essa marca é da estação e o texto dela fala das regas puladas).
+  const soilPctRaw = parseOptionalFloat(sensors.soil_moisture);
+  const soilOutOfRange = soilPctRaw !== null && (soilPctRaw < SOIL_PCT_MIN || soilPctRaw > SOIL_PCT_MAX);
+  const soilMoisture = soilOutOfRange ? null : soilPctRaw;
 
   const sdOk = parseBoolWithDefault(sys.sd_ok, true);
   const rtcOk = parseBoolWithDefault(sys.rtc_ok, true);
@@ -195,6 +211,11 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   if (soilKind) {
     hardwareAlerts.push(describeSoilFault(soilKind, soilRawParsed).alert);
   }
+  if (soilOutOfRange && !soilKind) {
+    hardwareAlerts.push(
+      'Sensor de Umidade do Solo mandou um valor impossível (fora de 0 a 100 %): a leitura fica sem valor.',
+    );
+  }
   if (corruptLines > 0) {
     hardwareAlerts.push(
       `${corruptLines} registro(s) corrompido(s) no SD foram isolados e descartados.`,
@@ -235,7 +256,7 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   }
 
   const hasHardwareFault =
-    !sdOk || !rtcOk || !ahtOk || soilFault || healthStatus === 'alert';
+    !sdOk || !rtcOk || !ahtOk || soilFault || soilOutOfRange || healthStatus === 'alert';
 
   if (hasHardwareFault && hardwareAlerts.length === 0) {
     hardwareAlerts.push(
@@ -250,14 +271,15 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
       : new Date(0);
 
   return {
-    airTemp: parseFiniteNumber(sensors.air_temp, 0),
-    airHumidity: Math.max(0, Math.min(100, parseFiniteNumber(sensors.air_humidity, 0))),
-    soilMoisture: Math.max(0, Math.min(100, parseFiniteNumber(sensors.soil_moisture, 0))),
+    airTemp: airTempRaw,
+    airHumidity: clampOrNull(airHumRaw, 0, 100),
+    soilMoisture,
+    soilOutOfRange,
     soilRaw: soilRawParsed,
     soilFaultKind: soilFaultKindReported,
     soilMv: parseOptionalInt(sensors.soil_mv),
-    uvIndex: Math.max(0, parseFiniteNumber(sensors.uv_index, 0)),
-    lightLevel: Math.max(0, Math.min(100, parseFiniteNumber(sensors.light_level, 0))),
+    uvIndex: clampOrNull(parseOptionalFloat(sensors.uv_index), 0, Number.POSITIVE_INFINITY),
+    lightLevel: clampOrNull(parseOptionalFloat(sensors.light_level), 0, 100),
     rainRaw,
     rainPct,
     rainDetected,

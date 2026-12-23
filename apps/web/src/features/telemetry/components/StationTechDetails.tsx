@@ -2,7 +2,7 @@
  * =====================================================================================
  * ARQUIVO: src/features/telemetry/components/StationTechDetails.tsx
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.73.0 (UX-09)
+ * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: chuva sem leitura mostra "--"); v5.73.0 (UX-09)
  * PROPÓSITO: Detalhes técnicos da estação DENTRO do card "Saúde da estação" (antes era a janela
  *            "Inspeção de telemetria e FreeRTOS", aberta por um segundo clique). Pedido do titular
  *            (11/12/2026): um card só; expandir já mostra tudo.
@@ -62,7 +62,7 @@ export function StationTechDetails({ telemetry, timezoneOffset }: StationTechDet
       rows: [
         { k: 'Fila de envio (cartão)', v: formatPendingBytes(telemetry.pendingBytes), tone: walTone },
         { k: 'Erros do cartão / linhas isoladas', v: `${telemetry.sdErrors} • ${telemetry.corruptLines}` },
-        { k: 'Leitura bruta (solo / chuva)', v: `${telemetry.soilRaw ?? '--'} / ${telemetry.rainRaw} (${telemetry.rainPct}%)` },
+        { k: 'Leitura bruta (solo / chuva)', v: `${telemetry.soilRaw ?? '--'} / ${telemetry.rainRaw ?? '--'} (${telemetry.rainPct ?? '--'}%)` },
         ...(telemetry.teleIntMs !== null
           ? [{
               k: 'Gravado na placa',

@@ -1,7 +1,8 @@
 /**
  * ARQUIVO: src/features/irrigation/model/lateAckResume.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.82.0 (WEB-LATE-ACK-02, auditoria externa de 12/12, achado F02)
+ * VERSÃO: v5.87.0 (WEB-NAV-ACK-01, auditoria do front de 21/12: a escuta também é guardada quando a
+ *         pessoa sai da tela DURANTE a espera); v5.82.0 (WEB-LATE-ACK-02, auditoria externa de 12/12, achado F02)
  * PROPÓSITO: Retomar a escuta tardia da confirmação depois de recarregar a aba.
  *
  * Desde a 5.81.2 (WEB-LATE-ACK-01), quando a estação não responde em 20 s e o servidor aceitou o
@@ -26,6 +27,13 @@ export interface PendingLateAck {
   action: ValveCommandAction;
   owner: string;
   untilMs: number;
+  /**
+   * web 5.87.0 (WEB-NAV-ACK-01): a espera foi interrompida porque a pessoa saiu da tela (ou trocou de
+   * estação), não porque a estação demorou. `sentAtMs` = quando o pedido saiu. Campos opcionais: um
+   * registro antigo (sem eles) continua valendo.
+   */
+  leftScreen?: boolean;
+  sentAtMs?: number;
 }
 
 const storageKey = (deviceId: string) => `agro:valve-late-ack:${deviceId}`;
@@ -75,7 +83,9 @@ function isValid(x: unknown): x is PendingLateAck {
     typeof o.owner === 'string' &&
     o.owner.length > 0 &&
     typeof o.untilMs === 'number' &&
-    Number.isFinite(o.untilMs)
+    Number.isFinite(o.untilMs) &&
+    (o.leftScreen === undefined || typeof o.leftScreen === 'boolean') &&
+    (o.sentAtMs === undefined || (typeof o.sentAtMs === 'number' && Number.isFinite(o.sentAtMs)))
   );
 }
 

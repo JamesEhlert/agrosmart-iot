@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — SemVer Estrito)
  * DATA DE ATUALIZAÇÃO: 2026-11-22T22:00:00Z (UTC)
- * VERSÃO: v5.32.0
+ * VERSÃO: v5.87.0 (WEB-TS-FUTURE-01: leitura com horário no futuro); v5.32.0
  * PROPÓSITO: Funções utilitárias puras para formatação de grandezas físicas, métricas
  *            de diagnóstico FreeRTOS (Uptime, Heap, RSSI, Fila WAL SD), datas, SemVer,
  *            frescor de telemetria e proteção de exportação CSV.
@@ -221,7 +221,15 @@ export interface TelemetryFreshnessInfo {
   status: 'fresh' | 'delayed' | 'stale' | 'unknown';
   ageSeconds: number | null;
   badgeText: string;
+  /**
+   * web 5.87.0 (WEB-TS-FUTURE-01): a leitura veio com horário à frente do relógio deste aparelho além
+   * da tolerância. A idade não prova nada: `status` fica 'unknown' e a tela avisa do relógio.
+   */
+  clockAhead?: boolean;
 }
+
+/** web 5.87.0 (WEB-TS-FUTURE-01): diferença de relógio tolerada entre a estação e este aparelho. */
+export const TELEMETRY_FUTURE_TOLERANCE_MS = 120_000;
 
 /**
  * Avalia a idade da última amostra de telemetria em relação ao intervalo configurado na estação
@@ -237,6 +245,17 @@ export function classifyTelemetryFreshness(
       status: 'unknown',
       ageSeconds: null,
       badgeText: 'Idade desconhecida',
+    };
+  }
+
+  // web 5.87.0 (WEB-TS-FUTURE-01): antes, idade negativa virava 0 e a leitura "do futuro" ficava
+  // "Recente (há 0s)" até o relógio alcançar, mesmo com a estação parada.
+  if (timestamp.getTime() - nowMs > TELEMETRY_FUTURE_TOLERANCE_MS) {
+    return {
+      status: 'unknown',
+      ageSeconds: null,
+      badgeText: 'Relógio da estação adiantado',
+      clockAhead: true,
     };
   }
 

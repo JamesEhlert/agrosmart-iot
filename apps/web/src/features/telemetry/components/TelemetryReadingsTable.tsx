@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T21:30:00Z (UTC)
- * VERSÃO: v5.67.1 (pressão do ar no lugar da luz quando a leitura tem barômetro); v5.58.0 (MOB-06: lista compacta, padrão no celular); v5.40.1
+ * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: célula sem valor mostra "Sem leitura" no lugar de 0 e de "ERRO I2C"); v5.67.1 (pressão do ar no lugar da luz quando a leitura tem barômetro); v5.58.0 (MOB-06: lista compacta, padrão no celular); v5.40.1
  * PROPÓSITO: Histórico de leituras do DynamoDB com período (atalhos ou datas), páginas de
  *            50 (Anterior/Próxima com o cursor assinado `next_token`) e exportação CSV do
  *            período inteiro (titular e Demo), protegida contra CSV injection.
@@ -55,6 +55,7 @@ import { stationHasBarometer } from './SensorSummaryGrid';
 import { DeviceModel } from '../../devices/model/device.types';
 import { fetchTelemetryHistory } from '../api/telemetryApi';
 import { TelemetryModel } from '../model/telemetry.types';
+import { NO_READING, NO_READING_SHORT, formatReading } from '../model/sensorValue';
 import { formatWithDeviceTimezone } from '../../../shared/lib/formatters';
 import { stationParts } from '../model/chartTime';
 import { defaultReadingsView, groupReadingsByDay, readSavedReadingsView, saveReadingsView, showFirmwareAt, type ReadingsViewMode } from '../model/readingsView';
@@ -91,7 +92,7 @@ interface PageData {
 }
 
 const LEGEND: ReadonlyArray<{ icon: JSX.Element; name: string; text: string }> = [
-  { icon: <Thermometer className="w-4 h-4 text-[#FB8C00]" />, name: 'Temperatura do ar', text: 'Sensor AHT, em °C. “ERRO I2C” = o sensor não respondeu naquela leitura.' },
+  { icon: <Thermometer className="w-4 h-4 text-[#FB8C00]" />, name: 'Temperatura do ar', text: 'Sensor AHT, em °C. “Sem leitura” = o sensor não respondeu naquela leitura.' },
   { icon: <Droplets className="w-4 h-4 text-[#1E88E5]" />, name: 'Umidade do ar', text: 'Sensor AHT, em %. Valores presos em 100% podem ser condensação no sensor.' },
   { icon: <Sprout className="w-4 h-4 text-[#6D4C41]" />, name: 'Umidade do solo', text: 'Sensor capacitivo calibrado entre “seco” (0%) e “encharcado” (100%). “FALHA” = leitura fora da faixa elétrica válida.' },
   { icon: <Gauge className="w-4 h-4" style={{ color: AgroColors.sensorPressure }} />, name: 'Pressão do ar', text: 'Barômetro BMP280, em hPa, medida na estação (sem correção ao nível do mar). Vai no CSV, coluna Pressao_hPa; nos gráficos, com a tendência.' },
@@ -566,19 +567,19 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                         <p className="text-[11px] font-bold text-ink-muted tabular-nums">#{n}</p>
                       </div>
                       <dl className="grid grid-cols-3 gap-x-3 gap-y-1 flex-1 min-w-0 text-xs">
-                        <CompactValue icon={<Thermometer className="w-3.5 h-3.5 text-warning" />} label="Temperatura do ar" value={item.ahtOk ? `${item.airTemp.toFixed(1)}°C` : 'Erro'} bad={!item.ahtOk} />
-                        <CompactValue icon={<Droplets className="w-3.5 h-3.5 text-sky-600" />} label="Umidade do ar" value={item.ahtOk ? `${item.airHumidity.toFixed(0)}%` : 'Erro'} bad={!item.ahtOk} />
-                        <CompactValue icon={<Sprout className="w-3.5 h-3.5 text-amber-800" />} label="Umidade do solo" value={item.soilFault ? 'Falha' : `${item.soilMoisture.toFixed(0)}%`} bad={item.soilFault} />
+                        <CompactValue icon={<Thermometer className="w-3.5 h-3.5 text-warning" />} label="Temperatura do ar" value={item.ahtOk ? formatReading(item.airTemp, 1, '°C', NO_READING_SHORT) : 'Erro'} bad={!item.ahtOk || item.airTemp === null} />
+                        <CompactValue icon={<Droplets className="w-3.5 h-3.5 text-sky-600" />} label="Umidade do ar" value={item.ahtOk ? formatReading(item.airHumidity, 0, '%', NO_READING_SHORT) : 'Erro'} bad={!item.ahtOk || item.airHumidity === null} />
+                        <CompactValue icon={<Sprout className="w-3.5 h-3.5 text-amber-800" />} label="Umidade do solo" value={item.soilFault ? 'Falha' : formatReading(item.soilMoisture, 0, '%', NO_READING_SHORT)} bad={item.soilFault || item.soilMoisture === null} />
                         {stationHasBarometer(item) ? (
                           <CompactValue icon={<Gauge className="w-3.5 h-3.5" style={{ color: AgroColors.sensorPressure }} />} label="Pressão do ar" value={formatPressureCompact(item.pressureHpa)} bad={item.pressureHpa === null || item.pressureHpa === undefined} />
                         ) : (
-                          <CompactValue icon={<Sun className="w-3.5 h-3.5 text-amber-600" />} label="Luz" value={`${item.lightLevel.toFixed(0)}%`} />
+                          <CompactValue icon={<Sun className="w-3.5 h-3.5 text-amber-600" />} label="Luz" value={formatReading(item.lightLevel, 0, '%', NO_READING_SHORT)} />
                         )}
-                        <CompactValue icon={<Sparkles className="w-3.5 h-3.5 text-purple-600" />} label="Índice UV" value={`UV ${item.uvIndex.toFixed(1)}`} />
+                        <CompactValue icon={<Sparkles className="w-3.5 h-3.5 text-purple-600" />} label="Índice UV" value={item.uvIndex === null ? NO_READING_SHORT : `UV ${item.uvIndex.toFixed(1)}`} />
                         <CompactValue
                           icon={item.rainDetected ? <CloudRain className="w-3.5 h-3.5 text-info" /> : <Cloud className="w-3.5 h-3.5 text-ink-muted" />}
                           label={item.rainDetected ? 'Chuva (chovendo)' : 'Chuva'}
-                          value={`${item.rainPct}%`}
+                          value={formatReading(item.rainPct, 0, '%', NO_READING_SHORT)}
                           tone={item.rainDetected ? 'text-info' : undefined}
                         />
                       </dl>
@@ -644,7 +645,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                         Temp. Ar
                       </span>
                       <span className="text-sm font-extrabold text-ink">
-                        {item.ahtOk ? `${item.airTemp.toFixed(1)}°C` : 'ERRO I2C'}
+                        {item.ahtOk ? formatReading(item.airTemp, 1, '°C') : NO_READING}
                       </span>
                     </div>
                   </div>
@@ -658,7 +659,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                         Umid. Ar
                       </span>
                       <span className="text-sm font-extrabold text-ink">
-                        {item.ahtOk ? `${item.airHumidity.toFixed(0)}%` : 'ERRO I2C'}
+                        {item.ahtOk ? formatReading(item.airHumidity, 0, '%') : NO_READING}
                       </span>
                     </div>
                   </div>
@@ -688,7 +689,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                           item.soilFault ? 'text-danger' : 'text-[#6D4C41]'
                         }`}
                       >
-                        {item.soilFault ? 'FALHA' : `${item.soilMoisture.toFixed(0)}%`}
+                        {item.soilFault ? 'FALHA' : formatReading(item.soilMoisture, 0, '%')}
                       </span>
                     </div>
                   </div>
@@ -717,7 +718,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                           Luz Solar
                         </span>
                         <span className="text-sm font-extrabold text-ink">
-                          {item.lightLevel.toFixed(0)}%
+                          {formatReading(item.lightLevel, 0, '%')}
                         </span>
                       </div>
                     </div>
@@ -732,7 +733,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                         Índice UV
                       </span>
                       <span className="text-sm font-extrabold text-ink">
-                        UV {item.uvIndex.toFixed(1)}
+                        {item.uvIndex === null ? NO_READING : `UV ${item.uvIndex.toFixed(1)}`}
                       </span>
                     </div>
                   </div>
@@ -766,7 +767,7 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                           item.rainDetected ? 'text-info' : 'text-ink'
                         }`}
                       >
-                        {item.rainPct}%
+                        {formatReading(item.rainPct, 0, '%')}
                       </span>
                     </div>
                   </div>
@@ -808,13 +809,13 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                       {formatWithDeviceTimezone(item.timestamp, tzOffset)}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap font-bold text-warning">
-                      {item.ahtOk ? `${item.airTemp.toFixed(1)}°C` : 'ERRO I2C'}
+                      {item.ahtOk ? formatReading(item.airTemp, 1, '°C') : NO_READING}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap font-bold text-info">
-                      {item.ahtOk ? `${item.airHumidity.toFixed(0)}%` : 'ERRO I2C'}
+                      {item.ahtOk ? formatReading(item.airHumidity, 0, '%') : NO_READING}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap font-extrabold text-[#6D4C41]">
-                      {item.soilFault ? 'FALHA' : `${item.soilMoisture.toFixed(0)}%`}
+                      {item.soilFault ? 'FALHA' : formatReading(item.soilMoisture, 0, '%')}
                     </td>
                     {pageHasPressure ? (
                       <td
@@ -825,14 +826,14 @@ export function TelemetryReadingsTable({ device }: TelemetryReadingsTableProps) 
                       </td>
                     ) : (
                       <td className="py-3.5 px-4 whitespace-nowrap font-bold text-amber-700">
-                        {item.lightLevel.toFixed(0)}%
+                        {formatReading(item.lightLevel, 0, '%')}
                       </td>
                     )}
                     <td className="py-3.5 px-4 whitespace-nowrap font-bold text-[#8E24AA]">
-                      UV {item.uvIndex.toFixed(1)}
+                      {item.uvIndex === null ? NO_READING : `UV ${item.uvIndex.toFixed(1)}`}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap font-bold text-ink-muted">
-                      {item.rainPct}%
+                      {formatReading(item.rainPct, 0, '%')}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap font-mono text-ink-muted">
                       {showFirmwareAt(pageItems, idx) ? `v${item.fw}${item.part ? ` (${item.part})` : ''}` : ''}

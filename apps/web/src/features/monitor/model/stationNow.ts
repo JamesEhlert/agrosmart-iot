@@ -2,7 +2,9 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/model/stationNow.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.82.1 (WEB-STALE-FOCUS-01: sem conseguir conferir as leituras, o topo diz isso e não
+ * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01 + WEB-NOW-SENSOR-01 + WEB-TS-FUTURE-01 + WEB-ERR-STATUS-01, auditoria do
+ *         front de 21/12: sensor sem leitura, relógio da estação adiantado e falha ao buscar as leituras têm
+ *         frase própria; o topo nunca diz "Tudo certo" nesses casos); v5.82.1 (WEB-STALE-FOCUS-01: sem conseguir conferir as leituras, o topo diz isso e não
  *         culpa a estação); v5.81.3 (WEB-NOW-UNCERT-01: com o comando a caminho ou sem confirmação, o topo diz isso
  *         e nunca "Tudo certo"/"Fechada"); v5.53.0 (porcentagem sem espaço, como o resto do Monitor); v5.52.0 (frase do solo
  *         coerente com "nenhuma rotina ativa")
@@ -46,6 +48,17 @@ export interface StationNowInput {
    * sobre a estação. Sem o campo, como antes.
    */
   telemetryCheckFailed?: boolean;
+  /**
+   * web 5.87.0 (WEB-ERR-STATUS-01): por que a busca das leituras falhou, quando o site sabe
+   * (`telemetryFetchError.ts`). Vale também na primeira carga, sem nenhuma leitura na tela.
+   */
+  telemetryError?: { headline: string; detail: string } | null;
+  /** web 5.87.0 (WEB-NULL-ZERO-01): a estação tem sensor de solo e a última leitura veio sem o valor. */
+  soilMissing?: boolean;
+  /** web 5.87.0 (WEB-NOW-SENSOR-01): sensor do ar em falha ou sem valor na última leitura. */
+  airSensorFault?: boolean;
+  /** web 5.87.0 (WEB-TS-FUTURE-01): a última leitura veio com horário à frente do relógio deste aparelho. */
+  clockAhead?: boolean;
 }
 
 export interface NowTile {
@@ -98,10 +111,12 @@ export function assessStationNow(i: StationNowInput): StationNowView {
 
   // ---- solo
   let soil: StationNowView['soil'];
-  if (!i.hasTelemetry || i.soilMoisture === null || !Number.isFinite(i.soilMoisture)) {
-    soil = { title: 'Sem leitura', detail: `meta ${Math.round(i.targetMoisture)}%`, belowTarget: null };
-  } else if (i.soilFault) {
+  // web 5.87.0 (WEB-NULL-ZERO-01): a falha informada pela estação vem antes de "sem leitura" (o valor
+  // do solo agora pode ser `null` com telemetria presente).
+  if (i.hasTelemetry && i.soilFault) {
     soil = { title: 'Falha no sensor', detail: 'regas agendadas são puladas', belowTarget: null };
+  } else if (!i.hasTelemetry || i.soilMoisture === null || !Number.isFinite(i.soilMoisture)) {
+    soil = { title: 'Sem leitura', detail: `meta ${Math.round(i.targetMoisture)}%`, belowTarget: null };
   } else {
     const below = i.soilMoisture < i.targetMoisture;
     const meta = Math.round(i.targetMoisture);
@@ -161,6 +176,12 @@ export function assessStationNow(i: StationNowInput): StationNowView {
         : 'Pedido de parada enviado; ainda sem a confirmação da estação.',
     );
   }
+  // web 5.87.0 (WEB-ERR-STATUS-01): o site sabe por que não conseguiu as leituras (sessão vencida, sem
+  // permissão, limite de consultas, nuvem fora). Antes, na primeira carga, o topo dizia "Leitura
+  // atrasada: a estação está online, mas a última leitura demorou", culpando a estação.
+  if (i.telemetryError && (i.telemetryCheckFailed || !i.hasTelemetry)) {
+    return out('attention', i.telemetryError.headline, i.telemetryError.detail);
+  }
   if (i.telemetryCheckFailed) {
     return out(
       'attention',
@@ -171,11 +192,23 @@ export function assessStationNow(i: StationNowInput): StationNowView {
   if (i.freshness === 'stale') {
     return out('problem', 'Sem leituras recentes', 'A última leitura é antiga. Confira a energia e o Wi-Fi da estação.');
   }
+  // web 5.87.0 (WEB-TS-FUTURE-01): leitura "do futuro" não prova que a estação está mandando agora.
+  if (i.hasTelemetry && i.clockAhead) {
+    return out(
+      'attention',
+      'Relógio da estação adiantado',
+      'A última leitura veio com horário à frente do relógio deste aparelho. Enquanto isso o site não sabe dizer se as leituras estão em dia; confira a data e a hora dos dois.',
+    );
+  }
   if (i.otaInProgress) {
     return out('attention', 'Atualização em andamento', 'A estação está instalando um firmware novo; as regas voltam ao terminar.');
   }
   if (i.hasTelemetry && i.soilFault) {
     return out('attention', 'Sensor de solo com falha', 'Por segurança, as regas agendadas são puladas até o sensor voltar.');
+  }
+  // web 5.87.0 (WEB-NULL-ZERO-01): a leitura chegou sem a umidade do solo (antes aparecia "0 %").
+  if (i.hasTelemetry && i.soilMissing) {
+    return out('attention', 'Solo sem leitura', 'A última leitura chegou sem a umidade do solo. Confira o sensor de solo.');
   }
   if (i.hasTelemetry && i.rainDetected) {
     return out('attention', 'Chuva detectada', 'As regas agendadas são puladas enquanto o sensor indicar chuva.');
@@ -185,6 +218,10 @@ export function assessStationNow(i: StationNowInput): StationNowView {
   }
   if (i.valveOpen) {
     return out('ok', 'Regando agora', fim ? `A rega termina às ${fim} (horário da estação).` : 'Rega em andamento.');
+  }
+  // web 5.87.0 (WEB-NOW-SENSOR-01): com o sensor do ar em falha o topo dizia "Tudo certo... nenhum alerta".
+  if (i.hasTelemetry && i.airSensorFault) {
+    return out('attention', 'Sensor do ar sem leitura', 'Temperatura e umidade do ar ficam fora dos gráficos até o sensor voltar. As regas não dependem dele.');
   }
   return out('ok', 'Tudo certo', 'Estação online, leituras em dia e nenhum alerta.');
 }

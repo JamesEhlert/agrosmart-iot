@@ -21,6 +21,37 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [web 5.87.0] — Unreleased
+
+"Honest screen": the web app no longer states what it does not know. These are the medium-severity findings of a
+front-end audit of web 5.86.1 (build, tests, 126 screen-size combinations, accessibility scan, station failure
+scenarios and six faults planted on purpose).
+
+### Fixed
+- **Leaving the dashboard while a valve command was waiting** left the screen stuck on "state not confirmed" even
+  though the station had confirmed within seconds. The app now keeps listening for the *same* `command_id` when the
+  user changes page and reads the confirmation on the way back. The command is never resent. With no answer from the
+  station, the doubt and the safety-stop shortcut remain.
+- **A missing sensor value was shown as zero** (0.0 °C, 0 %, soil at 0 % with "all good" on top). Missing is now
+  `null` end to end: cards and tables say "no reading", the chart skips the point and the CSV cell is empty. A soil
+  value outside 0–100 % is treated as an impossible reading, with a hardware warning. A real zero is still zero.
+- **A reading dated in the future** (station clock ahead by more than two minutes) is no longer "recent": the
+  freshness badge and the summary say the station clock is ahead.
+- **Errors while fetching readings now name the cause**: expired session (with a sign-in button), no permission,
+  rate limit (with the wait), cloud unavailable, or no internet. On first load the summary no longer blames the
+  station. No internal detail (address, code, raw message) is shown.
+- **"Stop" turning into "Start" under the finger:** when a watering ends by itself the same button changes action;
+  for two seconds after that change "Start" ignores taps. "Stop" is never blocked.
+- **The "now at the station" summary** reports a soil or air sensor without a reading instead of "all good",
+  respecting which sensors the station actually has.
+
+### Tests
+- The valve command is now tested by mounting the real hook (`valvula_comando_hook.test.ts`, with `jsdom` as a new
+  dev dependency) and the reading rules by calling the parsers (`tela_honesta_leituras.test.ts`): 42 new unit tests,
+  838 in total. Four new end-to-end scenarios (21 in total, on desktop and phone).
+- Mutation check: three of the six planted faults used to pass the whole suite (double-request guard removed, a
+  missing value turned into a number, a stop confirmed without checking the action). Each now fails at least one test.
+
 ## [repo 1.16.22] — Unreleased
 
 ### Documentation

@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-24T21:30:00Z (UTC)
- * VERSÃO: v5.67.0 (coluna Pressao_hPa no fim do CSV); v5.39.1
+ * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: célula vazia no CSV quando não há leitura); v5.67.0 (coluna Pressao_hPa no fim do CSV); v5.39.1
  * PROPÓSITO: Regras puras do Histórico de Leituras (F1.3): intervalos no fuso da estação
  *            (a API aceita janelas de até 90 dias), estimativa de quantidade pelo intervalo
  *            de envio, montagem do CSV (protegido contra CSV injection) e nome do arquivo.
@@ -13,6 +13,7 @@
 
 import { escapeCsvCell, formatWithDeviceTimezone } from '../../../shared/lib/formatters';
 import { CustomRangeInput, stationDayStart } from '../../events/model/logQuery';
+import { readingForCsv } from './sensorValue';
 import { TelemetryModel } from './telemetry.types';
 
 export type ReadingsRangeKey = '1h' | '24h' | '7d' | 'all' | 'custom';
@@ -144,14 +145,15 @@ export function buildTelemetryCsv(items: TelemetryModel[], tzOffsetHours: number
       escapeCsvCell(it.timestamp.toISOString()),
       escapeCsvCell(formatWithDeviceTimezone(it.timestamp, tzOffsetHours)),
       escapeCsvCell(tzLabel),
-      it.ahtOk ? escapeCsvCell(it.airTemp.toFixed(2)) : '',
-      it.ahtOk ? escapeCsvCell(it.airHumidity.toFixed(0)) : '',
+      // web 5.87.0 (WEB-NULL-ZERO-01): sem leitura = célula vazia (nunca 0).
+      it.ahtOk ? escapeCsvCell(readingForCsv(it.airTemp, 2)) : '',
+      it.ahtOk ? escapeCsvCell(readingForCsv(it.airHumidity, 0)) : '',
       escapeCsvCell(it.ahtOk),
-      it.soilFault ? '' : escapeCsvCell(it.soilMoisture.toFixed(0)),
+      it.soilFault ? '' : escapeCsvCell(readingForCsv(it.soilMoisture, 0)),
       escapeCsvCell(it.soilFault),
-      escapeCsvCell(it.lightLevel.toFixed(0)),
-      escapeCsvCell(it.uvIndex.toFixed(2)),
-      escapeCsvCell(it.rainPct),
+      escapeCsvCell(readingForCsv(it.lightLevel, 0)),
+      escapeCsvCell(readingForCsv(it.uvIndex, 2)),
+      escapeCsvCell(readingForCsv(it.rainPct, 0)),
       escapeCsvCell(it.rainDetected),
       escapeCsvCell(it.fw ?? ''),
       escapeCsvCell(it.part ?? ''),

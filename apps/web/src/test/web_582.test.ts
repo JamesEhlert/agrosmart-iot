@@ -97,7 +97,8 @@ describe('web 5.82.0 — escuta tardia sobrevive ao recarregar (WEB-LATE-ACK-02)
     const hook = src('features/irrigation/hooks/useValveControl.ts');
     const resume = hook.slice(hook.indexOf('// web 5.82.0 (WEB-LATE-ACK-02): ao abrir a tela'), hook.indexOf('// web 5.81.3 (WEB-NOW-UNCERT-01): o topo do Monitor'));
     expect(resume).toContain('loadPendingLateAck(device.id, lateOwner)');
-    expect(resume).toContain('startLateAckWatch(device.id, pending.commandId, pending.action, pending.untilMs)');
+    // web 5.87.0 (WEB-NAV-ACK-01): a retomada passa também de onde veio a escuta (saiu da tela ou prazo).
+    expect(resume).toContain('startLateAckWatch(device.id, pending.commandId, pending.action, pending.untilMs, {');
     expect(resume).toContain('if (!readUncertainty(device.id))');
     expect(resume).not.toMatch(/sendValveCommand|triggerValveToggle|fetch\(/);
     const late = hook.slice(hook.indexOf('const startLateAckWatch'), hook.indexOf('const deviceValveOpen'));
@@ -111,7 +112,7 @@ describe('web 5.82.0 — escuta tardia sobrevive ao recarregar (WEB-LATE-ACK-02)
     const click = hook.slice(hook.indexOf('// web 5.81.2: um comando novo encerra a escuta'), hook.indexOf('abortControllerRef.current?.abort();\n    const controller'));
     expect(click).toContain('clearPendingLateAck(device.id);');
     const late = hook.slice(hook.indexOf('const startLateAckWatch'), hook.indexOf('const deviceValveOpen'));
-    expect(late.indexOf('clearPendingLateAck(targetDeviceId);')).toBeLessThan(late.indexOf('resolveLateAck(ack, action)'));
+    expect(late.indexOf('clearPendingLateAck(targetDeviceId);')).toBeLessThan(late.indexOf('resolveLateAck(ack, action,'));
   });
 });
 

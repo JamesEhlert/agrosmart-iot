@@ -2,7 +2,8 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/components/StationNowCard.tsx
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
- * VERSÃO: v5.82.1 (WEB-STALE-FOCUS-01: recebe `telemetryCheckFailed`); v5.81.3 (WEB-NOW-UNCERT-01: lê o estado do comando do card da irrigação; na dúvida
+ * VERSÃO: v5.87.0 (recebe a causa do erro das leituras e o relógio adiantado; avisa sensor de solo ou do ar
+ *         sem leitura, respeitando os sensores que a estação tem: WEB-NOW-SENSOR-01); v5.82.1 (WEB-STALE-FOCUS-01: recebe `telemetryCheckFailed`); v5.81.3 (WEB-NOW-UNCERT-01: lê o estado do comando do card da irrigação; na dúvida
  *          mostra "não confirmado" e o atalho para a parada); v5.56.0 (compacto: no celular, título + uma linha de chips com "Detalhes" para abrir
  *          os quadros; no computador, os 4 quadros numa linha mais baixa); v5.51.0
  * PROPÓSITO: Cartão "Agora na estação" no topo do Monitor: responde "está tudo bem?"
@@ -31,6 +32,10 @@ interface StationNowCardProps {
   freshness: TelemetryFreshnessInfo['status'];
   /** web 5.82.1 (WEB-STALE-FOCUS-01): o site não conseguiu conferir as leituras na nuvem. */
   telemetryCheckFailed?: boolean;
+  /** web 5.87.0 (WEB-ERR-STATUS-01): motivo da falha ao buscar as leituras, já em texto. */
+  telemetryError?: { headline: string; detail: string } | null;
+  /** web 5.87.0 (WEB-TS-FUTURE-01): leitura com horário à frente do relógio deste aparelho. */
+  clockAhead?: boolean;
 }
 
 const LEVEL_STYLE: Record<NowLevel, { box: string; text: string; icon: JSX.Element; label: string }> = {
@@ -54,7 +59,14 @@ const LEVEL_STYLE: Record<NowLevel, { box: string; text: string; icon: JSX.Eleme
   },
 };
 
-export function StationNowCard({ device, telemetry, freshness, telemetryCheckFailed = false }: StationNowCardProps) {
+export function StationNowCard({
+  device,
+  telemetry,
+  freshness,
+  telemetryCheckFailed = false,
+  telemetryError = null,
+  clockAhead = false,
+}: StationNowCardProps) {
   const [schedules, setSchedules] = useState<ScheduleModel[] | null>(null);
   const [schedulesError, setSchedulesError] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -97,6 +109,7 @@ export function StationNowCard({ device, telemetry, freshness, telemetryCheckFai
       : null;
   }, [schedules, nowMs, tz]);
 
+  const caps = device.settings.capabilities;
   const view = assessStationNow({
     isOnline: device.isOnline,
     freshness,
@@ -115,6 +128,17 @@ export function StationNowCard({ device, telemetry, freshness, telemetryCheckFai
     tzOffset: tz,
     command,
     telemetryCheckFailed,
+    telemetryError,
+    clockAhead,
+    // web 5.87.0: só cobra o sensor que a estação tem (`settings.capabilities`).
+    soilMissing: Boolean(
+      telemetry && caps.includes('soil') && !telemetry.soilFault && telemetry.soilMoisture === null,
+    ),
+    airSensorFault: Boolean(
+      telemetry &&
+        caps.includes('air') &&
+        (!telemetry.ahtOk || telemetry.airTemp === null || telemetry.airHumidity === null),
+    ),
   });
   const commandInDoubt = command.uncertain && !command.busyAction;
 

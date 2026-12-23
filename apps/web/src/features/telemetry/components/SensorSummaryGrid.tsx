@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-08T22:00:00Z (UTC)
- * VERSÃO: v5.67.0
+ * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: sensor sem valor mostra "Sem leitura", nunca 0); v5.67.0
  * PROPÓSITO: Grid responsivo dos 6 sensores ambientais e de solo (paridade visual e
  *            semântica com `sensor_cards.dart` do aplicativo Flutter).
  * CHANGELOG:
@@ -34,6 +34,7 @@ import { SensorCapability } from '../../devices/model/device.types';
 import { AgroColors } from '../../../shared/theme/agroColors';
 import { describePressureTrend, PressureTrend } from '../model/pressureTrend';
 import { describeSoilFault, soilFaultKind } from '../model/soilReading';
+import { NO_READING, formatReading, hasReading } from '../model/sensorValue';
 
 /** v5.67.0: faixa da barra de pressão (estação perto do nível do mar). */
 const PRESSURE_BAR_MIN_HPA = 960;
@@ -204,36 +205,48 @@ export function SensorSummaryGrid({
 
   const cards: SensorCardItemProps[] = [];
 
+  // web 5.87.0 (WEB-NULL-ZERO-01 + WEB-NOW-SENSOR-01): sensor sem valor mostra "Sem leitura" (antes "0 %"
+  // quando o campo faltava e "ERRO I2C" quando o sensor falhava). O motivo fica na linha de baixo.
+  const MISSING_FIELD = 'A leitura veio sem este valor';
+
   if (capabilities.includes('air')) {
+    const tempOk = telemetry.ahtOk && hasReading(telemetry.airTemp);
     cards.push({
       icon: <Thermometer className="w-5 h-5" />,
       label: 'Temp. do Ar',
       chartKey: 'temp',
-      value: telemetry.ahtOk ? `${telemetry.airTemp.toFixed(1)}°C` : 'ERRO I2C',
-      subLabel: telemetry.ahtOk
+      value: tempOk ? formatReading(telemetry.airTemp, 1, '°C') : NO_READING,
+      subLabel: tempOk
         ? 'Sensor AHT20'
-        : 'Falha de leitura no barramento I2C',
-      accentColor: telemetry.ahtOk ? AgroColors.sensorTemp : AgroColors.error,
-      progressPct: telemetry.ahtOk ? (telemetry.airTemp / 50) * 100 : null,
-      isError: !telemetry.ahtOk,
+        : telemetry.ahtOk
+          ? MISSING_FIELD
+          : 'O sensor do ar não respondeu',
+      accentColor: tempOk ? AgroColors.sensorTemp : AgroColors.error,
+      progressPct: tempOk && telemetry.airTemp !== null ? (telemetry.airTemp / 50) * 100 : null,
+      isError: !tempOk,
     });
 
+    const humOk = telemetry.ahtOk && hasReading(telemetry.airHumidity);
     cards.push({
       icon: <Droplets className="w-5 h-5" />,
       label: 'Umid. do Ar',
       chartKey: 'air_hum',
-      value: telemetry.ahtOk ? `${telemetry.airHumidity.toFixed(0)}%` : 'ERRO I2C',
-      subLabel: telemetry.ahtOk
+      value: humOk ? formatReading(telemetry.airHumidity, 0, '%') : NO_READING,
+      subLabel: humOk
         ? 'Umidade do ar'
-        : 'Verifique conexão do sensor AHT',
-      accentColor: telemetry.ahtOk ? AgroColors.sensorHumidity : AgroColors.error,
-      progressPct: telemetry.ahtOk ? telemetry.airHumidity : null,
-      isError: !telemetry.ahtOk,
+        : telemetry.ahtOk
+          ? MISSING_FIELD
+          : 'Confira a ligação do sensor do ar',
+      accentColor: humOk ? AgroColors.sensorHumidity : AgroColors.error,
+      progressPct: humOk ? telemetry.airHumidity : null,
+      isError: !humOk,
     });
   }
 
   if (capabilities.includes('soil')) {
-    const belowTarget = telemetry.soilMoisture < targetSoilMoisture;
+    const soilPct = telemetry.soilMoisture;
+    const soilMissing = !telemetry.soilFault && !hasReading(soilPct);
+    const belowTarget = soilPct !== null && soilPct < targetSoilMoisture;
     // v5.69.0 (WEB-SOIL-01): leitura alta = "fora do solo"; leitura baixa = "sem sinal"; com a leitura bruta.
     const soilKind = soilFaultKind(telemetry);
     const soilText = soilKind ? describeSoilFault(soilKind, telemetry.soilRaw) : null;
@@ -245,13 +258,17 @@ export function SensorSummaryGrid({
       ),
       label: telemetry.soilFault ? 'Falha no Solo' : 'Umid. do Solo',
       chartKey: 'soil',
-      value: soilText ? soilText.value : `${telemetry.soilMoisture.toFixed(0)}%`,
+      value: soilText ? soilText.value : formatReading(soilPct, 0, '%'),
       subLabel: soilText
         ? soilText.subLabel
-        : `${belowTarget ? 'Abaixo da' : 'Na'} meta de ${targetSoilMoisture.toFixed(0)}%`,
-      accentColor: telemetry.soilFault ? AgroColors.error : AgroColors.sensorSoil,
-      progressPct: telemetry.soilFault ? null : telemetry.soilMoisture,
-      isError: telemetry.soilFault,
+        : soilMissing
+          ? telemetry.soilOutOfRange
+            ? 'O sensor mandou um valor impossível'
+            : MISSING_FIELD
+          : `${belowTarget ? 'Abaixo da' : 'Na'} meta de ${targetSoilMoisture.toFixed(0)}%`,
+      accentColor: telemetry.soilFault || soilMissing ? AgroColors.error : AgroColors.sensorSoil,
+      progressPct: telemetry.soilFault || soilMissing ? null : soilPct,
+      isError: telemetry.soilFault || soilMissing,
     });
   }
 
@@ -262,7 +279,7 @@ export function SensorSummaryGrid({
       icon: <Gauge className="w-5 h-5" />,
       label: 'Pressão do Ar',
       chartKey: 'pressure',
-      value: p !== null ? `${p.toFixed(0)} hPa` : 'ERRO I2C',
+      value: p !== null ? `${p.toFixed(0)} hPa` : NO_READING,
       subLabel:
         p !== null
           ? describePressureTrend(pressureTrend ?? { kind: 'unknown', deltaHpa: null, label: '' })
@@ -283,10 +300,11 @@ export function SensorSummaryGrid({
       icon: <Sun className="w-5 h-5" />,
       label: 'Luminosidade',
       chartKey: 'light',
-      value: `${telemetry.lightLevel.toFixed(0)}%`,
-      subLabel: 'Incidência solar (LDR GPIO 33)',
+      value: formatReading(telemetry.lightLevel, 0, '%'),
+      subLabel: hasReading(telemetry.lightLevel) ? 'Incidência solar (LDR GPIO 33)' : MISSING_FIELD,
       accentColor: '#D97706',
       progressPct: telemetry.lightLevel,
+      isError: !hasReading(telemetry.lightLevel),
     });
   }
 
@@ -295,15 +313,18 @@ export function SensorSummaryGrid({
       icon: <Sparkles className="w-5 h-5" />,
       label: 'Índice UV',
       chartKey: 'uv',
-      value: telemetry.uvIndex.toFixed(1),
+      value: formatReading(telemetry.uvIndex, 1),
       subLabel:
-        telemetry.uvIndex >= 8
-          ? 'Radiação muito alta'
-          : telemetry.uvIndex >= 3
-            ? 'Radiação moderada'
-            : 'Radiação baixa',
+        telemetry.uvIndex === null
+          ? MISSING_FIELD
+          : telemetry.uvIndex >= 8
+            ? 'Radiação muito alta'
+            : telemetry.uvIndex >= 3
+              ? 'Radiação moderada'
+              : 'Radiação baixa',
       accentColor: AgroColors.sensorUv,
-      progressPct: (telemetry.uvIndex / 11) * 100,
+      progressPct: telemetry.uvIndex === null ? null : (telemetry.uvIndex / 11) * 100,
+      isError: telemetry.uvIndex === null,
     });
   }
 
@@ -316,12 +337,15 @@ export function SensorSummaryGrid({
       ),
       label: telemetry.rainDetected ? 'Chovendo agora' : 'Chuva',
       chartKey: 'rain',
-      value: `${telemetry.rainPct}%`,
+      value: formatReading(telemetry.rainPct, 0, '%'),
       subLabel: telemetry.rainDetected
         ? 'A estação segura a rega enquanto chove'
-        : 'Sem chuva', // v5.79.0 (UX-22): sem o valor bruto do sensor (ADC) na tela inicial
+        : telemetry.rainPct === null
+          ? MISSING_FIELD
+          : 'Sem chuva', // v5.79.0 (UX-22): sem o valor bruto do sensor (ADC) na tela inicial
       accentColor: telemetry.rainDetected ? AgroColors.info : AgroColors.sensorRain,
       progressPct: telemetry.rainPct,
+      isError: !telemetry.rainDetected && telemetry.rainPct === null,
     });
   }
 

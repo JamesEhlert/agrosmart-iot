@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-07T21:30:00Z (UTC)
- * VERSÃO: v5.62.0
+ * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: sensores `number | null`); v5.62.0
  * PROPÓSITO: Contratos TypeScript do pacote de Telemetria (Schema V2) gerado pelo
  *            ESP32 (v5.22.3) e retornado pela Lambda `AgroSmart_V5_GetTelemetry`.
  * CHANGELOG:
@@ -39,19 +39,23 @@ export interface TelemetryAggMeta {
 
 export interface TelemetryModel {
   // 1. Grandezas dos 6 Sensores Ambientais e de Solo (Bloco 'sensors')
-  airTemp: number;
-  airHumidity: number;
-  soilMoisture: number;
+  // web 5.87.0 (WEB-NULL-ZERO-01): `null` = a leitura veio SEM este campo (ou com valor impossível).
+  // Ausência nunca vira 0: a tela mostra "Sem leitura" e o gráfico deixa um buraco.
+  airTemp: number | null;
+  airHumidity: number | null;
+  soilMoisture: number | null;
   soilRaw: number | null;
   /** v5.69.0 (WEB-SOIL-01): tipo da falha informado pela estação ('high' | 'low'); null se o firmware não envia. */
   soilFaultKind?: 'high' | 'low' | null;
   /** v5.69.0: tensão no pino do sensor de solo em mV (só diagnóstico); null se o firmware não envia. */
   soilMv?: number | null;
-  uvIndex: number;
-  lightLevel: number;
-  rainRaw: number;
-  rainPct: number;
+  uvIndex: number | null;
+  lightLevel: number | null;
+  rainRaw: number | null;
+  rainPct: number | null;
   rainDetected: boolean;
+  /** web 5.87.0 (WEB-NULL-ZERO-01): `soil_moisture` veio fora de 0..100 % (antes era cortado para 0 ou 100). */
+  soilOutOfRange?: boolean;
   /** v5.67.0 (SENS-01): pressão na estação em hPa (BMP280); null sem barômetro ou leitura inválida. */
   pressureHpa?: number | null;
   /** v5.67.0: falhas de leitura do BMP280 desde o boot (0 quando a versão não envia). */

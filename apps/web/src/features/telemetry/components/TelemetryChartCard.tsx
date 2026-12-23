@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-03T00:45:00-03:00
- * VERSÃO: v5.86.0 (DATA-01: pontos resumidos pelo servidor, períodos de 30 dias e 1 ano);
+ * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: ponto sem valor fica fora da linha, nunca em 0); v5.86.0 (DATA-01: pontos resumidos pelo servidor, períodos de 30 dias e 1 ano);
  *         v5.77.0 (gráfico logo abaixo dos sensores; chip escolhido aceso; nomes curtos; resumo em quadrinhos; sem jargão);
  *         v5.67.1 (rótulos do eixo da pressão sem repetição); v5.67.0 (pressão do ar com eixo próprio); v5.58.0 (eixo de tempo real com lacunas; legenda nos chips; celular); v5.40.1
  * PROPÓSITO: Gráfico analítico multi-série renderizado em HTML5 Canvas via Apache ECharts.
@@ -167,6 +167,8 @@ export function coverageSentence(
     : `Mostrando todas as ${points.toLocaleString('pt-BR')} leituras deste período.`;
 }
 
+// web 5.87.0 (WEB-NULL-ZERO-01): leitura sem o campo (`null`) não é amostra válida: o gráfico deixa um
+// buraco em vez de desenhar um ponto em 0. O `?? 0` do `getter` só satisfaz o tipo; nunca é desenhado.
 export const SENSOR_SERIES: SensorSeriesConfig[] = [
   {
     key: 'soil',
@@ -176,8 +178,8 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
     unit: '%',
     color: AgroColors.sensorSoil,
     defaultActive: true,
-    isValidSample: (t) => !t.soilFault,
-    getter: (t) => t.soilMoisture,
+    isValidSample: (t) => !t.soilFault && t.soilMoisture !== null,
+    getter: (t) => t.soilMoisture ?? 0,
   },
   {
     key: 'air_hum',
@@ -187,8 +189,8 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
     unit: '%',
     color: AgroColors.sensorHumidity,
     defaultActive: false,
-    isValidSample: (t) => t.ahtOk,
-    getter: (t) => t.airHumidity,
+    isValidSample: (t) => t.ahtOk && t.airHumidity !== null,
+    getter: (t) => t.airHumidity ?? 0,
   },
   {
     key: 'temp',
@@ -198,8 +200,8 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
     unit: '°C',
     color: AgroColors.sensorTemp,
     defaultActive: false,
-    isValidSample: (t) => t.ahtOk,
-    getter: (t) => t.airTemp,
+    isValidSample: (t) => t.ahtOk && t.airTemp !== null,
+    getter: (t) => t.airTemp ?? 0,
   },
   {
     key: 'pressure',
@@ -223,8 +225,8 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
     // v5.44.0: dourado (antes laranja, quase igual à temperatura)
     color: CHART_SERIES_COLORS.light,
     defaultActive: false,
-    isValidSample: () => true,
-    getter: (t) => t.lightLevel,
+    isValidSample: (t) => t.lightLevel !== null,
+    getter: (t) => t.lightLevel ?? 0,
   },
   {
     key: 'rain',
@@ -235,8 +237,8 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
     // v5.44.0: verde-azulado (antes azul, quase igual à umidade do ar)
     color: CHART_SERIES_COLORS.rain,
     defaultActive: false,
-    isValidSample: () => true,
-    getter: (t) => t.rainPct,
+    isValidSample: (t) => t.rainPct !== null,
+    getter: (t) => t.rainPct ?? 0,
   },
   {
     key: 'uv',
@@ -246,8 +248,8 @@ export const SENSOR_SERIES: SensorSeriesConfig[] = [
     unit: '',
     color: AgroColors.sensorUv,
     defaultActive: false,
-    isValidSample: () => true,
-    getter: (t) => t.uvIndex,
+    isValidSample: (t) => t.uvIndex !== null,
+    getter: (t) => t.uvIndex ?? 0,
   },
 ];
 

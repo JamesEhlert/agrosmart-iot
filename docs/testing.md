@@ -76,6 +76,12 @@ itself (for example: a guest never sees the delete action, no page imports a for
 the dark theme stays in sync with the color classes, color pairs keep a minimum contrast). The
 production build fails if the initial JavaScript exceeds 300 KB gzip or any page exceeds 60 KB.
 
+Since web 5.87.0 the valve command is also tested **by running the real hook** (`valvula_comando_hook.test.ts`,
+mounted with `jsdom`, cloud calls replaced by stubs): two requests in a row send one command, a confirmation
+of "on" never confirms a stop, and leaving the screen mid-wait keeps listening for the same command without
+resending it. These tests came from a mutation check: six faults were planted on purpose and three slipped
+through the suite; each of the three now fails at least one test.
+
 ### End-to-end tests of the guest demo (Playwright)
 The same site a recruiter opens is started on `localhost` and driven by a real browser (Chromium), once
 as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud account or secret is needed:**
@@ -87,7 +93,7 @@ as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud ac
   production.
 - Data is fictitious (`apps/web/e2e/fixtures.ts`): example station, example coordinates, example names.
 
-What it proves (17 scenarios; 16 run on both screen sizes and 1 only on desktop = 33 runs):
+What it proves (21 scenarios; 20 run on both screen sizes and 1 only on desktop = 41 runs):
 
 | Scenario | What must happen |
 |---|---|
@@ -108,6 +114,10 @@ What it proves (17 scenarios; 16 run on both screen sizes and 1 only on desktop 
 | Overlapping schedules: guest | The guest cannot place a schedule on top of the owner's; at the suggested time it is created in the session slot |
 | Water use: owner | The "Water" card shows today, 7 days and the water saved, the flow with its margin and the bench notice; the explanation opens; the audit log shows the litres of the watering; nothing is written |
 | Water use: guest | Same totals; the flow comes from the last watering in the log (the guest never reads the calibration); no command is sent |
+| Leaving the Monitor while a command waits (web 5.87.0) | Start watering, go to Charts, the station confirms meanwhile, come back: the Monitor shows "watering", not a stuck "not confirmed", and exactly one command was sent |
+| Leaving the Monitor and the station never answers | Back on the Monitor the doubt and the safety-stop shortcut are still there; nothing is resent |
+| Expired session while fetching readings | The banner and the top card say "session expired" with a sign-in button; the station is not blamed |
+| Reading without the soil moisture field | The top card says "soil without a reading"; it never shows 0 % or "all good" |
 
 How to run it:
 ```bash

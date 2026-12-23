@@ -170,7 +170,7 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     tech: 'React · TypeScript · Vite',
     role: 'Painel em tempo real, comandos com confirmação, agendas, histórico com CSV e esta apresentação.',
     safeguards: ['Política de conteúdo (CSP) e cabeçalhos de segurança', 'Nenhum segredo no código', 'Segundo caminho de confirmação se a rede bloquear o tempo real'],
-    proof: 'Mais de 780 testes automáticos e orçamento de peso conferido a cada versão.',
+    proof: 'Mais de 830 testes automáticos e orçamento de peso conferido a cada versão.',
     doc: { label: 'Arquitetura (arc42)', path: 'docs/arquitetura/README.md' },
     talksTo: ['api', 'firestore', 'auth'],
   },

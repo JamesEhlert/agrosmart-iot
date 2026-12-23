@@ -5,7 +5,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Recusas 400/403/429 e Teto Demo)
  * DATA DE ATUALIZAÇÃO: 2026-11-23T21:00:00Z (UTC)
- * VERSÃO: v5.82.0 (a escuta tardia sobrevive ao recarregar: WEB-LATE-ACK-02); v5.81.3 (o estado do comando vale para a tela inteira: WEB-NOW-UNCERT-01); v5.81.2 (confirmação atrasada depois do prazo: WEB-LATE-ACK-01); v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
+ * VERSÃO: v5.87.0 (sair da tela durante a espera guarda a escuta do comando: WEB-NAV-ACK-01); v5.82.0 (a escuta tardia sobrevive ao recarregar: WEB-LATE-ACK-02); v5.81.3 (o estado do comando vale para a tela inteira: WEB-NOW-UNCERT-01); v5.81.2 (confirmação atrasada depois do prazo: WEB-LATE-ACK-01); v5.56.2 (confirmação também pela leitura da estação na API da AWS); v5.33.0 (Fase 4.0-B — botão guiado pelo ACK)
  * PROPÓSITO: Hook que gerencia o acionamento/parada da válvula, o cronômetro regressivo
  *            de 1 segundo e grava as transições de fase em UTC (diagnostics.ts).
  * CHANGELOG:
@@ -105,6 +105,17 @@ export interface LateAckOutcome {
   feedback: { type: 'success' | 'warning'; message: string };
 }
 
+/** web 5.87.0 (WEB-NAV-ACK-01): de onde veio a escuta que está sendo resolvida. */
+export interface LateAckContext {
+  /** A espera foi interrompida por sair da tela (não por estouro do prazo). */
+  leftScreen?: boolean;
+  /** Quando o pedido saiu do navegador. */
+  sentAtMs?: number;
+}
+
+/** Folga sobre os 20 s para o relógio do servidor e o deste aparelho não baterem ao segundo. */
+const ON_TIME_SLACK_MS = 5_000;
+
 function defaultLateTime(ms: number): string {
   return new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
@@ -120,10 +131,25 @@ export function resolveLateAck(
   action: 'on' | 'off',
   nowMs: number = Date.now(),
   fmt: (ms: number) => string = defaultLateTime,
+  ctx: LateAckContext = {},
 ): LateAckOutcome {
   const atMs = ack.updatedAt instanceof Date && !Number.isNaN(ack.updatedAt.getTime()) ? ack.updatedAt.getTime() : nowMs;
-  const quando = `às ${fmt(atMs)}, depois que a conexão voltou`;
+  // web 5.87.0 (WEB-NAV-ACK-01): a estação respondeu no prazo; quem não estava na tela era a pessoa.
+  // Aí não houve "conexão que voltou": a frase diz o que aconteceu e o início da rega é um sucesso.
+  const answeredOnTime =
+    ctx.leftScreen === true &&
+    typeof ctx.sentAtMs === 'number' &&
+    atMs - ctx.sentAtMs <= ACK_TIMEOUT_MS + ON_TIME_SLACK_MS;
+  const quando = answeredOnTime
+    ? `às ${fmt(atMs)}, enquanto você estava em outra tela`
+    : `às ${fmt(atMs)}, depois que a conexão voltou`;
   const unknown = isUnknownCommandOutcome(ack);
+  if (action === 'on' && answeredOnTime && ack.status === 'started' && !unknown) {
+    return {
+      clearUncertain: true,
+      feedback: { type: 'success', message: `Irrigação iniciada. A estação confirmou a válvula aberta ${quando}.` },
+    };
+  }
   if (action === 'off') {
     if (ack.status === 'done' && ack.result === 'success' && ack.action === 'off' && !unknown) {
       return {
@@ -362,6 +388,7 @@ export function useValveControl(
     commandId: string,
     action: 'on' | 'off',
     resumeUntilMs?: number,
+    ctx: LateAckContext = {},
   ) => {
     lateAbortRef.current?.abort();
     const ctrl = new AbortController();
@@ -388,7 +415,7 @@ export function useValveControl(
         if (ctrl.signal.aborted || lateAbortRef.current !== ctrl || isBusyRef.current) return;
         lateAbortRef.current = null;
         clearPendingLateAck(targetDeviceId);
-        const out = resolveLateAck(ack, action);
+        const out = resolveLateAck(ack, action, Date.now(), defaultLateTime, ctx);
         logWebDiagnostic('INFO', 'ui.valve.late_ack_applied', {
           device_id: targetDeviceId,
           command_id: commandId,
@@ -400,6 +427,7 @@ export function useValveControl(
           terminal_event_id: ack.terminalEventId ?? null,
           clears_uncertainty: out.clearUncertain,
           resumed_after_reload: resumeUntilMs !== undefined,
+          left_screen: ctx.leftScreen === true,
         });
         if (out.clearUncertain) {
           storeUncertainty(targetDeviceId, false);
@@ -511,9 +539,13 @@ export function useValveControl(
       device_id: device.id,
       command_id: pending.commandId,
       intended_action: pending.action,
+      left_screen: pending.leftScreen === true,
       remaining_s: Math.round((pending.untilMs - Date.now()) / 1000),
     });
-    startLateAckWatch(device.id, pending.commandId, pending.action, pending.untilMs);
+    startLateAckWatch(device.id, pending.commandId, pending.action, pending.untilMs, {
+      leftScreen: pending.leftScreen,
+      sentAtMs: pending.sentAtMs,
+    });
     // startLateAckWatch lê só refs e setters estáveis (fora das dependências de propósito).
   }, [device.id, lateOwner]);
 
@@ -605,6 +637,8 @@ export function useValveControl(
     const uncertaintyBeforeRequest = readUncertainty(targetDeviceId);
     let httpAccepted = false;
     let serverCommandId: string | null = null;
+    // web 5.87.0 (WEB-NAV-ACK-01): o pedido pode ter saído do navegador (e quando).
+    let sendStartedAtMs: number | null = null;
     // Registro antecipado (write-ahead): se a aba fechar no meio, o estado fica "sem
     // confirmacao". A tela so mostra o aviso quando a espera termina sem ACK.
     markUncertain(true);
@@ -624,6 +658,7 @@ export function useValveControl(
       logPhase('sending_http');
 
       if (shouldStop) {
+        sendStartedAtMs = Date.now();
         const res = await sendValveCommand({
           deviceId: targetDeviceId,
           action: 'off',
@@ -703,6 +738,7 @@ export function useValveControl(
         );
         const durationText = formatManualDuration(durationSeconds);
 
+        sendStartedAtMs = Date.now();
         const res = await sendValveCommand({
           deviceId: targetDeviceId,
           action: 'on',
@@ -838,7 +874,34 @@ export function useValveControl(
         startLateAckWatch(targetDeviceId, serverCommandId, intendedAction);
       }
     } finally {
-      if (deviceOperationTokens.get(targetDeviceId) === operationToken) deviceOperationTokens.delete(targetDeviceId);
+      const ownsDevice = deviceOperationTokens.get(targetDeviceId) === operationToken;
+      if (ownsDevice) deviceOperationTokens.delete(targetDeviceId);
+      // web 5.87.0 (WEB-NAV-ACK-01): a espera foi abandonada (a pessoa saiu do Monitor ou trocou de
+      // estação) com o pedido já a caminho e a marca "sem confirmação" gravada. Antes a marca ficava
+      // sem ninguém escutando: ao voltar, a tela ficava presa em "Estado não confirmado" mesmo com a
+      // estação tendo confirmado. Agora a escuta do MESMO command_id fica guardada (nunca reenvia) e a
+      // retomada confere o servidor em 1 s. Só vale se nenhum comando mais novo assumiu esta estação.
+      const abandoned = currentGen !== opGenerationRef.current;
+      const owner = lateOwnerRef.current;
+      if (abandoned && ownsDevice && sendStartedAtMs !== null && owner && readUncertainty(targetDeviceId)) {
+        const watchedId = serverCommandId ?? stableCmdId;
+        savePendingLateAck({
+          v: 1,
+          deviceId: targetDeviceId,
+          commandId: watchedId,
+          action: intendedAction,
+          owner,
+          untilMs: sendStartedAtMs + LATE_ACK_WATCH_MS,
+          leftScreen: true,
+          sentAtMs: sendStartedAtMs,
+        });
+        logWebDiagnostic('INFO', 'ui.valve.wait_abandoned_watch_saved', {
+          device_id: targetDeviceId,
+          command_id: watchedId,
+          intended_action: intendedAction,
+          http_accepted: httpAccepted,
+        });
+      }
       if (currentGen === opGenerationRef.current) {
         isBusyRef.current = false;
         setPhase('idle');

@@ -13,6 +13,8 @@
  *     próxima ação e só ignora cliques. Pausas longas (ex.: limite de uso, 60 s) mostram
  *     a contagem, porque aí dá tempo de ler.
  *   - Uma única linha de status, de altura fixa, com prioridade definida.
+ *   - web 5.87.0 (WEB-TOGGLE-FLIP-01): quando "Parar" vira "Iniciar" sem clique (a rega acabou
+ *     sozinha), o botão ignora toques por 2 s: o toque dado para PARAR não inicia outra rega.
  * =====================================================================================
  */
 import { formatManualDuration } from '../model/manualDuration';
@@ -47,6 +49,30 @@ export interface ValveButtonInput {
   /** v5.73.0 (UX-06): duração escolhida, em segundos. */
   selectedSeconds: number;
   remainingText: string;
+}
+
+/**
+ * web 5.87.0 (WEB-TOGGLE-FLIP-01, auditoria do front de 21/12): o mesmo botão é "Parar" e "Iniciar".
+ * Quando a rega termina sozinha (fim do tempo, agenda, botão da caixa), a ação troca sem aviso: um
+ * toque dado para parar nesse instante iniciava outra rega. Por este tempo depois da troca o botão
+ * "Iniciar" não aceita toque. Não vale para a troca que passa pela espera do nosso próprio comando
+ * (aí a ação intermediária é 'none' e a pausa pós-confirmação já protege).
+ */
+export const STOP_TO_START_GUARD_MS = 2_000;
+
+/** Até quando o "Iniciar" fica travado, dada a ação anterior e a atual do botão. */
+export function nextStopToStartGuardUntil(
+  previousAction: ValveButtonView['action'],
+  action: ValveButtonView['action'],
+  nowMs: number,
+  currentUntilMs: number,
+): number {
+  return previousAction === 'stop' && action === 'start' ? nowMs + STOP_TO_START_GUARD_MS : currentUntilMs;
+}
+
+/** O toque em "Iniciar" deve ser ignorado agora? "Parar" nunca é travado por esta regra. */
+export function isStartGuardedAfterStop(action: ValveButtonView['action'], nowMs: number, untilMs: number): boolean {
+  return action === 'start' && nowMs < untilMs;
 }
 
 /** Pausas até este valor são silenciosas (não mostram contagem no botão). */

@@ -4,10 +4,14 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-01T04:30:00Z (UTC)
- * VERSÃO: v5.67.0 (card de pressão com tendência de 3 h; âncora #sensores-agora); v5.56.0 (cabeçalho compacto no celular); v5.54.0 (âncora #controle-irrigacao); v5.51.0
+ * VERSÃO: v5.87.0 (erro das leituras com a causa: WEB-ERR-STATUS-01; relógio adiantado: WEB-TS-FUTURE-01); v5.67.0 (card de pressão com tendência de 3 h; âncora #sensores-agora); v5.56.0 (cabeçalho compacto no celular); v5.54.0 (âncora #controle-irrigacao); v5.51.0
  * PROPÓSITO: Página Principal ("Monitor") integrando Clima Open-Meteo, 6 Sensores AWS
  *            DynamoDB, Controle de Irrigação com ACK e Saúde da Estação (FreeRTOS).
  * CHANGELOG:
+ * - v5.87.0: (WEB-ERR-STATUS-01, auditoria do front de 21/12) a faixa de erro das leituras diz a causa
+ *            (sessão vencida, sem permissão, limite de consultas, nuvem fora, internet) e, na sessão
+ *            vencida, o botão leva a entrar de novo. (WEB-TS-FUTURE-01) leitura com horário à frente do
+ *            relógio deste aparelho não aparece mais como "Recente".
  * - v5.85.0: (WEB-WATER-01) card "Água" (consumo estimado, 7 dias, água não usada e a explicação da
  *            vazão) abaixo do controle da válvula. Só leitura do `water_daily` e do histórico.
  * - v5.82.1: (WEB-STALE-FOCUS-01) a idade da leitura é medida até onde há prova (última resposta da
@@ -56,6 +60,8 @@ import {
   LATEST_TELEMETRY_POLL_MS,
   telemetryEvidenceNowMs,
 } from '../features/telemetry/model/telemetryEvidence';
+import { describeTelemetryFetchError } from '../features/telemetry/model/telemetryFetchError';
+import { logoutUser } from '../features/auth/api/authService';
 
 // v5.73.0 (UX-08): fora do pacote inicial (traz o ECharts).
 const SensorQuickChartDialog = lazy(() => import('../features/telemetry/components/SensorQuickChartDialog'));
@@ -71,6 +77,7 @@ export function MonitorPage() {
     isLoading,
     isFetching,
     isError,
+    error: telemetryFetchError,
     refetch,
     dataUpdatedAt,
   } = useLatestTelemetry(selectedDevice?.id ?? null);
@@ -105,11 +112,13 @@ export function MonitorPage() {
     telemetryEvidenceNowMs(nowMs, dataUpdatedAt, LATEST_TELEMETRY_POLL_MS),
   );
   const telemetryCheckFailed = isError && isTelemetryCheckOverdue(nowMs, dataUpdatedAt, LATEST_TELEMETRY_POLL_MS);
+  // web 5.87.0 (WEB-ERR-STATUS-01): cada falha com a sua frase (sessão, permissão, limite, nuvem, rede).
+  const fetchErrorView = isError ? describeTelemetryFetchError(telemetryFetchError) : null;
 
   const freshnessBadgeClass =
     freshness.status === 'fresh'
       ? 'bg-emerald-100 text-brand-strong border-emerald-200'
-      : freshness.status === 'delayed'
+      : freshness.status === 'delayed' || freshness.clockAhead
         ? 'bg-amber-100 text-warning border-amber-200'
         : 'bg-red-100 text-danger border-red-200';
 
@@ -167,24 +176,33 @@ export function MonitorPage() {
           telemetry={telemetry ?? null}
           freshness={freshness.status}
           telemetryCheckFailed={telemetryCheckFailed}
+          telemetryError={fetchErrorView}
+          clockAhead={Boolean(freshness.clockAhead)}
         />
       </div>
 
       {/* Aviso explícito caso a API AWS retorne erro */}
-      {isError && (
-        <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center justify-between gap-4 text-xs text-danger">
+      {fetchErrorView && (
+        <div
+          role="alert"
+          data-testid="telemetry-fetch-error"
+          data-kind={fetchErrorView.kind}
+          className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center justify-between gap-4 text-xs text-danger"
+        >
           <div className="flex items-center gap-2.5 font-semibold">
             <AlertCircle className="w-5 h-5 shrink-0" />
-            <span>
-              Não foi possível buscar as leituras agora. Confira a internet e tente de novo.
-            </span>
+            <span>{fetchErrorView.banner}</span>
           </div>
           <button
             type="button"
-            onClick={() => refetch()}
+            onClick={() => {
+              // Sessão vencida: sair leva à tela de entrada; os outros casos só tentam de novo.
+              if (fetchErrorView.action === 'relogin') void logoutUser().catch(() => undefined);
+              else void refetch();
+            }}
             className="px-3 py-1.5 rounded-xl bg-surface border border-red-200 font-bold text-danger hover:bg-red-100 transition shrink-0"
           >
-            Tentar Novamente
+            {fetchErrorView.actionLabel}
           </button>
         </div>
       )}

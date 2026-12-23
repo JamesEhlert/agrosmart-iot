@@ -18,6 +18,10 @@
  *
  * web 5.85.0 (WEB-WATER-01/03): card "Água" no Monitor (titular e convidado, sem gravar nada) e os
  * litros na linha da rega em Logs.
+ *
+ * web 5.87.0 (auditoria do front de 21/12, TA-59): WEB-NAV-ACK-01 (sair do Monitor durante a espera e
+ * voltar com a rega confirmada, 1 comando só), WEB-ERR-STATUS-01 (sessão vencida não culpa a estação) e
+ * WEB-NULL-ZERO-01 (leitura sem a umidade do solo mostra "Sem leitura", nunca 0 %).
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { DEVICE, FAKE_API, buildStore, telemetry } from './fixtures';
@@ -40,6 +44,9 @@ interface Station {
   stationNowS: () => number;
   telemetryDelayMs: number;
   telemetryGets: number;
+  /** web 5.87.0: código HTTP do GET /telemetry (padrão 200) e ajuste da leitura mais nova antes de responder. */
+  telemetryStatus: number;
+  telemetryPatch: ((sensors: Record<string, unknown>) => void) | null;
 }
 
 const json = (status: number, body: unknown) => ({
@@ -62,6 +69,8 @@ async function setup(context: BrowserContext, role: Role, mutate?: (store: Retur
     stationNowS: () => Math.floor(Date.now() / 1000),
     telemetryDelayMs: 0,
     telemetryGets: 0,
+    telemetryStatus: 200,
+    telemetryPatch: null,
   };
 
   const store = buildStore();
@@ -98,7 +107,10 @@ async function setup(context: BrowserContext, role: Role, mutate?: (store: Retur
       st.telemetryGets += 1;
       const nowS = st.stationNowS();
       if (st.telemetryDelayMs > 0) await new Promise((r) => setTimeout(r, st.telemetryDelayMs));
-      return route.fulfill(json(200, st.telemetryFrozen ? telemetry(req.url(), false, 1000, nowS) : telemetry(req.url(), st.valveOpen, st.seq, nowS)));
+      if (st.telemetryStatus !== 200) return route.fulfill(json(st.telemetryStatus, { message: 'Recusado no teste.' }));
+      const reply = st.telemetryFrozen ? telemetry(req.url(), false, 1000, nowS) : telemetry(req.url(), st.valveOpen, st.seq, nowS);
+      if (st.telemetryPatch) for (const item of reply.data) st.telemetryPatch(item.sensors as Record<string, unknown>);
+      return route.fulfill(json(200, reply));
     }
     if (url.pathname.endsWith('/demo/claim')) {
       st.claims += 1;
@@ -254,6 +266,102 @@ test('WEB-NOW-UNCERT-01: sem resposta da estação, o topo do Monitor fica em d�
   await expect(page.getByTestId('station-now-stop-link')).toHaveCount(0);
 
   expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+/**
+ * web 5.87.0: troca de tela pelo menu do próprio site, sem recarregar a página (menu lateral no
+ * computador, barra de baixo no celular; o menu que não vale para o tamanho fica fora da árvore).
+ */
+async function goByMenu(page: Page, name: RegExp) {
+  await page.getByRole('link', { name }).first().click();
+}
+
+test('WEB-NAV-ACK-01: sair do Monitor durante a espera e voltar mostra a rega confirmada, com 1 comando só', async ({ page, context }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  const st = await setup(context, 'owner');
+  st.telemetryFrozen = true; // só o documento do comando pode confirmar
+  await page.goto('/monitor');
+  await skipTour(page);
+  await expect(page.getByTestId('valve-pill')).toHaveText(/Válvula desligada/);
+
+  await page.getByRole('group', { name: 'Tempo desta rega' }).getByRole('button', { name: '30 s' }).click();
+  await page.getByRole('button', { name: /^Iniciar irrigação/ }).click();
+  const on = await waitForCommand(st, 'on');
+  await expect(page.getByTestId('station-now-card')).toContainText('Aguardando a estação');
+
+  // A pessoa vai para Gráficos antes de a estação responder; a estação confirma com ela lá.
+  await goByMenu(page, /Gráficos/);
+  await expect(page).toHaveURL(/\/(analytics|graficos|charts)/);
+  await stationAcks(page, st, on);
+
+  // De volta ao Monitor: nada de "Estado não confirmado" preso na tela.
+  await goByMenu(page, /^Monitor/);
+  await expect(page.getByTestId('valve-pill')).toHaveText(/Irrigando/, { timeout: 8_000 });
+  const top = page.getByTestId('station-now-card');
+  await expect(top).toContainText('Regando agora');
+  await expect(top).not.toContainText('não confirmado');
+  await expect(page.getByTestId('station-now-stop-link')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Parar irrigação' })).toBeEnabled();
+
+  expect(st.commands.filter((c) => c.action === 'on'), 'o pedido de ligar saiu uma vez só').toHaveLength(1);
+  expect(st.commands, 'nenhuma parada automática').toHaveLength(1);
+  expect(await fakeErrors(page)).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-NAV-ACK-01: se a estação não respondeu, voltar ao Monitor mantém a dúvida e a parada de segurança', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  st.telemetryFrozen = true;
+  await page.goto('/monitor');
+  await skipTour(page);
+  await page.getByRole('group', { name: 'Tempo desta rega' }).getByRole('button', { name: '30 s' }).click();
+  await page.getByRole('button', { name: /^Iniciar irrigação/ }).click();
+  await waitForCommand(st, 'on');
+
+  await goByMenu(page, /Gráficos/);
+  await goByMenu(page, /^Monitor/);
+
+  await expect(page.getByTestId('valve-pill')).toHaveText(/Estado não confirmado/);
+  await expect(page.getByTestId('station-now-card')).toContainText('Estado da válvula não confirmado');
+  await expect(page.getByTestId('station-now-stop-link')).toBeVisible();
+  expect(st.commands, 'voltar à tela nunca reenvia o comando').toHaveLength(1);
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-ERR-STATUS-01: sessão vencida ao buscar as leituras diz a causa e não culpa a estação', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  st.telemetryStatus = 401;
+  await page.goto('/monitor');
+  await skipTour(page);
+
+  const banner = page.getByTestId('telemetry-fetch-error');
+  await expect(banner).toBeVisible({ timeout: 20_000 });
+  await expect(banner).toHaveAttribute('data-kind', 'session');
+  await expect(banner).toContainText('Sua sessão venceu');
+  await expect(banner.getByRole('button', { name: 'Entrar de novo' })).toBeVisible();
+
+  const top = page.getByTestId('station-now-card');
+  await expect(top).toContainText('Sessão vencida');
+  await expect(top).not.toContainText(/Leitura atrasada|Tudo certo/);
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-NULL-ZERO-01: leitura sem a umidade do solo mostra "Sem leitura", nunca 0 %', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  st.telemetryPatch = (sensors) => {
+    delete sensors.soil_moisture;
+  };
+  await page.goto('/monitor');
+  await skipTour(page);
+
+  const top = page.getByTestId('station-now-card');
+  await expect(top).toContainText('Solo sem leitura');
+  await expect(top).not.toContainText('Tudo certo');
+  await expect(top).not.toContainText(/\b0\s?%/);
+  await expect(top).not.toContainText('abaixo da meta');
   expect(st.external).toEqual([]);
 });
 

@@ -5,7 +5,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca / UX
  * DATA DE ATUALIZAÇÃO: 2026-12-11T03:10:00Z (UTC)
- * VERSÃO: v5.70.0 (WEB-VALVE-01 — confirmação ao regar com solo úmido ou chuva)
+ * VERSÃO: v5.87.0 (WEB-TOGGLE-FLIP-01 — "Parar" que vira "Iniciar" não aceita toque por 2 s); v5.70.0 (WEB-VALVE-01 — confirmação ao regar com solo úmido ou chuva)
  * PROPÓSITO: Card de controle manual e parada da válvula solenoide.
  * CHANGELOG:
  * - v5.73.0 (UX-06): duração em SEGUNDOS com o seletor da escala (10–60 s de 1 em 1, depois de 30
@@ -60,6 +60,8 @@ import {
   ValveButtonTone,
   ValveStatusTone,
   resolveValveButtonView,
+  nextStopToStartGuardUntil,
+  isStartGuardedAfterStop,
   resolveValveStatusLine,
 } from './valveControlView';
 import { InfoTip } from '../../../shared/ui/InfoTip';
@@ -190,7 +192,7 @@ export function ValveControlCard({
     wasInactiveRef.current = selectorInactive;
   }, [selectorInactive, defaultSeconds]);
 
-  const view = resolveValveButtonView({
+  const baseView = resolveValveButtonView({
     isBusy,
     isOnline: device.isOnline,
     otaActive,
@@ -203,6 +205,35 @@ export function ValveControlCard({
     selectedSeconds,
     remainingText,
   });
+
+  // web 5.87.0 (WEB-TOGGLE-FLIP-01): "Parar" virou "Iniciar" sem clique (a rega acabou sozinha): por
+  // 2 s o botão não aceita toque, para o toque de PARAR não iniciar outra rega. Calculado na própria
+  // renderização (a troca e a trava nascem juntas, sem um quadro de intervalo); trocar de estação
+  // zera a memória da ação anterior.
+  const flipGuardRef = useRef<{ deviceId: string; action: typeof baseView.action; untilMs: number }>({
+    deviceId: device.id,
+    action: baseView.action,
+    untilMs: 0,
+  });
+  const [, bumpFlipGuard] = useState(0);
+  const flipNowMs = Date.now();
+  if (flipGuardRef.current.deviceId !== device.id) {
+    flipGuardRef.current = { deviceId: device.id, action: baseView.action, untilMs: 0 };
+  } else {
+    flipGuardRef.current = {
+      deviceId: device.id,
+      action: baseView.action,
+      untilMs: nextStopToStartGuardUntil(flipGuardRef.current.action, baseView.action, flipNowMs, flipGuardRef.current.untilMs),
+    };
+  }
+  const flipGuardUntilMs = flipGuardRef.current.untilMs;
+  const startGuarded = isStartGuardedAfterStop(baseView.action, flipNowMs, flipGuardUntilMs);
+  useEffect(() => {
+    if (!startGuarded) return;
+    const t = globalThis.setTimeout(() => bumpFlipGuard((n) => n + 1), Math.max(50, flipGuardUntilMs - Date.now() + 30));
+    return () => globalThis.clearTimeout(t);
+  }, [startGuarded, flipGuardUntilMs]);
+  const view = startGuarded ? { ...baseView, disabled: true } : baseView;
 
   const status = resolveValveStatusLine({
     isBusy,
