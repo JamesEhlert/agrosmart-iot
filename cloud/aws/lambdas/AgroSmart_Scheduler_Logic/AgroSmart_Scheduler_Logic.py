@@ -4,10 +4,35 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logi
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Limites das Agendas Demo)
 DATA DE CRIACAO: 2026-02-18 07:00
-ULTIMA ATUALIZACAO: 2026-12-14T19:00:00Z (UTC)
-VERSAO: v5.34.0 — Meta de umidade igual ao site, decisão relida na transação, erro sem detalhe
-        interno, água não usada sem soma dupla, limite de agendas por estação
+ULTIMA ATUALIZACAO: 2026-12-24T05:10:00Z (UTC)
+VERSAO: v5.35.0 — Leitura com horário do futuro não suspende as agendas, clima em formato estranho
+        não cancela a rega, erro na agenda fica no histórico, reserva solta quando a publicação
+        é recusada, reenvio só dentro da validade, variáveis de ambiente lidas com segurança
 =====================================================================================
+CHANGELOG v5.35.0 (2026-12-24; auditoria das Lambdas de 23/12, docs/auditorias/2026-12-23-auditoria-lambdas.md):
+- SCH-FUTURE-TS-01: a "última leitura" é buscada com `timestamp <= agora + MAX_FUTURE_CLOCK_SKEW_SEC`.
+  Antes vinha a de MAIOR horário; uma única leitura com o relógio adiantado escondia as boas e toda
+  agenda pulava por "telemetria indisponível" até o tempo real alcançar aquele horário. Se a consulta
+  com limite falhar, volta sozinha à consulta antiga (WARN `telemetry_bounded_query_failed`).
+- SCH-WEATHER-SHAPE-01: resposta da previsão em formato inesperado vale como "clima indisponível"
+  (WARN `weather_response_invalid`) e a agenda prossegue, igual a quando a Open-Meteo está fora do ar.
+  Antes gerava exceção: a agenda não rodava e não deixava registro.
+- SCH-ITEM-NOHIST-01 (parte a): erro interno ao processar uma agenda, na última tentativa da
+  ocorrência (o minuto de tolerância), grava no histórico "Não executada: erro interno"
+  (`skip_code="internal_error"`, com o código do erro, nunca o texto). Antes só existia o log.
+  `settings.telemetry_interval_ms` inválido deixa de derrubar a agenda (vale 30 s).
+- CMD-PUBFAIL-LOCK-01 (lado do agendador): quando a AWS RECUSA a publicação (acesso negado, pedido
+  inválido, limite de chamadas), o comando não saiu da nuvem: a reserva da válvula é solta na hora
+  (`confirmation_source="publish_rejected"`). Antes ficava presa até vencer (até ~17 min) e outro
+  LIGAR recebia "válvula ocupada". Falha de entrega INCERTA (tempo esgotado, erro interno) mantém a
+  reserva, como antes.
+- CMD-RETRY-EXP-01 (ponta do agendador): o reenvio de um `publish_failed` só acontece dentro da
+  validade ORIGINAL do comando (`on_expires_epoch`); vencida ou ausente, não publica de novo
+  (`retry_expired`, WARN `schedule_retry_expired`). Antes ganhava emissão e validade novas.
+- CFG-INT-01: as variáveis numéricas passam pelo leitor seguro `_env_int` (valor inválido ou fora da
+  faixa = padrão, com WARN `config_env_invalid` no primeiro ciclo, só com o NOME da variável); `TZ_NAME`
+  inválido vale UTC−3 em vez de derrubar todo ciclo.
+- Nada muda em: horários, fuso, convidado, meta de umidade, OTA, idempotência e varreduras.
 CHANGELOG v5.34.0 (2026-12-14, pacote do agendador antes do jardim; backlog § 2.2 item 3):
 - SCH-TARGET-01: meta de umidade ausente ou inválida passa a valer 60 % (`DEFAULT_TARGET_SOIL_MOISTURE`,
   o MESMO padrão do site em `device.schema.ts`), não mais 100 %. A tela e a decisão voltam a concordar.
@@ -177,19 +202,29 @@ def _env_int(
     min_val: Optional[int] = None,
     max_val: Optional[int] = None,
 ) -> int:
-    """Lê variável de ambiente inteira com fallback seguro para não quebrar o cold start."""
+    """Lê variável de ambiente inteira com fallback seguro para não quebrar o cold start.
+
+    v5.35.0 (CFG-INT-01): valor recusado (não inteiro ou fora da faixa) fica anotado em
+    `_ENV_INT_REJECTED` (só o nome) e sai num WARN no primeiro ciclo.
+    """
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         return default
     try:
         parsed = int(raw.strip())
     except (TypeError, ValueError):
+        _ENV_INT_REJECTED.append(name)
         return default
     if min_val is not None and parsed < min_val:
+        _ENV_INT_REJECTED.append(name)
         return default
     if max_val is not None and parsed > max_val:
+        _ENV_INT_REJECTED.append(name)
         return default
     return parsed
+
+
+_ENV_INT_REJECTED: List[str] = []
 
 
 # =====================================================================================
@@ -226,21 +261,22 @@ DYNAMO_REGION = (
 DYNAMODB_PARTITION_KEY = os.getenv("DYNAMODB_PARTITION_KEY", "device_id")
 DYNAMODB_SORT_KEY = os.getenv("DYNAMODB_SORT_KEY", "timestamp")
 
-TELEMETRY_MAX_AGE_SEC = int(os.getenv("TELEMETRY_MAX_AGE_SEC", "180"))
-MAX_FUTURE_CLOCK_SKEW_SEC = int(os.getenv("MAX_FUTURE_CLOCK_SKEW_SEC", "60"))
-MAX_VALVE_DURATION_S = int(os.getenv("MAX_VALVE_DURATION_S", "900"))
-MAX_SCHEDULES_PER_TICK = int(os.getenv("MAX_SCHEDULES_PER_TICK", "50"))
+# v5.35.0 (CFG-INT-01): antes eram `int(os.getenv(...))`; um valor inválido impedia a função de carregar.
+TELEMETRY_MAX_AGE_SEC = _env_int("TELEMETRY_MAX_AGE_SEC", 180, min_val=30, max_val=86400)
+MAX_FUTURE_CLOCK_SKEW_SEC = _env_int("MAX_FUTURE_CLOCK_SKEW_SEC", 60, min_val=0, max_val=3600)
+MAX_VALVE_DURATION_S = _env_int("MAX_VALVE_DURATION_S", 900, min_val=1, max_val=900)
+MAX_SCHEDULES_PER_TICK = _env_int("MAX_SCHEDULES_PER_TICK", 50, min_val=1, max_val=500)
 # v5.34.0 (SCH-01): mesmos limites do site e das regras do Firestore
 MAX_SCHEDULES_PER_DEVICE = _env_int("MAX_SCHEDULES_PER_DEVICE", 20, min_val=1, max_val=200)
 MIN_SCHEDULE_DURATION_S = 10
 # v5.34.0 (SCH-TARGET-01): o mesmo padrão do site (`device.schema.ts`, `deviceRepository.ts`)
 DEFAULT_TARGET_SOIL_MOISTURE = 60.0
-WEATHER_FORECAST_WINDOW_HOURS = int(os.getenv("WEATHER_FORECAST_WINDOW_HOURS", "3"))
-RAIN_PROB_THRESHOLD_PCT = int(os.getenv("RAIN_PROB_THRESHOLD_PCT", "70"))
-COMMAND_TTL_SECONDS = int(os.getenv("COMMAND_TTL_SECONDS", "120"))
-STALE_LOCK_GRACE_SEC = int(os.getenv("STALE_LOCK_GRACE_SEC", "15"))
-OTA_LOCK_TTL_SECONDS = int(os.getenv("OTA_LOCK_TTL_SECONDS", "300"))
-SAFE_REMAINING_TIME_MS = int(os.getenv("SAFE_REMAINING_TIME_MS", "2500"))
+WEATHER_FORECAST_WINDOW_HOURS = _env_int("WEATHER_FORECAST_WINDOW_HOURS", 3, min_val=1, max_val=24)
+RAIN_PROB_THRESHOLD_PCT = _env_int("RAIN_PROB_THRESHOLD_PCT", 70, min_val=0, max_val=100)
+COMMAND_TTL_SECONDS = _env_int("COMMAND_TTL_SECONDS", 120, min_val=30, max_val=600)
+STALE_LOCK_GRACE_SEC = _env_int("STALE_LOCK_GRACE_SEC", 15, min_val=0, max_val=300)
+OTA_LOCK_TTL_SECONDS = _env_int("OTA_LOCK_TTL_SECONDS", 300, min_val=60, max_val=3600)
+SAFE_REMAINING_TIME_MS = _env_int("SAFE_REMAINING_TIME_MS", 2500, min_val=0, max_val=60000)
 
 # v5.27.0 (E4): comandos manuais sem confirmação
 UNACKED_COMMAND_GRACE_SEC = _env_int("UNACKED_COMMAND_GRACE_SEC", 150, min_val=60, max_val=3600)
@@ -326,7 +362,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SchedulerLogic",
-        "fw_backend": "v5.34.0",
+        "fw_backend": "v5.35.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -425,6 +461,15 @@ _tz_offsets_cache: Dict[str, Any] = {"expires_mono": 0.0, "offsets": None}
 def _utcnow() -> datetime.datetime:
     """Relógio UTC do ciclo (isolado para os testes poderem fixar o horário)."""
     return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _reference_tz() -> datetime.tzinfo:
+    """v5.35.0 (CFG-INT-01): fuso de referência das varreduras. `TZ_NAME` inválido valia uma exceção em
+    todo ciclo (nenhuma agenda rodava); agora vale o deslocamento fixo UTC−3."""
+    try:
+        return pytz.timezone(TZ_NAME)
+    except Exception:
+        return datetime.timezone(datetime.timedelta(hours=TZ_FALLBACK_OFFSET_HOURS))
 
 
 def _default_tz_offset_hours(now_utc: datetime.datetime) -> int:
@@ -793,7 +838,11 @@ def get_latest_telemetry_snapshot(
       - `soil_moisture` finito entre 0 e 100%;
       - `rain_detected` e `soil_fault` presentes e válidos (fail-closed — F3.5).
     """
-    cfg_interval_ms = int((settings or {}).get("telemetry_interval_ms") or 30000)
+    # v5.35.0 (SCH-ITEM-NOHIST-01): valor inválido em `settings` não derruba mais a agenda (vale 30 s).
+    try:
+        cfg_interval_ms = int(float((settings or {}).get("telemetry_interval_ms") or 30000))
+    except (TypeError, ValueError, OverflowError):
+        cfg_interval_ms = 30000
     cache_key = (device_id, cfg_interval_ms)
     if cache_key in _cycle_telemetry_cache:
         return _cycle_telemetry_cache[cache_key]
@@ -802,11 +851,25 @@ def get_latest_telemetry_snapshot(
 
     try:
         t0 = time.perf_counter()
-        resp = table.query(
-            KeyConditionExpression=Key(DYNAMODB_PARTITION_KEY).eq(device_id),
-            ScanIndexForward=False,
-            Limit=1,
-        )
+        # v5.35.0 (SCH-FUTURE-TS-01): a mais recente ATÉ agora (+ tolerância de relógio). Sem o limite,
+        # uma leitura com horário do futuro era "a mais recente" e escondia todas as boas.
+        max_ts = int(time.time()) + MAX_FUTURE_CLOCK_SKEW_SEC
+        try:
+            resp = table.query(
+                KeyConditionExpression=(
+                    Key(DYNAMODB_PARTITION_KEY).eq(device_id) & Key(DYNAMODB_SORT_KEY).lte(max_ts)
+                ),
+                ScanIndexForward=False,
+                Limit=1,
+            )
+        except Exception as bounded_err:
+            # Nunca piorar: se a consulta com limite falhar, vale a consulta antiga (sem limite).
+            _log("WARN", "telemetry_bounded_query_failed", error_code=_safe_error_code(bounded_err))
+            resp = table.query(
+                KeyConditionExpression=Key(DYNAMODB_PARTITION_KEY).eq(device_id),
+                ScanIndexForward=False,
+                Limit=1,
+            )
         dynamo_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
         items = resp.get("Items", []) or []
@@ -911,6 +974,56 @@ def get_latest_telemetry_snapshot(
         return None, fallback_max_age
 
 
+def _rain_decision_from_forecast(
+    data: Dict[str, Any], now_utc_ref: datetime.datetime
+) -> Tuple[bool, str]:
+    """Lê a resposta da Open-Meteo e decide. Qualquer formato inesperado gera exceção, que quem chama
+    trata como "clima indisponível" (v5.35.0, SCH-WEATHER-SHAPE-01)."""
+    hourly = data.get("hourly") or {}
+    hourly_times = hourly.get("time") or []
+    hourly_probs = hourly.get("precipitation_probability") or []
+
+    if not hourly_probs:
+        return (False, "Sem dados de precipitação (prosseguindo)")
+
+    now_naive = now_utc_ref.replace(tzinfo=None)
+    window_start = now_naive.replace(minute=0, second=0, microsecond=0)
+    window_end = now_naive + datetime.timedelta(hours=WEATHER_FORECAST_WINDOW_HOURS)
+
+    probs_in_window: List[int] = []
+    if hourly_times and len(hourly_times) == len(hourly_probs):
+        for t_str, p in zip(hourly_times, hourly_probs):
+            if p is None:
+                continue
+            try:
+                t_dt = datetime.datetime.fromisoformat(str(t_str))
+                if window_start <= t_dt <= window_end:
+                    probs_in_window.append(int(p))
+            except Exception:
+                continue
+
+    if not probs_in_window:
+        start_idx = min(now_naive.hour, max(0, len(hourly_probs) - 1))
+        probs_in_window = [
+            int(x)
+            for x in hourly_probs[start_idx : start_idx + WEATHER_FORECAST_WINDOW_HOURS]
+            if x is not None
+        ]
+
+    max_prob = max(probs_in_window or [0])
+    if max_prob >= RAIN_PROB_THRESHOLD_PCT:
+        res = (
+            True,
+            f"Alta chance de chuva nas próximas {WEATHER_FORECAST_WINDOW_HOURS}h (máx={max_prob}%)",
+        )
+    else:
+        res = (
+            False,
+            f"Chance de chuva aceitável nas próximas {WEATHER_FORECAST_WINDOW_HOURS}h (máx={max_prob}%)",
+        )
+    return res
+
+
 def check_rain_forecast(
     lat: float, lon: float, now_local: datetime.datetime
 ) -> Tuple[bool, str]:
@@ -964,50 +1077,13 @@ def check_rain_forecast(
     if not isinstance(data, dict):
         return (False, "Sem dados meteorológicos (prosseguindo)")
 
-    hourly = data.get("hourly") or {}
-    hourly_times = hourly.get("time") or []
-    hourly_probs = hourly.get("precipitation_probability") or []
-
-    if not hourly_probs:
-        res = (False, "Sem dados de precipitação (prosseguindo)")
-        _cycle_weather_cache[cache_key] = res
-        return res
-
-    now_naive = now_utc_ref.replace(tzinfo=None)
-    window_start = now_naive.replace(minute=0, second=0, microsecond=0)
-    window_end = now_naive + datetime.timedelta(hours=WEATHER_FORECAST_WINDOW_HOURS)
-
-    probs_in_window: List[int] = []
-    if hourly_times and len(hourly_times) == len(hourly_probs):
-        for t_str, p in zip(hourly_times, hourly_probs):
-            if p is None:
-                continue
-            try:
-                t_dt = datetime.datetime.fromisoformat(str(t_str))
-                if window_start <= t_dt <= window_end:
-                    probs_in_window.append(int(p))
-            except Exception:
-                continue
-
-    if not probs_in_window:
-        start_idx = min(now_naive.hour, max(0, len(hourly_probs) - 1))
-        probs_in_window = [
-            int(x)
-            for x in hourly_probs[start_idx : start_idx + WEATHER_FORECAST_WINDOW_HOURS]
-            if x is not None
-        ]
-
-    max_prob = max(probs_in_window or [0])
-    if max_prob >= RAIN_PROB_THRESHOLD_PCT:
-        res = (
-            True,
-            f"Alta chance de chuva nas próximas {WEATHER_FORECAST_WINDOW_HOURS}h (máx={max_prob}%)",
-        )
-    else:
-        res = (
-            False,
-            f"Chance de chuva aceitável nas próximas {WEATHER_FORECAST_WINDOW_HOURS}h (máx={max_prob}%)",
-        )
+    # v5.35.0 (SCH-WEATHER-SHAPE-01): resposta em formato inesperado = clima indisponível (prossegue).
+    # Antes a exceção subia e a agenda não rodava nem deixava registro.
+    try:
+        res = _rain_decision_from_forecast(data, now_utc_ref)
+    except Exception as shape_err:
+        _log("WARN", "weather_response_invalid", error_type=type(shape_err).__name__)
+        res = (False, "Resposta do clima em formato inesperado (prosseguindo)")
 
     _cycle_weather_cache[cache_key] = res
     return res
@@ -1305,12 +1381,15 @@ def _atomic_reserve_and_create_scheduled_command(
                 return ("duplicate", existing_status, effective_duration_s, effective_issued_at, effective_expires_at)
 
             is_retry = True
-            new_retry_count = int(existing_cmd.get("retry_count") or 0) + 1
-            prior_created = int(existing_cmd.get("created_epoch") or 0)
-            prior_on_exp = int(existing_cmd.get("on_expires_epoch") or 0)
-            if prior_created > 0 and prior_on_exp > now_epoch:
-                effective_issued_at = prior_created
-                effective_expires_at = prior_on_exp
+            new_retry_count = _safe_nonneg_int(existing_cmd.get("retry_count"), 0) + 1
+            prior_created = _safe_nonneg_int(existing_cmd.get("created_epoch"), 0)
+            prior_on_exp = _safe_nonneg_int(existing_cmd.get("on_expires_epoch"), 0)
+            # v5.35.0 (CMD-RETRY-EXP-01): reenvio só dentro da validade ORIGINAL. Antes, vencida ou
+            # ausente, o comando ganhava emissão e validade novas (uma intenção antiga virava rega agora).
+            if not (prior_created > 0 and prior_on_exp > now_epoch):
+                return ("retry_expired", existing_status, effective_duration_s, effective_issued_at, effective_expires_at)
+            effective_issued_at = prior_created
+            effective_expires_at = prior_on_exp
             if existing_cmd.get("requested_duration"):
                 effective_duration_s = int(existing_cmd["requested_duration"])
                 if is_demo_schedule:
@@ -1502,13 +1581,35 @@ def _schedule_ids_over_limit_guard(device_ref: Any, cache: Dict[str, Optional[Li
     return allowed
 
 
+# v5.35.0 (CMD-PUBFAIL-LOCK-01): respostas em que a AWS RECUSOU o pedido de publicação, ou seja, o
+# comando com certeza não saiu da nuvem. Erro interno e tempo esgotado ficam de fora (entrega incerta).
+_PUBLISH_REJECTED_AWS_CODES = frozenset({
+    "ForbiddenException",
+    "AccessDeniedException",
+    "UnauthorizedException",
+    "InvalidRequestException",
+    "MethodNotAllowedException",
+    "ThrottlingException",
+})
+
+
+def _publish_was_rejected(error_code: Any) -> bool:
+    """True quando o código (de `_safe_error_code`, ex. `ClientError:ForbiddenException`) é uma recusa certa."""
+    partes = str(error_code or "").split(":", 1)
+    return len(partes) == 2 and partes[1] in _PUBLISH_REJECTED_AWS_CODES
+
+
 def _rollback_scheduled_lock_on_publish_error(
     db: firestore.Client, device_ref: Any, command_id: str, error_code: str
 ) -> None:
     """Registra erro MQTT, preservando a reserva nova quando a entrega é incerta.
 
     v5.34.0 (ERR-LEAK-01): `error_code` vem de `_safe_error_code` (nunca o texto da exceção).
+    v5.35.0 (CMD-PUBFAIL-LOCK-01): publicação RECUSADA pela AWS solta a reserva desta ocorrência na hora
+    (o comando não saiu da nuvem). Antes a reserva ficava até vencer, porque o ramo que a soltaria
+    exigia `valve_pending` diferente de True e a reserva nova é sempre `valve_pending=True`.
     """
+    rejected = _publish_was_rejected(error_code)
     now_server = firestore.SERVER_TIMESTAMP
     cmd_ref = device_ref.collection("commands").document(command_id)
     demo_view_ref = device_ref.collection("demo_view").document("current")
@@ -1533,13 +1634,32 @@ def _rollback_scheduled_lock_on_publish_error(
         )
         if snap.exists:
             state = (snap.to_dict() or {}).get("state") or {}
-            if state.get("current_command_id") == command_id and state.get("valve_pending") is not True:
+            if (
+                rejected
+                and state.get("current_command_id") == command_id
+                and state.get("valve_open") is not True
+            ):
+                cleared_state = {
+                    "valve_open": False,
+                    "valve_pending": False,
+                    "reservation_expires_epoch": 0,
+                    "reserved_epoch": 0,
+                    "valve_origin": None,
+                    "current_command_id": None,
+                    "valve_ends_at": now_server,
+                    "confirmation_source": "publish_rejected",
+                    "execution_evidence": "not_published",
+                }
+            elif state.get("current_command_id") == command_id and state.get("valve_pending") is not True:
                 cleared_state = {
                     "valve_open": False,
                     "valve_origin": None,
                     "current_command_id": None,
                     "valve_ends_at": now_server,
                 }
+            else:
+                cleared_state = None
+            if cleared_state is not None:
                 transaction.set(device_ref, {"state": cleared_state}, merge=True)
                 if demo_view_snap.exists:
                     transaction.set(
@@ -2048,8 +2168,12 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
     # v5.28.0: um único relógio UTC; o horário de referência (`TZ_NAME`) só serve às
     # varreduras e ao corpo da resposta. Cada estação usa o próprio horário local.
     now_utc = _utcnow()
-    now_ref = now_utc.astimezone(pytz.timezone(TZ_NAME))
+    now_ref = now_utc.astimezone(_reference_tz())
     now_epoch = int(time.time())
+
+    # v5.35.0 (CFG-INT-01): variável numérica recusada na carga (vale o padrão); só o nome vai ao log.
+    if _ENV_INT_REJECTED:
+        _log("WARN", "config_env_invalid", names=sorted(set(_ENV_INT_REJECTED)))
 
     # v5.27.0 (E4): contagem sem gravar, só por invocação manual com IAM (o EventBridge
     # nunca envia esta chave; não há rota de API para esta Lambda).
@@ -2180,6 +2304,9 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                 )
                 break
 
+            # v5.35.0 (SCH-ITEM-NOHIST-01): o que o registro de "erro interno" precisa saber da ocorrência
+            item_ctx: Dict[str, Any] = {}
+
             try:
                 schedule = doc.to_dict() or {}
                 device_ref = doc.reference.parent.parent
@@ -2196,6 +2323,14 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                 sched_time_str = str(schedule.get("time") or current_time_str).strip()
                 is_catchup_from_prev_min = (sched_time_str != current_time_str)
                 command_id = build_command_id(schedule_id, now_local, sched_time_str)
+                item_ctx = {
+                    "device_id": device_id,
+                    "schedule_id": schedule_id,
+                    "command_id": command_id,
+                    "label": _normalize_schedule_label(schedule.get("label")),
+                    # última tentativa da ocorrência: o minuto de tolerância (ou 23:59, que não tem)
+                    "last_attempt": is_catchup_from_prev_min or sched_time_str == "23:59",
+                }
 
                 if is_catchup_from_prev_min:
                     existing_cmd_snap = (
@@ -2570,6 +2705,12 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                     )
                     continue
 
+                if tx_status == "retry_expired":
+                    # v5.35.0 (CMD-RETRY-EXP-01): o comando que falhou ao publicar já venceu; não reenvia.
+                    skipped += 1
+                    _log("WARN", "schedule_retry_expired", command_id=command_id)
+                    continue
+
                 if tx_status == "duplicate":
                     if not is_catchup_from_prev_min:
                         duplicates += 1
@@ -2655,6 +2796,30 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                     error_code=_safe_error_code(item_err),
                     error=_mask_error_text(item_err, 300),
                 )
+                # v5.35.0 (SCH-ITEM-NOHIST-01): na última tentativa da ocorrência o usuário passa a ver
+                # no histórico que a agenda não rodou. Na primeira tentativa não grava, para o minuto de
+                # tolerância ainda poder tentar de novo. Se o comando já existe, `save_history_log` não
+                # escreve por cima (a varredura de confirmação cuida dele).
+                if item_ctx.get("last_attempt"):
+                    try:
+                        save_history_log(
+                            db,
+                            item_ctx["device_id"],
+                            "skipped",
+                            "schedule",
+                            "Não executada: erro interno do agendador. A próxima ocorrência segue normalmente.",
+                            schedule_id=item_ctx["schedule_id"],
+                            schedule_label=item_ctx["label"],
+                            command_id=item_ctx["command_id"],
+                            extra={
+                                "schedule_id": item_ctx["schedule_id"],
+                                "error_code": _safe_error_code(item_err),
+                            },
+                            skip_code="internal_error",
+                        )
+                    except Exception as hist_err:
+                        _log("WARN", "schedule_item_error_history_failed",
+                             error_code=_safe_error_code(hist_err))
 
         _current_device_id.set(None)
         _current_schedule_id.set(None)
@@ -2707,6 +2872,6 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:  # noqa: F811
             estado = "ok" if get_firestore_client() is not None else "sem_cliente"
         except Exception as e:  # nunca falha o aquecimento
             estado = "erro:" + type(e).__name__
-        return {"warmup": "ok", "firestore": estado, "version": "5.34.0",
+        return {"warmup": "ok", "firestore": estado, "version": "5.35.0",
                 "ms": int((time.perf_counter() - t0) * 1000)}
     return _agrosmart_handler_original(event, context)

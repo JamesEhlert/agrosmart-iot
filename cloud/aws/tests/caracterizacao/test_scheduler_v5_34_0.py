@@ -356,7 +356,7 @@ def test_falha_na_contagem_nao_para_a_rega(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_versao_do_aquecimento() -> None:
     r = sched.lambda_handler({"agrosmart_warmup": True}, None)
-    assert r["version"] == "5.34.0"
+    assert r["version"] == "5.35.0"  # sobe a cada release do agendador
 
 
 # ================================ SCH-UNACK-01 ================================

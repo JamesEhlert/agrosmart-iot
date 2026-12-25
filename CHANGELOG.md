@@ -21,6 +21,40 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [repo 1.16.27] — Unreleased
+
+### Security
+- **Development dependency update.** `postcss-selector-parser` 6.1.5 → 6.1.6 in `apps/web/package-lock.json`
+  (GHSA-67xj-gfww-g738, quadratic complexity in selector parsing). It is a transitive, build-time-only dependency of
+  Tailwind CSS and is not part of the deployed web app (`npm audit --omit=dev` reports 0). The generated CSS is
+  byte-for-byte identical before and after the update.
+
+## [sched 5.35.0] — 2026-12-25
+
+Hardening of the scheduler, from the full audit of the Lambda functions (2026-12-23). Firmware, web app and the
+other functions are unchanged.
+
+### Fixed
+- **A reading with a timestamp in the future no longer suspends every schedule.** The scheduler now asks for the
+  latest reading up to "now + 60 s". It used to take the reading with the highest timestamp, so a single reading
+  from a station with a fast clock hid the good ones and every schedule was skipped as "telemetry unavailable".
+- **An unexpected weather response no longer cancels the irrigation.** It is treated as "forecast unavailable" and
+  the schedule goes on, exactly as when the weather service is down (the forecast saves water; the protections are
+  the local sensors).
+- **An internal error while processing a schedule is written to the history** ("not executed: internal error", with
+  an error code and never the exception text), on the last attempt of that occurrence.
+- **A publish request refused by the cloud releases the valve reservation at once.** The command never left the
+  cloud, so there is nothing to wait for; it used to block other "on" commands for up to about 17 minutes. When
+  delivery is uncertain (timeout, internal error) the reservation is kept, as before.
+- **A failed publish is retried only within the original validity of the command**; once expired it is not sent
+  again with a new validity.
+- **Numeric environment variables are read safely** (an invalid value falls back to the default and is logged by
+  name only), and the maximum valve duration can never be raised above 900 s by configuration.
+
+### Tests
+- 37 new tests ([`test_scheduler_v5_35_0.py`](cloud/aws/tests/caracterizacao/test_scheduler_v5_35_0.py)); 27 of them
+  fail against the previous version.
+
 ## [web 5.88.0] — 2026-12-25
 
 Found by a manual test of web 5.87.0 on the real station, plus the low-risk finishing items of the front-end audit.
