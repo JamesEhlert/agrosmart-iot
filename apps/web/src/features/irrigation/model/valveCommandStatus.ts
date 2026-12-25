@@ -14,6 +14,7 @@
  * troca de tela e ao recarregar a aba: o topo já nasce em dúvida, antes mesmo do card montar.
  */
 import { useSyncExternalStore } from 'react';
+import { VALVE_LATE_ACK_PREFIX, VALVE_UNCONFIRMED_PREFIX, purgeSessionKeys } from '../../../shared/lib/sessionScopedStorage';
 
 export type ValveCommandAction = 'on' | 'off';
 
@@ -24,7 +25,7 @@ export interface ValveCommandStatus {
   uncertain: boolean;
 }
 
-const storageKey = (deviceId: string) => `agro:valve-unconfirmed:${deviceId}`;
+const storageKey = (deviceId: string) => `${VALVE_UNCONFIRMED_PREFIX}${deviceId}`;
 
 const uncertainDevices = new Set<string>();
 const busyByDevice = new Map<string, ValveCommandAction>();
@@ -93,6 +94,18 @@ export function useValveCommandStatus(deviceId: string | null | undefined): Valv
     () => getValveCommandStatus(deviceId),
     () => IDLE,
   );
+}
+
+/**
+ * web 5.88.0 (WEB-SESSION-CLEAN-01): outra conta entrou na aba. As marcas "sem confirmação" e os
+ * comandos em andamento da conta anterior saem da memória e da `sessionStorage`.
+ */
+export function forgetValveCommandStatusOfPreviousOwner(): void {
+  uncertainDevices.clear();
+  busyByDevice.clear();
+  snapshots.clear();
+  purgeSessionKeys([VALVE_UNCONFIRMED_PREFIX, VALVE_LATE_ACK_PREFIX]);
+  notify();
 }
 
 /** Só para testes: volta ao estado inicial (memória; a sessionStorage fica com o teste). */

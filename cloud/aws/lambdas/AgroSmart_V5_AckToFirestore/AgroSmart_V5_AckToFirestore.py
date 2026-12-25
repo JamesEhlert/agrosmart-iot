@@ -4,9 +4,28 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFire
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3C — Itens 1 e 4)
 DATA DE CRIACAO: 2026-02-18 06:15
-ULTIMA ATUALIZACAO: 2026-12-14T01:00:00Z (UTC)
-VERSAO: v5.37.0 — OTA: card avança depois do reinício limpo + textos da volta e da interrupção
+ULTIMA ATUALIZACAO: 2026-12-24T05:00:00Z (UTC)
+VERSAO: v5.38.0 — robustez de entrada: rega recusada não conta água, estação sem cadastro, status desconhecido
 =====================================================================================
+CHANGELOG v5.38.0 (2026-12-24; auditoria das Lambdas de 23/12, docs/auditorias/2026-12-23-auditoria-lambdas.md):
+- WATER-NOTOPEN-01: LIGAR recusado pela estação ANTES de abrir a válvula (`command_expired`/`ttl_exceeded`,
+  `superseded_by_off`/`older_than_last_off`, `valve_cooldown` e `rate_limited` com `retry_after_s=N`,
+  `clock_or_ttl_invalid`/`valid_clock_and_ttl_required`, `unknown_action`, `missing_action`) passa a ser
+  `duration_source=not_opened` (0 s, 0 L) e NÃO entra no `water_daily`. Antes contava 1 rega "sem litros".
+  A lista é conferida contra o firmware pelo teste de contrato TA-62.
+- DEV-GHOST-01: confirmação de uma estação SEM documento `devices/{id}` não grava nada (antes criava o
+  documento sem dono e travava o cadastro pelo site). Log WARN `ack_unknown_device_ignored`; o evento durável
+  recebe o recibo `conflict_recorded` para sair da fila da estação.
+- ACK-STATUS-UNKNOWN-01: status fora da lista (`received`, `started`, `done`, `failed`, `error`) é recusado
+  com WARN `ack_unknown_status_ignored`, sem gravar. Antes virava `unknown` por cima de `pending`.
+- ACK-COLLISION-LOOP-01: o mesmo `event_id` com conteúdo diferente não lança mais exceção (a AWS repetia e a
+  estação reenviava sem fim): log ERROR `ack_event_id_collision`, nada é regravado e sai o recibo
+  `conflict_recorded`.
+- INPUT-TYPES-01: `reason`, `error` e `evidence` viram texto de até 200/200/64 caracteres (número vira texto;
+  lista ou objeto é descartado com WARN `ack_text_field_discarded`); `command_id` e `interrupted_cmd_id`
+  só com `A-Z a-z 0-9 _ . : -` (o alfabeto que a SendCommand aceita), nunca `.`, `..` ou `__x__`
+  (nomes que o Firestore reserva); `ts` só como número inteiro.
+- Nada muda para comando válido de estação cadastrada, OTA, recibos `committed`/`duplicate` e convidado.
 CHANGELOG v5.37.0 (2026-12-14; TB-42 de 13/12, fw 5.33.2):
 - ACK-OTA-SESSION-01: o ACK `done`/`failed` de um OTA chega de OUTRO boot (desde a fw 5.30.6 a estação
   reinicia para baixar com a memória limpa e manda o `done ota_rebooting` antes de a presença da sessão
@@ -236,7 +255,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "AckToFirestore",
-        "fw_backend": "v5.37.0",
+        "fw_backend": "v5.38.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -278,6 +297,9 @@ _STATUS_RANK: Dict[str, int] = {
 }
 
 _TERMINAL_STATES = {"done", "failed"}
+
+# v5.38.0 (DEV-GHOST-01): resultado da transação quando `devices/{id}` não existe (nada é gravado).
+_RESULT_UNKNOWN_DEVICE = "unknown_device"
 
 _SYS_INT_FIELDS = {
     "rssi",
@@ -438,6 +460,41 @@ def _extract_trusted_ack_origin(event: Any) -> Tuple[Optional[str], Optional[str
         return None, mqtt_topic, "invalid_identity"
 
     return topic_seg_device_id, mqtt_topic, None
+
+
+# Mesmo alfabeto que a SendCommand aceita do cliente (`COMMAND_ID_RE`), mais o ponto; até 120 caracteres.
+_COMMAND_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
+_FIRESTORE_RESERVED_ID_RE = re.compile(r"^(\.{1,2}|__.*__)$")
+_ACK_REASON_MAX = 200
+_ACK_ERROR_MAX = 200
+_ACK_EVIDENCE_MAX = 64
+
+
+def _valid_command_id(value: Any) -> bool:
+    """v5.38.0 (INPUT-TYPES-01): id utilizável como documento do Firestore (nunca ".", ".." ou "__x__")."""
+    return (
+        isinstance(value, str)
+        and bool(_COMMAND_ID_RE.fullmatch(value))
+        and not _FIRESTORE_RESERVED_ID_RE.fullmatch(value)
+    )
+
+
+def _clean_text_field(value: Any, max_len: int, field: str) -> Optional[str]:
+    """v5.38.0 (INPUT-TYPES-01): campo de texto da confirmação. Número vira texto; lista, objeto ou
+    booleano é descartado com aviso; o texto é aparado e cortado em `max_len` (nunca derruba a confirmação)."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        text = str(value)
+    else:
+        _log("WARN", "ack_text_field_discarded", field=field, value_type=type(value).__name__)
+        return None
+    if len(text) > max_len:
+        _log("WARN", "ack_text_field_truncated", field=field, original_len=len(text), max_len=max_len)
+        text = text[:max_len]
+    return text or None
 
 
 def _normalize_status(raw: Any) -> str:
@@ -880,10 +937,24 @@ WATER_DEFAULT_TZ_OFFSET = -3      # mesmo padrão do agendador quando a estaçã
 _WATER_MIN_EPOCH = 1_600_000_000  # relógio da estação antes disso = não sincronizado
 _WATER_CAL_ID_RE = re.compile(r"^cal-[0-9]{8}T[0-9]{4}Z$")
 # Recusas da estação ANTES de abrir a válvula (local_controls.cpp / command_parser.cpp): 0 litro.
+# Recusas do LIGAR ANTES de a válvula abrir. O firmware manda (motivo, erro) em `enqueueAck(..., "failed",
+# "on", ...)`; depois de abrir, a falha vem com a ação "off". v5.38.0 (WATER-NOTOPEN-01): lista completada e
+# conferida contra o firmware pelo teste de contrato (TA-62, test_ack_robustez_v538.py).
 _WATER_NOT_OPENED_ERRORS = {
     "ota_busy", "brownout_safe_mode", "crash_loop_safe_mode", "valve_busy", "raining_now",
     "durable_reservation_failed", "raining_before_activation", "valve_failed_to_start",
+    "ttl_exceeded", "older_than_last_off", "valid_clock_and_ttl_required",
+    "unsupported_action", "missing_action",
 }
+# Motivos cujo campo `error` é variável (`retry_after_s=N`): vale o motivo.
+_WATER_NOT_OPENED_REASONS = {"valve_cooldown", "rate_limited"}
+
+
+def _water_refused_before_opening(final_reason: Any, error_value: Any) -> bool:
+    """True quando o par (motivo, erro) é uma recusa do LIGAR antes de a válvula abrir."""
+    if isinstance(error_value, str) and error_value.strip().lower() in _WATER_NOT_OPENED_ERRORS:
+        return True
+    return isinstance(final_reason, str) and final_reason.strip().lower() in _WATER_NOT_OPENED_REASONS
 _WATER_ORIGIN_CLASSES = ("schedule", "manual", "button", "emergency", "guest", "other")
 
 
@@ -990,7 +1061,7 @@ def _water_compute(
     elif (
         not start
         and status == "failed"
-        and str(error_value or "") in _WATER_NOT_OPENED_ERRORS
+        and _water_refused_before_opening(final_reason, error_value)
     ):
         open_s, source = 0, "not_opened"
     elif (
@@ -1292,11 +1363,13 @@ def _process_ack_unified_transaction(
     event_ref = device_ref.collection("ack_events").document(event_id) if event_id else None
     reconcile_audit: Dict[str, Any] = {}
     unregistered_audit: Dict[str, Any] = {}
+    outcome_audit: Dict[str, Any] = {}
 
     @gcf_firestore.transactional
     def _tx_unified(transaction: Any) -> Tuple[bool, bool, str, Optional[str]]:
         reconcile_audit.clear()
         unregistered_audit.clear()
+        outcome_audit.clear()
         # AGROSMART_LEITURA_EM_LOTE (v5.31.0): 1 ida ao Firestore em vez de 4 (trava mais curta).
         _agro_refs = [cmd_ref, device_ref, demo_view_ref]
         if event_ref:
@@ -1314,10 +1387,23 @@ def _process_ack_unified_transaction(
             demo_view_snap = demo_view_ref.get(transaction=transaction)
         if event_ref and event_snap is None:
             event_snap = event_ref.get(transaction=transaction)
+        # v5.38.0 (DEV-GHOST-01): só estação cadastrada tem documento. Antes, o `set(merge=True)` criava
+        # `devices/{id}` sem dono e o cadastro pelo site ficava travado pelas regras do Firestore.
+        if not dev_snap.exists:
+            outcome_audit["unknown_device"] = True
+            return (False, False, _RESULT_UNKNOWN_DEVICE, None)
         if event_snap is not None and event_snap.exists:
             prior_event = event_snap.to_dict() or {}
             if prior_event.get("fingerprint") != event_fingerprint:
-                raise ValueError("ACK event_id collision: immutable payload changed")
+                # v5.38.0 (ACK-COLLISION-LOOP-01): antes lançava ValueError; a AWS repetia, nenhum recibo
+                # saía e a estação reenviava sem fim. O registro original é mantido como está.
+                outcome_audit["event_id_collision"] = True
+                return (
+                    True,
+                    True,
+                    str(prior_event.get("result") or "pending"),
+                    prior_event.get("reason"),
+                )
             return (
                 True,
                 bool(prior_event.get("terminal_conflict")),
@@ -2185,6 +2271,10 @@ def _process_ack_unified_transaction(
 
     tx = db.transaction()
     tx_res = _tx_unified(tx)
+    if outcome_audit.get("unknown_device"):
+        _log("WARN", "ack_unknown_device_ignored", status=status, action=action, has_event_id=bool(event_id))
+    if outcome_audit.get("event_id_collision"):
+        _log("ERROR", "ack_event_id_collision", status=status, action=action, event_id=event_id)
     if reconcile_audit:
         _log("INFO", "pending_off_reconcile_audit", **reconcile_audit)
     if unregistered_audit.get("local_rate_limited"):
@@ -2269,7 +2359,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
     command_id = str(_safe_get(ack, "command_id", "")).strip()
     status = _normalize_status(_safe_get(ack, "status", ""))
 
-    if not command_id or not status or len(command_id) > 120 or "/" in command_id:
+    if not command_id or not status or not _valid_command_id(command_id):
         _log(
             "ERROR",
             "missing_or_invalid_fields",
@@ -2279,6 +2369,18 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             event_keys=sorted(ack.keys())[:20],
         )
         return {"ok": False, "error": "missing_or_invalid_fields"}
+
+    # v5.38.0 (ACK-STATUS-UNKNOWN-01): status que esta versão não conhece nunca é gravado (antes virava
+    # "unknown" por cima de "pending"). Firmware futuro com status novo só gera este aviso.
+    if status == "unknown":
+        _log(
+            "WARN",
+            "ack_unknown_status_ignored",
+            mqtt_topic=mqtt_topic,
+            raw_status=str(_safe_get(ack, "status", ""))[:40],
+            command_id_prefix=command_id[:24],
+        )
+        return {"ok": False, "error": "unknown_status"}
 
     # v5.33.0: eventos dos botões físicos. Qualquer outro "loc-" é recusado sem gravar.
     local_kind = _local_event_kind(command_id)
@@ -2304,7 +2406,7 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             )
             return {"ok": False, "error": "invalid_durable_ack"}
     fingerprint = _event_fingerprint(ack) if event_id else None
-    evidence = str(ack.get("evidence") or "controller_report")
+    evidence = _clean_text_field(ack.get("evidence"), _ACK_EVIDENCE_MAX, "evidence") or "controller_report"
 
     _current_device_id.set(device_id)
     _current_command_id.set(command_id)
@@ -2319,13 +2421,27 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         _log("WARN", "local_burst_fields_invalid", local_kind=local_kind, action=action,
              taps_type=type(ack.get("taps")).__name__, span_type=type(ack.get("taps_span_s")).__name__)
     ts_unix = _safe_get(ack, "ts")
+    # v5.38.0 (INPUT-TYPES-01): horário da estação só como número inteiro; outro tipo é descartado.
+    # Número com ".0" (o mesmo instante escrito como decimal) é aceito e vira inteiro.
+    if isinstance(ts_unix, float) and ts_unix.is_integer() and 0 <= ts_unix < 2 ** 53:
+        ts_unix = int(ts_unix)
+    if isinstance(ts_unix, bool) or not isinstance(ts_unix, int):
+        if ts_unix is not None:
+            _log("WARN", "ack_text_field_discarded", field="ts", value_type=type(ts_unix).__name__)
+        ts_unix = None
     # v5.36.0 (FW-WATER-01, firmware futuro): segundos que a válvula ficou aberta, pelo relógio da placa.
     # Fora do fingerprint de propósito (mesma razão dos campos da rajada, v5.34.0).
     station_open_s = _strict_uint(ack.get("valve_open_s"), 0, WATER_MAX_OPEN_S) if "valve_open_s" in ack else None
     ok_value = _safe_get(ack, "ok")
-    reason_in = _safe_get(ack, "reason")
-    error_value = _safe_get(ack, "error")
-    interrupted_cmd_id = str(_safe_get(ack, "interrupted_cmd_id", "") or "").strip() or None
+    # v5.38.0 (INPUT-TYPES-01): texto com tipo e tamanho conferidos (número não derruba; texto longo é cortado).
+    reason_in = _clean_text_field(_safe_get(ack, "reason"), _ACK_REASON_MAX, "reason")
+    error_value = _clean_text_field(_safe_get(ack, "error"), _ACK_ERROR_MAX, "error")
+    interrupted_raw = _safe_get(ack, "interrupted_cmd_id", "")
+    interrupted_cmd_id = interrupted_raw.strip() if isinstance(interrupted_raw, str) else None
+    if interrupted_cmd_id and not _valid_command_id(interrupted_cmd_id):
+        _log("WARN", "ack_text_field_discarded", field="interrupted_cmd_id", value_type="invalid_id")
+        interrupted_cmd_id = None
+    interrupted_cmd_id = interrupted_cmd_id or None
 
     raw_sys_obj = _safe_get(ack, "sys", {}) or {}
     sys_obj = _sanitize_sys(raw_sys_obj)
@@ -2362,6 +2478,13 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         local_burst=local_burst,
         station_open_s=station_open_s,
     )
+    if result_calculated == _RESULT_UNKNOWN_DEVICE:
+        # v5.38.0 (DEV-GHOST-01): nada foi gravado. O evento durável ainda recebe recibo, para sair da fila
+        # da estação (o firmware só aceita committed, duplicate e conflict_recorded).
+        is_durable_event = bool(event_id)
+        if is_durable_event:
+            _receipt(device_id, command_id, event_id, "conflict_recorded")
+        return {"ok": False, "error": "unknown_device"}
     if event_id:
         _receipt(
             device_id,

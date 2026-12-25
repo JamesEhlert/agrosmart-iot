@@ -53,6 +53,8 @@ export function InfoTip({ k, align = 'center', className = '' }: InfoTipProps) {
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
     >
+      {/* web 5.88.0 (WEB-A11Y-06): alvo de toque de 24 × 24 px (WCAG 2.5.8); a margem negativa mantém o
+          desenho de 16 px. */}
       <button
         type="button"
         aria-label={`O que é: ${entry.term}`}
@@ -66,7 +68,7 @@ export function InfoTip({ k, align = 'center', className = '' }: InfoTipProps) {
         onKeyDown={(e) => e.stopPropagation()}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
-        className="inline-flex items-center justify-center w-4 h-4 rounded-full text-[#78909C] hover:text-brand focus:text-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E7D32]/40"
+        className="inline-flex items-center justify-center w-6 h-6 -m-1 rounded-full text-[#78909C] hover:text-brand focus:text-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E7D32]/40"
       >
         <Info className="w-3.5 h-3.5" />
       </button>

@@ -7,7 +7,7 @@
 
 | Alarme | Dispara quando | Primeira suspeita | Vá para |
 |---|---|---|---|
-| `AgroSmart-Erros-Lambdas` | Qualquer função (inclusive o autorizador) registrou 1 erro em 5 min | Deploy recente, credencial do Google, Firestore ou DynamoDB fora | Passo 2; se houve deploy, [RB-08](rb-08-desfazer-deploy-lambda.md) |
+| `AgroSmart-Erros-Lambdas` | Qualquer função (inclusive o autorizador) registrou 1 erro em 5 min | Deploy recente, credencial do Google, Firestore ou DynamoDB fora. **Esperado em todo deploy de Lambda:** o teste de borda "token falso" faz o autorizador recusar o token, e a AWS conta isso como 1 erro (OBS-AUTH-NOISE-01); se o log do autorizador mostra só `authorizer_token_rejected` no horário do deploy, não há nada a fazer | Passo 2; se houve deploy, [RB-08](rb-08-desfazer-deploy-lambda.md) |
 | `AgroSmart-V5-IoT-Regras-Erros` | Uma regra do IoT não conseguiu entregar uma mensagem da estação | Tabela indisponível, mensagem fora do formato ou permissão | [RB-09](rb-09-reprocessar-regra-iot.md) |
 | `AgroSmart-Scheduler-Parado` | O agendador não rodou nenhuma vez no período | Gatilho de 1 minuto desligado ou função com erro antes de começar | Passo 2 com a função do agendador; FM-22 |
 | `AgroSmart-API-5XX` | A API devolveu 5 ou mais erros de servidor | Mesmo que erros das Lambdas | Passo 2 |

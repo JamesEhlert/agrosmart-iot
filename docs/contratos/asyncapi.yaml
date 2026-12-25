@@ -214,9 +214,9 @@ components:
         ts: { type: ['integer', 'null'], description: 'Quando aconteceu (época Unix, s).' }
         reason:
           type: string
-          description: Motivo, principalmente em `done` e `failed`.
+          description: Motivo, principalmente em `done` e `failed`. A nuvem guarda até 200 caracteres (função 5.38.0).
           examples: [duration_elapsed, manual_off, superseded_by_off, rain_interlock, local_button_stop, failsafe_guard_timer, valve_task_stall, power_unstable, ota_in_progress, invalid_payload, execution_unknown_after_reset]
-        error: { type: string }
+        error: { type: string, description: 'Detalhe do motivo. A nuvem guarda até 200 caracteres (função 5.38.0).' }
         interrupted_cmd_id: { type: string, description: O LIGAR que foi interrompido por este DESLIGAR. }
         taps: { type: integer, description: Rajada do botão da tela (quantas trocas). }
         taps_span_s: { type: integer }
@@ -236,7 +236,7 @@ components:
         disposition:
           type: string
           enum: [committed, duplicate, conflict_recorded]
-          description: '`committed` gravado agora; `duplicate` já estava gravado (repetição); `conflict_recorded` conflito com um estado final já gravado, registrado para auditoria.'
+          description: '`committed` gravado agora; `duplicate` já estava gravado (repetição); `conflict_recorded` a nuvem recebeu e não vai gravar: conflito com um estado final já gravado (registrado para auditoria) e, desde a função 5.38.0, mesmo `event_id` com outro conteúdo ou estação sem cadastro. Nos três casos a estação tira o evento da fila.'
 
     Presenca:
       type: object

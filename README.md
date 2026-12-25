@@ -123,7 +123,7 @@ flowchart LR
 | Device identity | One X.509 certificate per station, MQTT over mutual TLS, per-thing topics and policies |
 | Sensor health | Per-channel fault detection: humidity frozen while temperature moves, and the two independent thermometers (AHT20 vs BMP280) drifting apart |
 | Time-series data | Raw readings are never deleted; a stream-triggered function keeps idempotent 15-minute rollups (count, mean, min, max), so a one-year chart reads about 365 items instead of about a million and still shows real spikes ([ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)) |
-| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 838 unit tests (web 5.87.0) plus end-to-end tests in a real browser |
+| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 881 unit tests (web 5.88.0) plus end-to-end tests in a real browser |
 
 ## Measured results
 | Metric | Value |

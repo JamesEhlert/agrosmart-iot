@@ -62,6 +62,7 @@ import { useSelectedDevice } from '../../features/devices/hooks/useSelectedDevic
 import { DeviceSelectorModal } from '../../features/devices/components/DeviceSelectorModal';
 import { AppFooter } from './AppFooter';
 import { DiagnosticsLauncher } from './DiagnosticsLauncher';
+import { logWebDiagnostic } from '../../shared/lib/diagnostics';
 import { preloadHandlers, preloadRoute } from '../router/lazyPages';
 import { useConfirm } from '../../shared/ui/Feedback.providers';
 import { CommandCenter, openCommandPalette } from '../../shared/command/CommandCenter';
@@ -115,6 +116,9 @@ function useRouteChangeEffects(mainRef: RefObject<HTMLElement>) {
   const first = useRef(true);
   useEffect(() => {
     document.title = pageTitle(pathname);
+    // web 5.88.0 (WEB-DIAG-NAV-01, teste TB-63 de 24/12): o registro de diagnóstico não dizia em que
+    // tela a pessoa estava; "iniciou a rega, foi a Gráficos e voltou" não dava para provar.
+    logWebDiagnostic('INFO', 'nav.route_change', { path: pathname });
   }, [pathname]);
   useEffect(() => {
     if (first.current) { first.current = false; return; }

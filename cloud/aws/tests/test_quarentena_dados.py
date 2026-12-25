@@ -56,7 +56,7 @@ class TestConfiguracao(unittest.TestCase):
         # leitura corrompida 24/11. Fora das janelas nada sai; o fim não entra.
         cq = self.q.campos_em_quarentena
         ep = self.q._quarentena_epoch
-        self.assertEqual(len(self.q.QUARENTENA_JANELAS), 4)
+        self.assertEqual(len(self.q.QUARENTENA_JANELAS), 6)  # 4 de 21/12 + 2 de 24/12
         self.assertEqual(cq(ep("2026-11-10T12:00:00Z")), frozenset({"air_humidity"}))  # 100 % o dia inteiro
         self.assertEqual(cq(ep("2026-03-06T00:00:00Z")), frozenset({"air_humidity"}))
         self.assertEqual(cq(ep("2026-12-09T00:00:00Z")), frozenset())                  # sensor novo: vale
@@ -69,6 +69,21 @@ class TestConfiguracao(unittest.TestCase):
         self.assertEqual(cq(ep("2026-11-24T04:00:00Z")), frozenset({"air_humidity"}))
         for _ini, _fim, _grupos, motivo in self.q.QUARENTENA_TEXTO:
             self.assertGreaterEqual(len(motivo), 30)  # todo período diz por quê
+
+    def test_periodos_do_raio_x_v2_de_24_12(self):
+        # TB-62 (prints de 24/12): mínima −16,4 °C (05/11 08:15Z) e máxima 42,3 °C (09/12 18:45Z) nos cards de 1 ano.
+        cq = self.q.campos_em_quarentena
+        ep = self.q._quarentena_epoch
+        AR = frozenset({"air_temp", "air_humidity"})
+        self.assertEqual(cq(ep("2026-11-05T08:20:00Z")), AR)
+        self.assertEqual(cq(ep("2026-11-05T09:14:59Z")), AR)
+        self.assertEqual(cq(ep("2026-11-05T09:15:00Z")), frozenset({"air_humidity"}))  # fim não entra
+        self.assertEqual(cq(ep("2026-11-05T08:14:59Z")), frozenset({"air_humidity"}))
+        self.assertEqual(cq(ep("2026-12-09T18:45:00Z")), AR)
+        self.assertEqual(cq(ep("2026-12-09T20:14:59Z")), AR)
+        self.assertEqual(cq(ep("2026-12-09T20:15:00Z")), frozenset())                  # sensor novo: vale
+        self.assertEqual(cq(ep("2026-12-09T18:14:59Z")), frozenset())
+        self.assertEqual(cq(ep("2026-11-22T14:00:00Z")), frozenset({"air_humidity"}))  # 39,1 °C fica: sol da tarde
 
     def test_configuracao_errada_falha(self):
         ruins = [

@@ -53,7 +53,8 @@ vi.mock('../shared/api/httpClient', () => {
   return { ApiException, ConflictException, ForbiddenException, TooManyRequestsException };
 });
 
-import { useValveControl } from '../features/irrigation/hooks/useValveControl';
+import { isRequestWithoutAnswer, useValveControl } from '../features/irrigation/hooks/useValveControl';
+import { ApiException } from '../shared/api/httpClient';
 import { readUncertainty, storeUncertainty } from '../features/irrigation/model/valveCommandStatus';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -276,5 +277,70 @@ describe('sair do Monitor durante a espera (WEB-NAV-ACK-01, TA-59 R1)', () => {
     await flush();
     expect(sessionStorage.getItem(LATE_KEY)).toBeNull();
     expect(readUncertainty(DEVICE_ID)).toBe(false);
+  });
+});
+
+describe('pedido que saiu e ficou sem resposta (WEB-HTTP-LOST-01, web 5.88.0)', () => {
+  const semResposta = async (erro: unknown) => {
+    api.sendValveCommand.mockRejectedValue(erro);
+    api.waitForCommandAck.mockImplementation(waitUntilAborted);
+    const h = mountValveHook(device(false));
+    await act(async () => {
+      await h.hook.triggerValveToggle(60);
+    });
+    return h;
+  };
+
+  it('WEB-588-11 tempo esgotado no envio: a tela escuta o MESMO comando e nada é reenviado', async () => {
+    const h = await semResposta(new ApiException(408, 'Tempo limite de 15s excedido na resposta da AWS.'));
+    expect(api.sendValveCommand).toHaveBeenCalledTimes(1);
+    expect(h.hook.confirmationUncertain).toBe(true);
+    expect(api.waitForCommandAck).toHaveBeenCalledTimes(1);
+    const enviado = api.sendValveCommand.mock.calls[0][0] as { commandId: string };
+    expect(api.waitForCommandAck.mock.calls[0][0]).toMatchObject({
+      deviceId: DEVICE_ID,
+      commandId: enviado.commandId,
+      expectedAction: 'on',
+      logScope: 'ack.late',
+    });
+    h.unmount();
+  });
+
+  it('WEB-588-12 a confirmação que chega depois tira a tela da dúvida', async () => {
+    api.sendValveCommand.mockRejectedValue(new TypeError('Failed to fetch'));
+    let confirmar: (ev: CommandAckEvent) => void = () => undefined;
+    api.waitForCommandAck.mockImplementation(() => new Promise<CommandAckEvent>((resolve) => { confirmar = resolve; }));
+    const h = mountValveHook(device(false));
+    await act(async () => {
+      await h.hook.triggerValveToggle(60);
+    });
+    expect(h.hook.confirmationUncertain).toBe(true);
+    await act(async () => {
+      confirmar(ack({ status: 'started', result: null, action: 'on', duration: 60 }));
+    });
+    await flush();
+    expect(h.hook.confirmationUncertain).toBe(false);
+    expect(readUncertainty(DEVICE_ID)).toBe(false);
+    h.unmount();
+  });
+
+  it('WEB-588-13 recusa definitiva do servidor (403, 400) não abre escuta nenhuma', async () => {
+    for (const erro of [new ApiException(403, 'Ação não permitida.'), new ApiException(400, 'Parâmetros recusados.')]) {
+      api.sendValveCommand.mockReset();
+      api.waitForCommandAck.mockReset();
+      const h = await semResposta(erro);
+      expect(api.waitForCommandAck).not.toHaveBeenCalled();
+      h.unmount();
+    }
+  });
+
+  it('WEB-588-14 quais erros contam como "sem resposta"', () => {
+    expect(isRequestWithoutAnswer(new ApiException(408, 't'))).toBe(true);
+    expect(isRequestWithoutAnswer(new ApiException(502, 't'))).toBe(true);
+    expect(isRequestWithoutAnswer(new TypeError('Failed to fetch'))).toBe(true);
+    expect(isRequestWithoutAnswer(new ApiException(400, 't'))).toBe(false);
+    expect(isRequestWithoutAnswer(new ApiException(403, 't'))).toBe(false);
+    expect(isRequestWithoutAnswer(new ApiException(429, 't'))).toBe(false);
+    expect(isRequestWithoutAnswer(new DOMException('cancelada', 'AbortError'))).toBe(false);
   });
 });

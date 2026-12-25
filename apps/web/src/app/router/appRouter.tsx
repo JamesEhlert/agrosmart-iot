@@ -11,7 +11,7 @@
  */
 
 import { Suspense, useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Sprout } from 'lucide-react';
 import { useAuth } from '../../features/auth/hooks/useAuth';
 import { AppShell } from '../layouts/AppShell';
@@ -30,6 +30,27 @@ import {
   SettingsPage,
 } from './lazyPages';
 import { FullPageFallback, PageFallback } from './PageFallback';
+import { clearReturnTo, peekReturnTo, rememberReturnTo } from './returnTo';
+
+// web 5.88.0 (WEB-DEEPLINK-01): esta página já teve alguém com sessão? Se sim, cair no login é
+// saída ou expiração (não link direto) e o destino NÃO é guardado: a próxima conta começa no Monitor.
+let hadSessionInThisPage = false;
+
+/** Sem sessão numa página interna: guarda o destino (só caminho interno conhecido) e vai ao login. */
+function RememberAndGoToLogin() {
+  const location = useLocation();
+  if (!hadSessionInThisPage) rememberReturnTo(`${location.pathname}${location.search}${location.hash}`);
+  return <Navigate to="/login" replace />;
+}
+
+/** Acabou de entrar: volta ao destino guardado, ou ao Monitor. */
+function AfterLogin() {
+  const target = peekReturnTo() ?? '/monitor';
+  useEffect(() => {
+    clearReturnTo();
+  }, []);
+  return <Navigate to={target} replace />;
+}
 
 function SplashLoadingScreen() {
   return (
@@ -55,6 +76,8 @@ export function AppRouter() {
     return <SplashLoadingScreen />;
   }
 
+  if (user) hadSessionInThisPage = true;
+
   return (
     <BrowserRouter>
       {user ? (
@@ -72,7 +95,7 @@ export function AppRouter() {
             <Route path="/design" element={<Suspense fallback={<PageFallback />}><DesignSystemPage /></Suspense>} />
             <Route path="/sobre" element={<Navigate to="/about" replace />} />
             <Route path="/history" element={<Navigate to="/charts" replace />} />
-            <Route path="/login" element={<Navigate to="/monitor" replace />} />
+            <Route path="/login" element={<AfterLogin />} />
             {/* v5.43.0: endereço inexistente mostra uma página 404 em vez de voltar ao Monitor calado */}
             <Route path="*" element={<Suspense fallback={<PageFallback />}><NotFoundPage /></Suspense>} />
           </Route>
@@ -83,7 +106,7 @@ export function AppRouter() {
           {/* v5.41.0: apresentação pública (estática, sem dados da estação) */}
           <Route path="/sobre" element={<Suspense fallback={<FullPageFallback />}><PublicAboutPage /></Suspense>} />
           <Route path="/about" element={<Navigate to="/sobre" replace />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route path="*" element={<RememberAndGoToLogin />} />
         </Routes>
       )}
     </BrowserRouter>

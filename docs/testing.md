@@ -82,6 +82,12 @@ of "on" never confirms a stop, and leaving the screen mid-wait keeps listening f
 resending it. These tests came from a mutation check: six faults were planted on purpose and three slipped
 through the suite; each of the three now fails at least one test.
 
+Since web 5.88.0 the valve **card** is mounted too (`valvula_rajada_toques.test.ts`): the test replays a tap
+sequence taken from the diagnostic log of a real manual test (start accepted, then taps landing 0.17 s and 0.05 s
+after the button re-enabled with the opposite action) and checks that a burst of taps sends one command, that
+"stop" works on the first tap after a short pause, and that a burst can never hold "stop" for more than two
+seconds.
+
 ### End-to-end tests of the guest demo (Playwright)
 The same site a recruiter opens is started on `localhost` and driven by a real browser (Chromium), once
 as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud account or secret is needed:**
@@ -93,7 +99,7 @@ as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud ac
   production.
 - Data is fictitious (`apps/web/e2e/fixtures.ts`): example station, example coordinates, example names.
 
-What it proves (21 scenarios; 20 run on both screen sizes and 1 only on desktop = 41 runs):
+What it proves (24 scenarios; 23 run on both screen sizes and 1 only on desktop = 47 runs):
 
 | Scenario | What must happen |
 |---|---|
@@ -118,6 +124,9 @@ What it proves (21 scenarios; 20 run on both screen sizes and 1 only on desktop 
 | Leaving the Monitor and the station never answers | Back on the Monitor the doubt and the safety-stop shortcut are still there; nothing is resent |
 | Expired session while fetching readings | The banner and the top card say "session expired" with a sign-in button; the station is not blamed |
 | Reading without the soil moisture field | The top card says "soil without a reading"; it never shows 0 % or "all good" |
+| Rapid taps on the valve button (web 5.88.0) | Tapping every 150 ms while the station confirms sends exactly one "on"; after a short pause "stop" works on the first tap; tapping on after the stop never starts another watering |
+| Closing a dialog | After closing the schedule form and the station picker with Esc, focus is back on the button that opened them |
+| Deep link without a session | Opening `/charts` signed out lands on the login (which has a `main` landmark and one visible level-1 heading) and, after signing in, on `/charts` |
 
 How to run it:
 ```bash

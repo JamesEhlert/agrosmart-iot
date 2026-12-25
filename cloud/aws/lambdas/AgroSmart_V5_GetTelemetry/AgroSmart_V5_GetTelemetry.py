@@ -4,14 +4,18 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetr
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 & 3 — F1.1, F1.5, F3.3, F3.4)
 DATA DE CRIACAO: 2026-02-18 06:45
-ULTIMA ATT: 2026-12-21T19:00:00Z (UTC)
-VERSAO: v5.32.0 (DATA-QUAL-01: leitura fisicamente impossivel fora dos pontos resumidos)
+ULTIMA ATT: 2026-12-24T05:00:00Z (UTC)
+VERSAO: v5.32.1 (DATA-QUAL-02: mais 2 períodos de teste em quarentena)
 =====================================================================================
 PROPÓSITO ARQUITETURAL:
 Função AWS Lambda acionada pelo Amazon API Gateway (`GET /telemetry`) para consultar
 séries temporais de telemetria armazenadas na tabela `AgroTelemetryData_V5` do Amazon
 DynamoDB, com validação estrita de propriedade Multi-Tenant (`owner_uid`) ou sessão
 temporária Zero-Credential (`demo_sid` e `demo_device_id`) via `private/demo_auth`.
+
+CHANGELOG v5.32.1 (2026-12-24, backlog DATA-QUAL-02 / TB-62):
+- Mesmo bloco QUARENTENA da TelemetryRollup 5.1.1: mais 2 períodos de teste do titular (05/11 08:15–09:15Z,
+  −16,4 °C; 09/12 18:15–20:15Z, até 42,3 °C). Nada mais muda.
 
 CHANGELOG v5.32.0 (2026-12-21, backlog DATA-QUAL-01):
 - `_agg_values` (pontos resumidos da leitura bruta: período até 6 h e os últimos 30 a 45 min dos períodos
@@ -197,7 +201,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "GetTelemetry",
-        "fw_backend": "v5.32.0",
+        "fw_backend": "v5.32.1",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -1163,17 +1167,25 @@ QUARENTENA_GRUPOS = {
 QUARENTENA_GRUPOS["tudo"] = tuple(c for g in ("ar", "pressao", "solo", "chuva", "luz", "uv") for c in QUARENTENA_GRUPOS[g])
 
 # (inicio UTC, fim UTC exclusivo, grupos, motivo). Períodos do raio-X dos resumos de 21/12/2026 18:30:06Z
-# (tools/aws/raio_x_resumos.py, relatório sha256 f5182be6…dd93c, 113 dias de 06/03 a 21/12).
+# (tools/aws/raio_x_resumos.py, relatório sha256 f5182be6…dd93c, 113 dias de 06/03 a 21/12) e, os dois marcados
+# "24/12", do raio-X v2 de 24/12/2026 04:41:42Z (relatório sha256 f9bc7a86…3149bc, 116 dias; TB-62).
 QUARENTENA_TEXTO: Tuple[Tuple[str, str, Tuple[str, ...], str], ...] = (
     ("2026-03-06T00:00:00Z", "2026-12-09T00:00:00Z", ("umidade_ar",),
      "sensor de ar antigo com defeito: umidade presa perto de 100 % (48 dias com mais da metade do dia >= 98 %; "
      "100 % o dia inteiro em 07-11/11); trocado pelo AHT20+BMP280 em 08/12 (pressão aparece nesse dia)"),
     ("2026-07-03T00:00:00Z", "2026-07-04T00:00:00Z", ("ar",),
      "teste na geladeira: mínima 3,9 °C e média do dia 9,3 °C (abaixo de 5 °C das 08:30 às 11:45Z)"),
+    ("2026-11-05T08:15:00Z", "2026-11-05T09:15:00Z", ("ar",),
+     "24/12: teste do titular (geladeira ou soprador; Porto Alegre não chega a esse frio): −16,4 °C às 08:15Z, ainda "
+     "10,7 e 11,1 °C nos 30 min seguintes, mais 15 min para o sensor voltar; o −29,6 °C do mesmo intervalo a faixa "
+     "física já tirava"),
     ("2026-11-05T15:30:00Z", "2026-11-05T16:45:00Z", ("ar",),
      "teste com ar quente: máxima 52,6 °C das 15:30 às 16:15Z, mais 30 min para o sensor esfriar"),
     ("2026-11-24T03:45:00Z", "2026-11-24T04:00:00Z", ("ar",),
      "leitura corrompida (149,8 °C e 1 %) sem CRC do AHT (FW-AHT-ZERO-01): o intervalo inteiro sai"),
+    ("2026-12-09T18:15:00Z", "2026-12-09T20:15:00Z", ("ar",),
+     "24/12: teste do titular com o sensor novo (soprador térmico): 39,0 a 42,3 °C das 18:30 às 19:30Z, leituras "
+     "0,0 °C/0 % às 18:15-18:45Z (FW-AHT-ZERO-01) e mais 30 min para o sensor esfriar"),
 )
 
 

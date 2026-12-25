@@ -21,7 +21,94 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
-## [web 5.87.0] — Unreleased
+## [web 5.88.0] — 2026-12-25
+
+Found by a manual test of web 5.87.0 on the real station, plus the low-risk finishing items of the front-end audit.
+
+### Fixed
+- **Rapid taps on the valve button turned into opposite commands.** The diagnostic log of a real test showed "start"
+  accepted, then "stop" 0.17 s after the button re-enabled, then "start" again 0.05 s after it re-enabled once more
+  (the last one refused only by the guest rate limit). Nobody reacts in 0.05 s: they were taps of the same burst,
+  each landing on a button whose action had just changed. A one-second pause after confirmation does not stop
+  someone who keeps tapping. Now a tap on the disabled button is remembered and a tap within 0.7 s of an ignored
+  tap is ignored too; "start" after any stop waits two seconds; a held Enter key never repeats the command.
+  **Safety:** a burst can never hold "stop" for more than two seconds, and "start" has no such ceiling. Ignored
+  taps are now visible in the diagnostic log.
+- **A valve request that got no answer** (timeout, network, 5xx) now listens for the *same* `command_id` instead of
+  leaving the screen in doubt forever. The command is never resent; definitive refusals open no listener.
+- **Signing out leaves nothing behind in the tab:** the diagnostic log and stored listeners are cleared on sign-out,
+  and when a different account signs in on the same tab the previous account's "not confirmed" valve marks go too.
+  The tab keeps only a short fingerprint of who signed in, never the user id.
+- **Deep links survive the login:** opening an internal page without a session returns to it after signing in. Only
+  a fixed list of internal paths is accepted (no absolute URL, `//`, backslash or control characters), and the
+  stored value is validated again when used.
+- **Focus returns to the opener** when a dialog closes, or to the main region if the opener is gone.
+- Valve status times use the station's time zone, like the rest of the screen.
+
+### Accessibility
+- The login page has a `main` landmark and a visible level-1 heading at every width; help buttons and inline link
+  buttons have a 24 px touch target without changing the layout; the data-flow diagram no longer hides its buttons
+  from screen readers.
+
+### Performance
+- The diagnostic log is persisted in batches (at most every two seconds, and when the tab is hidden) instead of
+  rewriting the whole buffer on every event, and it is no longer mirrored to the console in production.
+
+### Tests
+- 35 new unit tests (881 in total), including a test that mounts the real valve card and replays the tap sequence
+  from the log. Three new end-to-end scenarios (24 in total, on desktop and phone). Planting the defects back makes
+  the new tests fail.
+
+## [ack 5.38.0] — 2026-12-25
+
+Input hardening of the acknowledgement function, from the full audit of the Lambda functions (2026-12-23).
+Firmware, web app and the other functions are unchanged.
+
+### Fixed
+- **A refused "on" command no longer counts as an irrigation.** When the station refuses an "on" command before the
+  valve opens (expired command, superseded by a newer "off", valve cool-down, rate limit, invalid clock or TTL,
+  unknown action, invalid payload), the command now gets `water.duration_source = "not_opened"` (0 s, 0 L) and is
+  left out of the per-day total (`water_daily`). It used to be counted as one irrigation "without litres". A failure
+  reported after the valve opened (for example a reset in the middle of an irrigation) still counts, with unknown
+  duration.
+- **An acknowledgement from a station that is not registered writes nothing.** It used to create the station
+  document without an owner, which then blocked registering that station in the web app. The function logs a warning
+  and, for a durable acknowledgement, answers with the `conflict_recorded` receipt so the station drops the event
+  from its queue.
+- **An unknown status is ignored** (warning in the log, nothing written) instead of overwriting `pending` with
+  `unknown`.
+- **The same `event_id` with different content no longer raises an exception** (which made the platform retry and
+  the station resend forever). The original record is kept, an error is logged and the station receives the
+  `conflict_recorded` receipt.
+- **Type and size of the input fields are checked:** `reason` and `error` become text of at most 200 characters,
+  `evidence` at most 64 (a number becomes text; a list or object is dropped with a warning), `ts` must be an integer,
+  and `command_id` only uses the characters the command function accepts, never a name reserved by Firestore.
+
+### Tests
+- New contract test between firmware and cloud: it reads every "on" refusal the firmware can send before the valve
+  opens and fails if the acknowledgement function would count any of them as an irrigation
+  ([`test_ack_robustez_v538.py`](cloud/aws/tests/test_ack_robustez_v538.py), 20 tests).
+
+## [rollup 5.1.1] + [tel 5.32.1] — 2026-12-25
+
+### Fixed
+- Data quality: the one-year cards still showed a minimum of −16.4 °C and a maximum of 42.3 °C. Both values are
+  inside the physical range, so the 5.1.0 filter kept them, but they came from the owner's bench tests (a cold
+  test on 5 Nov and a heat-gun test on the new sensor on 9 Dec). A second run of the read-only summary scan
+  (`tools/aws/raio_x_resumos.py` v2, which now lists the coldest and hottest 15-minute slots) found the exact
+  slots, and two periods were added to the shared quarantine block of both functions. Raw readings are kept;
+  only summaries and chart points leave the periods out.
+
+## [repo 1.16.24] — Unreleased
+
+### Tooling
+- **Dependency check before local test runs.** `npm run deps:check` (`apps/web/scripts/conferir-dependencias.mjs`)
+  compares every direct dependency in `package.json` with the exact version in `package-lock.json` and with what is
+  installed in `node_modules`. It only reads files. It exists because a release run stopped with "failed to start
+  worker" after a pull request added a dev dependency and the local `node_modules` was stale; the release script
+  now runs this check and `npm ci` before the tests. Eight test cases.
+
+## [web 5.87.0] — 2026-12-23
 
 "Honest screen": the web app no longer states what it does not know. These are the medium-severity findings of a
 front-end audit of web 5.86.1 (build, tests, 126 screen-size combinations, accessibility scan, station failure
@@ -345,6 +432,7 @@ _Never deployed on its own: it went live as part of tel 5.31.0 (there is no `tel
   now reads "power on or EN button".
 - **Host tests build with GCC 15.** Date and file-name formatting bound each field to its width, so
   `-Werror=format-truncation` no longer fires under the sanitizer job.
+
 ## [web 5.82.0] — 2026-12-16
 
 ### Fixed

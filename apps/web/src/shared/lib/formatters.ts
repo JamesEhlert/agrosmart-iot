@@ -148,6 +148,21 @@ export function formatWithDeviceTimezone(
 }
 
 /**
+ * web 5.88.0 (WEB-TZ-MIX-01): só o horário (`HH:mm:ss`) no fuso da estação. A linha de estado da
+ * válvula usava o fuso do navegador enquanto o resto da tela usa o da estação.
+ */
+export function formatClockWithDeviceTimezone(ms: number, timezoneOffsetHours = -3): string {
+  if (!Number.isFinite(ms)) return '--:--:--';
+  const safeOffset = Number.isFinite(timezoneOffsetHours) ? timezoneOffsetHours : -3;
+  const shifted = new Date(ms + safeOffset * 3600 * 1000);
+  if (Number.isNaN(shifted.getTime())) return '--:--:--';
+  const hh = String(shifted.getUTCHours()).padStart(2, '0');
+  const min = String(shifted.getUTCMinutes()).padStart(2, '0');
+  const ss = String(shifted.getUTCSeconds()).padStart(2, '0');
+  return `${hh}:${min}:${ss}`;
+}
+
+/**
  * Converte um objeto `Date` para o formato `YYYY-MM-DDTHH:mm` esperado por `<input type="datetime-local">`
  * respeitando o fuso horário configurado na estação (evita o desvio de 3h do `toISOString()`).
  */
@@ -306,7 +321,9 @@ export function escapeCsvCell(value: unknown): string {
     return value ? 'SIM' : 'NAO';
   }
   let text = String(value).replace(/\r?\n|\r/g, ' ').trim();
-  if (/^[=+\-@]/.test(text) && !/^-[0-9]+(\.[0-9]+)?$/.test(text)) {
+  // web 5.88.0 (WEB-CSV-01): TAB e retorno de carro no início já saem no `trim()` acima; ficam
+  // na lista para a proteção não depender dele (recomendação da OWASP para injeção de fórmula).
+  if (/^[=+\-@\t\r]/.test(text) && !/^-[0-9]+(\.[0-9]+)?$/.test(text)) {
     text = `'${text}`;
   }
   if (/[",]/.test(text)) {

@@ -824,3 +824,89 @@ test('WEB-WATER-03: convidado vê os mesmos totais e a vazão vinda do históric
   expect(st.commands).toEqual([]);
   expect(st.external).toEqual([]);
 });
+
+// ---------------------------------------------------------------------------------------------
+// web 5.88.0: rajada de toques (teste TB-63 de 24/12) e acabamento da auditoria do front (pacote B)
+// ---------------------------------------------------------------------------------------------
+
+test('WEB-TAP-BURST-01: toques em sequência rápida abrem a válvula uma vez e não a fecham em seguida', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  await page.goto('/monitor');
+  await skipTour(page);
+  const start = page.getByRole('button', { name: /^Iniciar irrigação/ });
+  await start.click(); // 1º toque: vale
+  const on = await waitForCommand(st, 'on');
+
+  // A pessoa continua tocando no mesmo lugar, a cada 150 ms, enquanto a estação confirma.
+  const main = page.locator('button.h-14');
+  const box = await main.boundingBox();
+  if (!box) throw new Error('botão da válvula fora da tela');
+  const tap = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 11; i += 1) {
+    await tap();
+    if (i === 1) await stationAcks(page, st, on);
+    await page.waitForTimeout(150);
+  }
+  await expect(page.getByTestId('valve-pill')).toHaveText(/Irrigando/);
+  expect(st.commands.map((c) => c.action), 'a sequência não pode virar parada nem segunda rega').toEqual(['on']);
+
+  // Parou de tocar por um instante: agora "Parar" vale no primeiro toque (a parada nunca fica presa).
+  await page.waitForTimeout(900);
+  await page.getByRole('button', { name: 'Parar irrigação' }).click();
+  const off = await waitForCommand(st, 'off');
+  await stationAcks(page, st, off);
+  await expect(page.getByTestId('valve-pill')).toHaveText(/Válvula desligada/);
+
+  // Depois da parada, continuar tocando nunca inicia outra rega.
+  for (let i = 0; i < 16; i += 1) {
+    await tap();
+    await page.waitForTimeout(150);
+  }
+  expect(st.commands.map((c) => c.action)).toEqual(['on', 'off']);
+  expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-FOCUS-RET-01: fechar a janela da agenda e o seletor de estação devolve o foco a quem abriu', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  await page.goto('/schedules');
+  await skipTour(page);
+  await expect(page.getByRole('heading', { name: 'Rega da manhã' })).toBeVisible();
+
+  const nova = page.getByRole('button', { name: 'Novo agendamento' }).first();
+  await nova.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('dialog[open]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(nova).toBeFocused();
+
+  const seletor = page.getByRole('button', { name: /Trocar de estação/ }).first();
+  await seletor.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('dialog[open]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(seletor).toBeFocused();
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-DEEPLINK-01 e WEB-A11Y-05: link direto sem sessão passa pelo login (com região principal e título) e volta ao destino', async ({ page, context }) => {
+  const st = await setup(context, 'public');
+  await page.goto('/charts');
+  await expect(page).toHaveURL(/\/login$/);
+
+  // WEB-A11Y-05: a primeira tela do recrutador tem região principal e um título de nível 1 visível
+  await expect(page.getByRole('main')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Convidado', exact: true }).click();
+  await page.locator('#login-invite').fill('AGRO-TEST-ABCD');
+  await page.getByRole('button', { name: 'Validar código e entrar' }).click();
+  await expect.poll(() => st.claims).toBe(1);
+  await expect(page).toHaveURL(/\/charts$/);
+  await skipTour(page);
+  await expect(page.getByRole('heading', { name: 'Gráficos analíticos' })).toBeVisible();
+  expect(st.external).toEqual([]);
+});

@@ -14,7 +14,8 @@ import { describe, expect, it } from 'vitest';
 import {
   STOP_TO_START_GUARD_MS,
   isStartGuardedAfterStop,
-  nextStopToStartGuardUntil,
+  initialValveButtonMemory,
+  nextValveButtonMemory,
 } from '../features/irrigation/components/valveControlView';
 import { resolveLateAck } from '../features/irrigation/hooks/useValveControl';
 import type { CommandAckEvent } from '../features/irrigation/model/command.types';
@@ -298,15 +299,24 @@ describe('WEB-ERR-STATUS-01 erro ao buscar as leituras diz a causa', () => {
 });
 
 describe('WEB-TOGGLE-FLIP-01 "Parar" que vira "Iniciar" sozinho', () => {
+  const memoria = (acoes: Array<'start' | 'stop' | 'none'>, passoMs = 1_000) => {
+    let m = initialValveButtonMemory(acoes[0], 0);
+    acoes.slice(1).forEach((acao, i) => {
+      m = nextValveButtonMemory(m, acao, (i + 1) * passoMs);
+    });
+    return m;
+  };
+
   it('WEB-587-36 a troca de Parar para Iniciar arma a trava; outras trocas não', () => {
-    expect(nextStopToStartGuardUntil('stop', 'start', 1_000, 0)).toBe(1_000 + STOP_TO_START_GUARD_MS);
-    expect(nextStopToStartGuardUntil('start', 'stop', 1_000, 0)).toBe(0);
-    expect(nextStopToStartGuardUntil('start', 'start', 1_000, 777)).toBe(777);
-    expect(nextStopToStartGuardUntil('none', 'start', 1_000, 0)).toBe(0); // passou pela espera do próprio comando
+    expect(memoria(['stop', 'start']).startGuardUntilMs).toBe(1_000 + STOP_TO_START_GUARD_MS);
+    expect(memoria(['start', 'stop']).startGuardUntilMs).toBe(0);
+    expect(memoria(['start', 'start']).startGuardUntilMs).toBe(0);
+    // comando que falhou: Iniciar -> espera -> Iniciar não trava nada
+    expect(memoria(['start', 'none', 'start']).startGuardUntilMs).toBe(0);
   });
 
   it('WEB-587-37 durante a trava o toque em Iniciar é ignorado; Parar nunca é travado', () => {
-    const ate = nextStopToStartGuardUntil('stop', 'start', 1_000, 0);
+    const ate = memoria(['stop', 'start']).startGuardUntilMs;
     expect(isStartGuardedAfterStop('start', 1_001, ate)).toBe(true);
     expect(isStartGuardedAfterStop('start', ate - 1, ate)).toBe(true);
     expect(isStartGuardedAfterStop('start', ate, ate)).toBe(false);

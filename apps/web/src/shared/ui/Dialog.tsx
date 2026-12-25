@@ -62,6 +62,27 @@ export function pickInitialFocus(root: Pick<ParentNode, 'querySelector'> | null,
   return root.querySelector<HTMLElement>(FOCUSABLE);
 }
 
+/**
+ * web 5.88.0 (WEB-FOCUS-RET-01, WCAG 2.4.3): devolve o foco a quem abriu a janela. Se esse elemento
+ * já não existe (a linha foi excluída, o menu fechou), o foco vai para o conteúdo principal em vez
+ * de cair no corpo da página, que joga quem usa teclado ou leitor de tela de volta ao topo.
+ * Exportado para teste.
+ */
+export function restoreFocusAfterDialog(opener: Element | null, doc: Document = document): 'opener' | 'main' | 'none' {
+  const el = opener as HTMLElement | null;
+  if (el && el.isConnected && el !== doc.body && typeof el.focus === 'function') {
+    el.focus();
+    if (doc.activeElement === el) return 'opener';
+  }
+  const main = doc.querySelector<HTMLElement>('main[tabindex], main');
+  if (main) {
+    if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+    main.focus({ preventScroll: true });
+    if (doc.activeElement === main) return 'main';
+  }
+  return 'none';
+}
+
 /** Abre como modal nativo; navegador antigo sem showModal() recebe só o atributo `open`. Exportado para teste. */
 export function openNativeModal(dlg: Pick<HTMLDialogElement, 'open' | 'setAttribute'> & { showModal?: () => void }): 'modal' | 'fallback' | 'already' {
   if (dlg.open) return 'already';
@@ -88,7 +109,12 @@ export function Dialog({ open, onClose, title, eyebrow, description, children, f
   // Abre como modal ANTES da pintura (sem piscar) e guarda quem tinha o foco.
   useLayoutEffect(() => {
     if (!open || !dialogRef.current) return;
-    opener.current = document.activeElement;
+    // web 5.88.0 (WEB-FOCUS-RET-01): só vale como "quem abriu" um elemento de FORA da janela. Quando
+    // este efeito roda duas vezes (modo estrito do React no desenvolvimento e nos testes de ponta a
+    // ponta), na segunda o foco já está num campo da própria janela: guardá-lo fazia o foco cair no
+    // corpo da página ao fechar.
+    const active = document.activeElement;
+    if (!active || !dialogRef.current.contains(active)) opener.current = active;
     openNativeModal(dialogRef.current);
   }, [open]);
 
@@ -133,7 +159,7 @@ export function Dialog({ open, onClose, title, eyebrow, description, children, f
       dlg.removeEventListener('cancel', onCancel);
       dlg.removeEventListener('close', onNativeClose);
       document.body.style.overflow = prevOverflow;
-      (opener.current as HTMLElement | null)?.focus?.();
+      restoreFocusAfterDialog(opener.current);
     };
   }, [open]);
 

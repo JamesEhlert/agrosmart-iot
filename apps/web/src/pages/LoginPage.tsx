@@ -172,7 +172,10 @@ export function LoginPage() {
   return (
     <div className="min-h-screen min-h-dvh flex flex-col lg:flex-row bg-canvas pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* COLUNA ESQUERDA (HERO EXECUTIVO PARA DESKTOP) */}
-      <div className="hidden lg:flex lg:w-7/12 bg-gradient-to-br from-[#0D3314] via-brand-strong to-brand text-white p-12 xl:p-16 flex-col justify-between relative overflow-hidden">
+      {/* web 5.88.0 (WEB-A11Y-05): regiões e título para leitor de tela. A apresentação é uma região
+          complementar; o formulário é o conteúdo principal e leva o título de nível 1, que aparece em
+          qualquer largura (antes o único h1 ficava nesta coluna, escondida no celular). */}
+      <aside aria-label="Apresentação do projeto" className="hidden lg:flex lg:w-7/12 bg-gradient-to-br from-[#0D3314] via-brand-strong to-brand text-white p-12 xl:p-16 flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
           <div className="inline-flex items-center gap-3 px-4 py-2 rounded-2xl bg-white/10 border border-white/20 backdrop-blur-sm">
             <Sprout className="w-6 h-6 text-[#00E676]" />
@@ -181,9 +184,9 @@ export function LoginPage() {
             </span>
           </div>
 
-          <h1 className="text-4xl xl:text-5xl font-extrabold tracking-tight leading-tight mt-8">
+          <h2 className="text-4xl xl:text-5xl font-extrabold tracking-tight leading-tight mt-8">
             Irrigação automática, controlada de qualquer lugar.
-          </h1>
+          </h2>
           <p className="text-base text-emerald-100/90 mt-4 max-w-xl leading-relaxed">
             Uma estação de verdade, com ESP32, ligada à AWS e ao Firebase. Pelo site você vê os sensores,
             rega na hora e agenda as regas; a previsão de chuva evita regar à toa.
@@ -244,22 +247,22 @@ export function LoginPage() {
           <span>Projeto de James Rafael Ehlert Reinard</span>
           <span className="font-mono font-bold text-white">Web {APP_VERSION_LABEL}</span>
         </div>
-      </div>
+      </aside>
 
       {/* COLUNA DIREITA (FORMULÁRIO DE AUTENTICAÇÃO) */}
-      <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
+      <main className="flex-1 flex items-center justify-center p-6 sm:p-10">
         <div className="max-w-md w-full">
           <div className="text-center lg:text-left mb-6">
             <div className="lg:hidden inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-brand to-brand-strong text-white mb-3 shadow-md">
               <Sprout className="w-9 h-9" />
             </div>
-            <h2 className="text-2xl font-extrabold text-ink">
+            <h1 className="text-2xl font-extrabold text-ink">
               {mode === 'operator'
                 ? 'Entrar'
                 : mode === 'demo_token'
                   ? 'Entrar como convidado'
                   : 'Como seria o cadastro de um cliente'}
-            </h2>
+            </h1>
             <p className="text-xs font-medium text-ink-muted mt-1">
               {mode === 'demo_token'
                 ? 'Sem conta e sem senha: use o código do passe que você recebeu.'
@@ -391,7 +394,7 @@ export function LoginPage() {
                       setErrorMsg(null);
                       setInfoMsg(null);
                     }}
-                    className="text-xs font-bold text-info hover:underline"
+                    className="text-xs font-bold text-info hover:underline py-1 -my-1"
                   >
                     Recebeu um passe de convidado? Entrar com o código
                   </button>
@@ -427,7 +430,7 @@ export function LoginPage() {
                       ))}
                     </div>
                     <button type="button" onClick={() => { setFarewell(null); inviteInputRef.current?.focus(); }}
-                      className="text-xs font-bold text-info hover:underline">
+                      className="text-xs font-bold text-info hover:underline py-1 -my-1">
                       Tenho outro código
                     </button>
                   </div>
@@ -612,7 +615,7 @@ export function LoginPage() {
                 type="button"
                 data-testid="login-back"
                 onClick={() => { setMode('operator'); setErrorMsg(null); setInfoMsg(null); }}
-                className="font-bold text-brand hover:text-brand-strong"
+                className="font-bold text-brand hover:text-brand-strong py-1.5 -my-1.5"
               >
                 Voltar para entrar
               </button>
@@ -623,7 +626,7 @@ export function LoginPage() {
                   type="button"
                   data-testid="login-signup-sim"
                   onClick={() => { setMode('signup_sim'); setSimCompleted(false); setErrorMsg(null); setInfoMsg(null); }}
-                  className="font-bold text-brand hover:text-brand-strong"
+                  className="font-bold text-brand hover:text-brand-strong py-1.5 -my-1.5"
                 >
                   Veja como seria o cadastro
                 </button>
@@ -631,7 +634,7 @@ export function LoginPage() {
             )}
           </p>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

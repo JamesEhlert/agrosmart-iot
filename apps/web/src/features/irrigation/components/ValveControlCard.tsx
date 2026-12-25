@@ -59,14 +59,18 @@ import {
   ValveButtonIcon,
   ValveButtonTone,
   ValveStatusTone,
+  ValveButtonMemory,
   resolveValveButtonView,
-  nextStopToStartGuardUntil,
+  initialValveButtonMemory,
+  nextValveButtonMemory,
   isStartGuardedAfterStop,
+  isTapPartOfBurst,
   resolveValveStatusLine,
 } from './valveControlView';
 import { InfoTip } from '../../../shared/ui/InfoTip';
 import { useConfirm } from '../../../shared/ui/Feedback.providers';
 import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
+import { formatClockWithDeviceTimezone } from '../../../shared/lib/formatters';
 import { isOtaEffectivelyActive } from '../../firmware-update/model/otaLiveness';
 import type { TelemetryModel } from '../../telemetry/model/telemetry.types';
 import { manualStartAdvice } from '../model/manualStartAdvice';
@@ -148,6 +152,8 @@ export function ValveControlCard({
   const cooldownStartRef = useRef<number>(0);
   // v5.70.0: enquanto a pergunta "Regar mesmo assim?" está aberta, outro clique não abre uma segunda
   const askingRef = useRef(false);
+  // web 5.88.0 (WEB-TAP-BURST-01): quando foi o último toque que o botão ignorou (inativo ou em sequência)
+  const lastIgnoredTapMsRef = useRef<number | null>(null);
 
   const defaultSeconds = resolveManualValveSeconds(undefined, device.settings.manualDurationS, isDemoUser);
   useEffect(() => {
@@ -209,24 +215,21 @@ export function ValveControlCard({
   // web 5.87.0 (WEB-TOGGLE-FLIP-01): "Parar" virou "Iniciar" sem clique (a rega acabou sozinha): por
   // 2 s o botão não aceita toque, para o toque de PARAR não iniciar outra rega. Calculado na própria
   // renderização (a troca e a trava nascem juntas, sem um quadro de intervalo); trocar de estação
-  // zera a memória da ação anterior.
-  const flipGuardRef = useRef<{ deviceId: string; action: typeof baseView.action; untilMs: number }>({
+  // zera a memória. web 5.88.0 (WEB-TAP-BURST-01): a memória atravessa a espera do nosso próprio
+  // comando, então o "Iniciar" depois de uma parada pedida na tela também espera os 2 s.
+  const flipNowMs = Date.now();
+  const buttonMemoryRef = useRef<{ deviceId: string; memory: ValveButtonMemory }>({
     deviceId: device.id,
-    action: baseView.action,
-    untilMs: 0,
+    memory: initialValveButtonMemory(baseView.action, flipNowMs),
   });
   const [, bumpFlipGuard] = useState(0);
-  const flipNowMs = Date.now();
-  if (flipGuardRef.current.deviceId !== device.id) {
-    flipGuardRef.current = { deviceId: device.id, action: baseView.action, untilMs: 0 };
+  if (buttonMemoryRef.current.deviceId !== device.id) {
+    buttonMemoryRef.current = { deviceId: device.id, memory: initialValveButtonMemory(baseView.action, flipNowMs) };
+    lastIgnoredTapMsRef.current = null;
   } else {
-    flipGuardRef.current = {
-      deviceId: device.id,
-      action: baseView.action,
-      untilMs: nextStopToStartGuardUntil(flipGuardRef.current.action, baseView.action, flipNowMs, flipGuardRef.current.untilMs),
-    };
+    buttonMemoryRef.current.memory = nextValveButtonMemory(buttonMemoryRef.current.memory, baseView.action, flipNowMs);
   }
-  const flipGuardUntilMs = flipGuardRef.current.untilMs;
+  const flipGuardUntilMs = buttonMemoryRef.current.memory.startGuardUntilMs;
   const startGuarded = isStartGuardedAfterStop(baseView.action, flipNowMs, flipGuardUntilMs);
   useEffect(() => {
     if (!startGuarded) return;
@@ -245,6 +248,8 @@ export function ValveControlCard({
     isValveOpen,
     valveEndsAtMs: device.state.valveEndsAt ? device.state.valveEndsAt.getTime() : null,
     isLockedBySchedule,
+    // web 5.88.0 (WEB-TZ-MIX-01): horário no fuso da estação, como o resto da tela
+    formatTime: (ms) => formatClockWithDeviceTimezone(ms, device.settings.timezoneOffset),
   });
 
   // O estado mais recente do botão, para conferir de novo depois que a pessoa responde à pergunta
@@ -254,8 +259,24 @@ export function ValveControlCard({
   const deviceIdRef = useRef(device.id);
   deviceIdRef.current = device.id;
 
+  // Toque que não valeu: fica anotado (para a regra da sequência rápida) e vai para o registro de
+  // diagnóstico, que antes não via os toques dados com o botão inativo.
+  const noteIgnoredTap = (reason: 'disabled' | 'burst' | 'key_repeat') => {
+    lastIgnoredTapMsRef.current = Date.now();
+    logWebDiagnostic('INFO', 'ui.valve.tap_ignored', {
+      device_id: device.id,
+      reason,
+      button_action: view.action,
+      button_tone: view.tone,
+    });
+  };
+
   const handleMainClick = async () => {
     if (view.disabled || view.action === 'none' || askingRef.current) return;
+    if (isTapPartOfBurst(view.action, Date.now(), lastIgnoredTapMsRef.current, buttonMemoryRef.current.memory.actionSinceMs)) {
+      noteIgnoredTap('burst');
+      return;
+    }
     // PARAR nunca pergunta: fechar a válvula é sempre imediato.
     if (view.action === 'stop') {
       clickRef.current = { action: 'parar' };
@@ -383,11 +404,19 @@ export function ValveControlCard({
           </p>
         </div>
         {/* Botão principal: a cor e o rótulo SÃO o estado. Altura fixa. */}
+        <div className="relative">
         <button
           type="button"
           disabled={view.disabled}
           aria-busy={view.tone === 'busy'}
           onClick={handleMainClick}
+          onKeyDown={(e) => {
+            // Enter segurado repete o clique: um comando de válvula nunca nasce de tecla presa.
+            if (e.repeat && e.key === 'Enter') {
+              e.preventDefault();
+              noteIgnoredTap('key_repeat');
+            }
+          }}
           className={`w-full h-14 px-5 rounded-xl text-[15px] font-semibold text-white shadow-sm flex items-center justify-center gap-2.5 transition-colors duration-300 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1976D2] ${
             BUTTON_TONE_CLASS[view.tone]
           } ${view.dimmed ? 'opacity-60' : ''}`}
@@ -401,6 +430,16 @@ export function ValveControlCard({
             </>
           )}
         </button>
+        {/* web 5.88.0 (WEB-TAP-BURST-01): botão inativo não avisa do toque; esta camada avisa. */}
+        {view.disabled && (
+          <span
+            aria-hidden
+            data-testid="valve-tap-catcher"
+            className="absolute inset-0 rounded-xl cursor-not-allowed"
+            onPointerDown={() => noteIgnoredTap('disabled')}
+          />
+        )}
+        </div>
 
         {/* Linha única de status: altura fixa, sem caixas coloridas que aparecem e somem. */}
         <p

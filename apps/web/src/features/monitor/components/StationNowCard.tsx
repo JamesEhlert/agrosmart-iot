@@ -207,7 +207,7 @@ export function StationNowCard({
       </div>
       <button ref={toggleRef} type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} aria-controls="station-now-details"
         data-testid="station-now-toggle"
-        className="mt-1.5 inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-xs font-bold text-ink-soft hover:text-ink underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+        className="mt-1 -mb-0.5 inline-flex min-h-6 items-center gap-0.5 rounded-lg px-1 py-0.5 text-xs font-bold text-ink-soft hover:text-ink underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand">
         {expanded ? 'Ocultar detalhes' : 'Ver detalhes'}
         <ChevronDown className={`w-4 h-4 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>

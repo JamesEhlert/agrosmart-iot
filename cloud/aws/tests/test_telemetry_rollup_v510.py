@@ -93,7 +93,7 @@ class TestPlausibilidade(base._Base):
                          (self.mod.SOIL_RAW_MIN_VALID, self.mod.SOIL_RAW_MAX_VALID))
 
     def test_versoes(self):
-        self.assertEqual(self.mod.VERSAO, "v5.1.0")
+        self.assertEqual(self.mod.VERSAO, "v5.1.1")
         self.assertEqual(self.mod.ROLLUP_SCHEMA, 1)  # formato igual: a GetTelemetry 5.31.0 lê o resumo novo
 
 

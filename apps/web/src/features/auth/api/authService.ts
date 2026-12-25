@@ -40,7 +40,8 @@ import {
   firestoreDb,
   googleAuthProvider,
 } from '../../../shared/config/firebase';
-import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
+import { clearWebDiagnostics, logWebDiagnostic } from '../../../shared/lib/diagnostics';
+import { VALVE_LATE_ACK_PREFIX, purgeSessionKeys } from '../../../shared/lib/sessionScopedStorage';
 
 const DEMO_PASS_REGEX = /^AGRO-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/;
 
@@ -287,6 +288,11 @@ export async function logoutUser(): Promise<void> {
   } catch {
     // Ignora
   }
+  // web 5.88.0 (WEB-SESSION-CLEAN-01): quem sai pelo botão não deixa na aba o registro de
+  // diagnóstico nem as escutas guardadas. A marca "sem confirmação" da válvula fica para a mesma
+  // conta (cautela de segurança) e é apagada se OUTRA conta entrar (`adoptSessionOwner`).
+  purgeSessionKeys([VALVE_LATE_ACK_PREFIX]);
+  clearWebDiagnostics('Registro zerado: a sessão foi encerrada nesta aba');
   await signOut(firebaseAuth);
 }
 

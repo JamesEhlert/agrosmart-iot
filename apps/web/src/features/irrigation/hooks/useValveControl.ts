@@ -36,6 +36,7 @@ import {
   TooManyRequestsException,
 } from '../../../shared/api/httpClient';
 import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
+import { formatClockWithDeviceTimezone } from '../../../shared/lib/formatters';
 import { fetchLatestValveReading } from '../../telemetry/api/telemetryApi';
 import { useAuth } from '../../auth/hooks/useAuth';
 import { DeviceModel } from '../../devices/model/device.types';
@@ -117,7 +118,7 @@ export interface LateAckContext {
 const ON_TIME_SLACK_MS = 5_000;
 
 function defaultLateTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return formatClockWithDeviceTimezone(ms);
 }
 
 /**
@@ -242,6 +243,18 @@ export function resolveTooManyRequestsMessage(
  * (400, 403, 409 e 429 antes do aceite) de incerteza física (timeout, rede, 5xx
  * ou falha após o backend aceitar o comando).
  */
+/**
+ * web 5.88.0 (WEB-HTTP-LOST-01): o pedido pode ter chegado ao servidor sem a resposta voltar?
+ * Sim para tempo esgotado (408 do nosso cliente), erro do servidor (5xx) e falha de rede (erro que
+ * não é resposta HTTP). Não para recusas definitivas (400, 401, 403, 409, 429): aí o servidor
+ * respondeu que NÃO aceitou.
+ */
+export function isRequestWithoutAnswer(err: unknown): boolean {
+  if ((err as Error)?.name === 'AbortError') return false;
+  if (err instanceof ApiException) return err.statusCode === 408 || err.statusCode >= 500;
+  return true;
+}
+
 /** v5.36.0 (WEB-08/10): nível do registro de diagnóstico conforme a classificação. */
 export function valveExceptionLogLevel(outcome: ValveCommandErrorOutcome): 'WARN' | 'ERROR' {
   return outcome.feedback.type === 'error' ? 'ERROR' : 'WARN';
@@ -354,6 +367,9 @@ export function useValveControl(
   lateOwnerRef.current = lateOwner;
   const [phase, setPhase] = useState<ValvePhase>('idle');
   const [cooldownSec, setCooldownSec] = useState<number>(0);
+  // web 5.88.0 (WEB-TZ-MIX-01): fuso da estação para os horários das frases de confirmação
+  const tzOffsetRef = useRef(device.settings.timezoneOffset);
+  tzOffsetRef.current = device.settings.timezoneOffset;
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'warning' | 'error';
     message: string;
@@ -415,7 +431,8 @@ export function useValveControl(
         if (ctrl.signal.aborted || lateAbortRef.current !== ctrl || isBusyRef.current) return;
         lateAbortRef.current = null;
         clearPendingLateAck(targetDeviceId);
-        const out = resolveLateAck(ack, action, Date.now(), defaultLateTime, ctx);
+        // web 5.88.0 (WEB-TZ-MIX-01): horário no fuso da estação, como o resto da tela
+        const out = resolveLateAck(ack, action, Date.now(), (ms) => formatClockWithDeviceTimezone(ms, tzOffsetRef.current), ctx);
         logWebDiagnostic('INFO', 'ui.valve.late_ack_applied', {
           device_id: targetDeviceId,
           command_id: commandId,
@@ -872,6 +889,24 @@ export function useValveControl(
       // continua escutando; a confirmação real pode chegar quando a estação reconectar.
       if ((err as Error)?.message === 'TIMEOUT_ACK' && httpAccepted && serverCommandId && outcome.shouldMarkUncertain) {
         startLateAckWatch(targetDeviceId, serverCommandId, intendedAction);
+      }
+      // web 5.88.0 (WEB-HTTP-LOST-01): o pedido saiu e ficou SEM RESPOSTA (tempo esgotado, rede ou
+      // erro do servidor). Se ele chegou, a estação executa e a tela ficava em dúvida para sempre.
+      // O `command_id` nasce no navegador, então dá para escutar o mesmo comando (nunca reenvia).
+      // Convidado fica de fora: o servidor troca o id dele por um `demo-…` que a tela não conhece.
+      if (
+        !httpAccepted &&
+        sendStartedAtMs !== null &&
+        outcome.shouldMarkUncertain &&
+        !isDemoUser &&
+        isRequestWithoutAnswer(err)
+      ) {
+        logWebDiagnostic('INFO', 'ui.valve.lost_request_watch_started', {
+          device_id: targetDeviceId,
+          command_id: stableCmdId,
+          intended_action: intendedAction,
+        });
+        startLateAckWatch(targetDeviceId, stableCmdId, intendedAction, undefined, { sentAtMs: sendStartedAtMs });
       }
     } finally {
       const ownsDevice = deviceOperationTokens.get(targetDeviceId) === operationToken;

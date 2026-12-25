@@ -1,7 +1,7 @@
 {
   "name": "agrosmart-web-v5",
   "private": true,
-  "version": "5.87.0",
+  "version": "5.88.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,8 @@
     "theme:dark": "node scripts/dark-theme.mjs",
     "budget": "node scripts/check-budget.mjs",
     "test:e2e": "playwright test",
-    "prints": "playwright test -c e2e/prints/prints.config.ts"
+    "prints": "playwright test -c e2e/prints/prints.config.ts",
+    "deps:check": "node scripts/conferir-dependencias.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.66.0",

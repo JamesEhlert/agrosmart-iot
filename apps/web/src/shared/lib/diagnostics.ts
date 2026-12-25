@@ -160,6 +160,36 @@ function persistSession(): void {
   if (session) storageSet(SESSION_KEY, JSON.stringify(session));
 }
 
+/**
+ * web 5.88.0 (WEB-DIAG-COST-01, auditoria do front de 21/12): antes, CADA evento regravava o
+ * registro inteiro na `sessionStorage` (23,5 ms com 4.000 registros, medido). Agora a gravação é em
+ * lote: no máximo uma a cada PERSIST_DELAY_MS, e na hora em que a aba é escondida ou fechada. Só os
+ * últimos PERSIST_MAX_RECORDS vão para o armazenamento (é o que volta depois de recarregar a
+ * página); a memória da aba continua guardando MAX_BUFFER_RECORDS para a exportação.
+ */
+export const PERSIST_DELAY_MS = 2_000;
+export const PERSIST_MAX_RECORDS = 500;
+let persistTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+
+/** Grava agora o que estiver pendente (também chamada ao esconder a aba e antes de exportar). */
+export function flushWebDiagnostics(): void {
+  if (persistTimer !== null) {
+    globalThis.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  persistSession();
+  const tail = memoryBuffer.length > PERSIST_MAX_RECORDS ? memoryBuffer.slice(-PERSIST_MAX_RECORDS) : memoryBuffer;
+  storageSet(STORAGE_KEY, tail.map((r) => JSON.stringify(r)).join('\n'));
+}
+
+function persistSoon(): void {
+  if (persistTimer !== null) return;
+  persistTimer = globalThis.setTimeout(() => {
+    persistTimer = null;
+    flushWebDiagnostics();
+  }, PERSIST_DELAY_MS);
+}
+
 function ensureInitialized(): void {
   if (initialized) return;
   initialized = true;
@@ -336,11 +366,15 @@ export function logWebDiagnostic(
     memoryBuffer.shift();
   }
 
-  persistSession();
-  storageSet(STORAGE_KEY, memoryBuffer.map((r) => JSON.stringify(r)).join('\n'));
+  // Erro grava na hora: é o registro que mais importa se a página cair em seguida.
+  if (level === 'ERROR') flushWebDiagnostics();
+  else persistSoon();
 
-  // eslint-disable-next-line no-console
-  console.log(`[AGRO-DIAG][${nowIsoUtc}][${level}] ${eventName}`, sanitizedFields);
+  // web 5.88.0 (WEB-DIAG-COST-01): o espelho no console fica só no ambiente de desenvolvimento.
+  if (import.meta.env.DEV) {
+    // eslint-disable-next-line no-console
+    console.log(`[AGRO-DIAG][${nowIsoUtc}][${level}] ${eventName}`, sanitizedFields);
+  }
   notifyListeners();
 }
 
@@ -368,17 +402,18 @@ export function subscribeWebDiagnostics(listener: (summary: DiagnosticsSummary) 
 }
 
 /** "Novo teste": apaga os registros e inicia uma sessao nova (o rotulo e mantido). */
-export function clearWebDiagnostics(): void {
+export function clearWebDiagnostics(note = 'Registro zerado pelo operador (novo teste)'): void {
   ensureInitialized();
   const previous = session?.id ?? null;
   memoryBuffer = [];
   storageRemove(STORAGE_KEY);
   session = newSession();
   logWebDiagnostic('INFO', 'diagnostics.buffer_cleared', {
-    note: 'Registro zerado pelo operador (novo teste)',
+    note,
     previous_session_id: previous,
     app_version: APP_VERSION_LABEL,
   });
+  flushWebDiagnostics();
 }
 
 /** Nome unico do arquivo: agrosmart-web-log_<UTC>_<sessao>[_<rotulo>].jsonl */
@@ -550,8 +585,12 @@ export function installGlobalDiagnostics(): void {
   });
   window.addEventListener('online', () => logWebDiagnostic('INFO', 'network.online', {}));
   window.addEventListener('offline', () => logWebDiagnostic('WARN', 'network.offline', {}));
-  document.addEventListener('visibilitychange', () =>
-    logWebDiagnostic('DEBUG', 'page.visibility', { state: document.visibilityState }),
-  );
-  window.addEventListener('pagehide', () => logWebDiagnostic('INFO', 'page.hide', {}));
+  document.addEventListener('visibilitychange', () => {
+    logWebDiagnostic('DEBUG', 'page.visibility', { state: document.visibilityState });
+    if (document.visibilityState === 'hidden') flushWebDiagnostics();
+  });
+  window.addEventListener('pagehide', () => {
+    logWebDiagnostic('INFO', 'page.hide', {});
+    flushWebDiagnostics();
+  });
 }

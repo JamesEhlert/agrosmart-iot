@@ -96,7 +96,9 @@ export function FlowLanesDiagram() {
         <span className="sm:hidden"> Deslize o diagrama para o lado para ver o caminho inteiro.</span>
       </InteractiveHint>
       <div className="overflow-x-auto scroll-x-contained rounded-xl border border-line bg-subtle">
-        <svg viewBox={`0 0 ${W} ${height}`} className="min-w-[720px] w-full h-auto" role="img" aria-labelledby="flow-title flow-desc">
+        {/* web 5.88.0 (WEB-A11Y-03): era role="img", que esconde do leitor de tela os botões de dentro
+            (as caixas clicáveis). Como grupo, o título e a descrição continuam valendo e as caixas aparecem. */}
+        <svg viewBox={`0 0 ${W} ${height}`} className="min-w-[720px] w-full h-auto" role="group" aria-labelledby="flow-title flow-desc">
           <title id="flow-title">Fluxos de dados do AgroSmart</title>
           <desc id="flow-desc">
             Quatro fluxos: telemetria da estação até o site; comando do site até a estação; confirmação da estação até o site; agenda

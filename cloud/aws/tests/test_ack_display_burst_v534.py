@@ -213,6 +213,8 @@ class FingerprintTests(unittest.TestCase):
 class HandlerTests(unittest.TestCase):
     def setUp(self):
         self.db = _Db()
+        # ack 5.38.0 (DEV-GHOST-01): a confirmação só é gravada para estação cadastrada.
+        self.db.docs[f"devices/{DEV}"] = {"owner_uid": "owner-uid-1"}
         self.receipts = []
         self._orig = (AK._get_firestore, AK._receipt)
         AK._get_firestore = lambda: self.db

@@ -45,7 +45,9 @@ import {
 import { DeviceModel } from '../../features/devices/model/device.types';
 import { subscribeToDeviceDocument } from '../../features/devices/api/deviceRepository';
 import { createOtaDiagnosticsTracker } from '../../features/firmware-update/model/otaDiagnostics';
-import { logWebDiagnostic } from '../../shared/lib/diagnostics';
+import { clearWebDiagnostics, logWebDiagnostic } from '../../shared/lib/diagnostics';
+import { adoptSessionOwner } from '../../shared/lib/sessionScopedStorage';
+import { forgetValveCommandStatusOfPreviousOwner } from '../../features/irrigation/model/valveCommandStatus';
 import { userFacingError } from '../../shared/lib/userFacingError';
 
 export const queryClient = new QueryClient({
@@ -133,6 +135,18 @@ function resolveIsDemoUser(
   return roleClean === 'recruiter' || roleClean === 'demo' || roleClean === 'tester';
 }
 
+/**
+ * web 5.88.0 (WEB-SESSION-CLEAN-01): chamada no instante em que a sessão é aceita, antes de
+ * qualquer tela montar. Se quem entrou não é quem estava na aba, as marcas da válvula e o registro
+ * de diagnóstico da conta anterior são apagados.
+ */
+function forgetPreviousOwnerIfChanged(uid: string, demoSessionId: string | null): void {
+  if (adoptSessionOwner(uid, demoSessionId) !== 'changed') return;
+  forgetValveCommandStatusOfPreviousOwner();
+  clearWebDiagnostics('Registro zerado: outra conta entrou nesta aba');
+  logWebDiagnostic('INFO', 'auth.session_owner_changed', { cleared: 'valve_marks+diagnostics' });
+}
+
 function isFirestorePermissionDeniedError(err: unknown): boolean {
   const code = String((err as { code?: string })?.code ?? '').toLowerCase();
   if (code === 'permission-denied' || code === 'firestore/permission-denied') {
@@ -207,6 +221,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           setHasDemoClaim(true);
           setJwtDemoSid(sid);
           setJwtDemoDeviceId(claimedDevId);
+          forgetPreviousOwnerIfChanged(currentUser.uid, sid);
           setUser(currentUser);
           return;
         }
@@ -227,6 +242,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           setHasDemoClaim(false);
           setJwtDemoSid(null);
           setJwtDemoDeviceId(null);
+          forgetPreviousOwnerIfChanged(currentUser.uid, null);
           setUser(currentUser);
           return;
         }

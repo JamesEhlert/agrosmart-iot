@@ -18,6 +18,7 @@
  * =====================================================================================
  */
 import { formatManualDuration } from '../model/manualDuration';
+import { formatClockWithDeviceTimezone } from '../../../shared/lib/formatters';
 
 export type ValveButtonTone = 'start' | 'stop' | 'busy' | 'warning' | 'locked' | 'cooldown';
 export type ValveButtonIcon = 'droplets' | 'stop' | 'spinner' | 'alert' | 'lock' | 'timer';
@@ -55,24 +56,76 @@ export interface ValveButtonInput {
  * web 5.87.0 (WEB-TOGGLE-FLIP-01, auditoria do front de 21/12): o mesmo botão é "Parar" e "Iniciar".
  * Quando a rega termina sozinha (fim do tempo, agenda, botão da caixa), a ação troca sem aviso: um
  * toque dado para parar nesse instante iniciava outra rega. Por este tempo depois da troca o botão
- * "Iniciar" não aceita toque. Não vale para a troca que passa pela espera do nosso próprio comando
- * (aí a ação intermediária é 'none' e a pausa pós-confirmação já protege).
+ * "Iniciar" não aceita toque. Desde a web 5.88.0 vale também depois da parada pedida na tela (ver
+ * `nextValveButtonMemory`): a pausa de 1 s pós-confirmação não protegia de toques em sequência.
  */
 export const STOP_TO_START_GUARD_MS = 2_000;
-
-/** Até quando o "Iniciar" fica travado, dada a ação anterior e a atual do botão. */
-export function nextStopToStartGuardUntil(
-  previousAction: ValveButtonView['action'],
-  action: ValveButtonView['action'],
-  nowMs: number,
-  currentUntilMs: number,
-): number {
-  return previousAction === 'stop' && action === 'start' ? nowMs + STOP_TO_START_GUARD_MS : currentUntilMs;
-}
 
 /** O toque em "Iniciar" deve ser ignorado agora? "Parar" nunca é travado por esta regra. */
 export function isStartGuardedAfterStop(action: ValveButtonView['action'], nowMs: number, untilMs: number): boolean {
   return action === 'start' && nowMs < untilMs;
+}
+
+/**
+ * web 5.88.0 (WEB-TAP-BURST-01, teste TB-63 de 24/12): memória do botão entre uma renderização e a
+ * outra. No registro do teste, toques em sequência rápida entraram 0,17 s e 0,05 s depois de o botão
+ * destravar, já com a ação trocada (LIGAR, DESLIGAR, LIGAR de novo com a duração padrão). A pausa de
+ * 1 s depois da confirmação não basta para quem continua tocando, e a trava de 2 s acima só via a
+ * troca direta "Parar" -> "Iniciar": a parada manual passa por "Aguardando confirmação" (ação
+ * 'none') e escapava. Aqui a última ação REAL do botão fica guardada através do 'none'.
+ */
+export interface ValveButtonMemory {
+  action: ValveButtonView['action'];
+  /** Última ação que o botão ofereceu de verdade ('none' não apaga). */
+  lastRealAction: 'start' | 'stop' | null;
+  /** Desde quando o botão oferece a ação atual (ms). */
+  actionSinceMs: number;
+  /** Até quando o "Iniciar" fica travado (ms). */
+  startGuardUntilMs: number;
+}
+
+export function initialValveButtonMemory(action: ValveButtonView['action'], nowMs: number): ValveButtonMemory {
+  return { action, lastRealAction: action === 'none' ? null : action, actionSinceMs: nowMs, startGuardUntilMs: 0 };
+}
+
+export function nextValveButtonMemory(
+  prev: ValveButtonMemory,
+  action: ValveButtonView['action'],
+  nowMs: number,
+): ValveButtonMemory {
+  if (action === prev.action) return prev;
+  return {
+    action,
+    lastRealAction: action === 'none' ? prev.lastRealAction : action,
+    actionSinceMs: nowMs,
+    startGuardUntilMs:
+      action === 'start' && prev.lastRealAction === 'stop' ? nowMs + STOP_TO_START_GUARD_MS : prev.startGuardUntilMs,
+  };
+}
+
+/** Um toque até este tempo depois de um toque ignorado continua a mesma sequência rápida. */
+export const TAP_BURST_QUIET_MS = 700;
+/**
+ * Segurança física: a sequência rápida nunca segura o "Parar" por mais que isto, contado de quando
+ * o botão passou a oferecer a parada. Quem bate no botão para fechar a água é atendido.
+ */
+export const STOP_BURST_MAX_MS = 2_000;
+
+/**
+ * O toque faz parte de uma sequência rápida e deve ser ignorado? Vale quando o toque anterior foi
+ * ignorado (botão inativo) há menos de TAP_BURST_QUIET_MS: a pessoa precisa parar de tocar por um
+ * instante para o próximo toque valer. "Iniciar" não tem teto (abrir a válvula é o lado perigoso);
+ * "Parar" tem o teto de STOP_BURST_MAX_MS.
+ */
+export function isTapPartOfBurst(
+  action: 'start' | 'stop',
+  nowMs: number,
+  lastIgnoredTapMs: number | null,
+  actionSinceMs: number,
+): boolean {
+  if (lastIgnoredTapMs === null || nowMs - lastIgnoredTapMs >= TAP_BURST_QUIET_MS) return false;
+  if (action === 'stop') return nowMs - actionSinceMs < STOP_BURST_MAX_MS;
+  return true;
 }
 
 /** Pausas até este valor são silenciosas (não mostram contagem no botão). */
@@ -159,8 +212,9 @@ export interface ValveStatusInput {
   formatTime?: (ms: number) => string;
 }
 
+// web 5.88.0 (WEB-TZ-MIX-01): sem `formatTime`, vale o fuso padrão das estações (UTC-3), não o do navegador.
 function defaultFormatTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return formatClockWithDeviceTimezone(ms);
 }
 
 export function resolveValveStatusLine(i: ValveStatusInput): ValveStatusLine {

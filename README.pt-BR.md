@@ -89,7 +89,7 @@ celular, estão na [galeria de telas](docs/telas.md).
 - **Controle de acesso no servidor** em todas as rotas, limites por usuário e por estação, 67 testes das regras do Firestore no emulador, passe de convidado com validade e revogação.
 - **Saúde dos sensores:** detecta umidade parada enquanto a temperatura varia e os dois termômetros independentes (AHT20 e BMP280) discordando.
 - **Dados em série temporal:** a leitura bruta nunca é apagada; uma função acionada pelo *stream* do banco mantém resumos de 15 minutos (quantidade, média, mínima e máxima) que podem ser recalculados quantas vezes for preciso. O gráfico de 1 ano lê cerca de 365 itens em vez de cerca de 1 milhão e ainda mostra os picos reais ([ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)).
-- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 838 testes automáticos (site 5.87.0) e testes de ponta a ponta num navegador de verdade.
+- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 881 testes automáticos (site 5.88.0) e testes de ponta a ponta num navegador de verdade.
 
 ## Rodar na sua máquina
 Todos os comandos rodam a partir da raiz do repositório. Não precisa de conta na nuvem, de placa nem de segredo.

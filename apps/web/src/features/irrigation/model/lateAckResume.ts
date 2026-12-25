@@ -18,6 +18,7 @@
  * Regras: retomar só ESCUTA (nunca reenvia o pedido); registro de outro dono, de outra estação,
  * vencido ou malformado é apagado ao ser lido. Fica na `sessionStorage` (some ao fechar a aba).
  */
+import { VALVE_LATE_ACK_PREFIX } from '../../../shared/lib/sessionScopedStorage';
 import type { ValveCommandAction } from './valveCommandStatus';
 
 export interface PendingLateAck {
@@ -36,7 +37,7 @@ export interface PendingLateAck {
   sentAtMs?: number;
 }
 
-const storageKey = (deviceId: string) => `agro:valve-late-ack:${deviceId}`;
+const storageKey = (deviceId: string) => `${VALVE_LATE_ACK_PREFIX}${deviceId}`;
 
 /** Dono da escuta: o mesmo navegador pode trocar de conta ou de passe de convidado. */
 export function lateAckOwner(uid: string | null | undefined, demoSessionId: string | null | undefined): string | null {
