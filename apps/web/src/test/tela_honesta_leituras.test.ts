@@ -127,11 +127,15 @@ describe('WEB-NULL-ZERO-01 valor ausente nunca vira zero', () => {
     expect(parseTelemetryItem(leitura({ rain_raw: 4000, rain_detected: true })).rainDetected).toBe(true);
   });
 
-  it('WEB-587-18 valor presente fora do mostrador continua limitado à faixa (comportamento antigo mantido)', () => {
+  it('WEB-587-18 sobra de arredondamento é limitada à faixa; valor impossível fica sem leitura (web 5.90.0)', () => {
     expect(parseTelemetryItem(leitura({ air_humidity: 140 })).airHumidity).toBe(100);
-    expect(parseTelemetryItem(leitura({ light_level: -3 })).lightLevel).toBe(0);
-    expect(parseTelemetryItem(leitura({ uv_index: -1 })).uvIndex).toBe(0);
+    // web 5.90.0 (WEB-SENSOR-RANGE-01): a folga é de arredondamento; além dela o número é lixo, não medida
+    expect(parseTelemetryItem(leitura({ light_level: -0.4 })).lightLevel).toBe(0);
+    expect(parseTelemetryItem(leitura({ light_level: 100.6 })).lightLevel).toBe(100);
+    expect(parseTelemetryItem(leitura({ uv_index: -0.3 })).uvIndex).toBe(0);
     expect(parseTelemetryItem(leitura({ uv_index: 12.5 })).uvIndex).toBe(12.5);
+    expect(parseTelemetryItem(leitura({ light_level: -3 })).lightLevel).toBeNull();
+    expect(parseTelemetryItem(leitura({ uv_index: -1 })).uvIndex).toBeNull();
   });
 
   it('WEB-587-19 textos e CSV: "Sem leitura" na tela, célula vazia no arquivo', () => {

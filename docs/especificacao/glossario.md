@@ -31,4 +31,4 @@ Termos do projeto, em ordem alfabética, com o exemplo do AgroSmart.
 | **`telemetry_seq`** | Contador das leituras, sem buracos. Permite provar que nenhuma leitura se perdeu ou repetiu. |
 | **Titular** | Dono da estação, com acesso completo, que entra pelo login Google. |
 | **TTL** | *Time to live*: o banco apaga o item sozinho depois de um prazo. |
-| **WAL / fila no cartão** | Registro em que a leitura é gravada no cartão **antes** de ser enviada; só sai da fila quando a nuvem confirma. |
+| **WAL / fila no cartão** | Registro em que a leitura é gravada no cartão **antes** de ser enviada; só sai da fila depois de 75 s seguidos de conexão estável após o envio (não há recibo por leitura). |

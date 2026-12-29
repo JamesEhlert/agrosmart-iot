@@ -10,13 +10,14 @@ AgroSmart V5 connects one ESP32 field station to two clouds: **AWS** handles dev
 |---|---|
 | ESP32 station (FreeRTOS) | Reads air temperature and humidity (AHT20), barometric pressure (BMP280), soil moisture, light, UV and rain; drives the valve relay, keeps a write-ahead queue on microSD, stores pending ACKs in NVS, handles physical buttons and the OLED display |
 | AWS IoT Core | MQTT over mutual TLS, one X.509 certificate and policy per station, rules that route messages to DynamoDB and Lambda |
-| API Gateway + Firebase authorizer | Validates the user's Firebase JWT (RS256, JWKS) before any Lambda runs |
+| API Gateway + Firebase authorizer | Validates the user's Firebase JWT (RS256, JWKS) before a request from a person reaches a Lambda. Functions triggered by the station (IoT rules), by the scheduler and by the database stream do not pass through it: they are only reachable from those AWS services |
 | `SendCommand` | Checks device ownership and rate limits, records the command, publishes it to the station |
 | `AckToFirestore` | Applies the station's confirmation to the command and the audit history, then sends an ACK receipt back |
-| `GetTelemetry` | Returns readings (latest or downsampled ranges) after checking device ownership |
+| `GetTelemetry` | Returns readings after checking device ownership: latest values from the raw table, long ranges from the 15-minute rollups (at most 400 points per chart), with a per-person rate limit |
+| `TelemetryRollup` | Triggered by the DynamoDB stream of the raw table; keeps one item per station per UTC day with 96 slots of 15 minutes (count, mean, minimum and maximum per sensor). Raw readings are never deleted ([ADR 0017](adr/0017-fifteen-minute-rollups-for-long-charts.md)) |
 | `Scheduler_Logic` | Runs weekly schedules in the cloud, skips irrigation when rain is forecast, flags commands the station never confirmed |
 | `PresenceToFirestore` | Turns MQTT connect/disconnect events into online/offline status |
-| DynamoDB | Time series of readings |
+| DynamoDB | Raw time series of readings, the derived 15-minute rollups and the rate-limit counters |
 | Firestore | Devices, commands, audit history, schedules, presence; protected by security rules tested in the emulator |
 | S3 | Signed firmware images for OTA |
 
@@ -61,12 +62,13 @@ sequenceDiagram
     alt connected
       SD->>I: publish oldest first
       I->>D: store
-      SD->>SD: mark sent
+      Note over SD,I: no per-reading receipt: the batch leaves the queue<br/>after 75 s of stable connection, otherwise it is sent again
+      SD->>SD: advance the queue
     else offline
       SD->>SD: keep queued
     end
   end
-  Note over E,D: 12.3-hour outage test: 1,528/1,528 readings delivered, 0 gaps, 0 duplicates
+  Note over E,D: 40.7-hour outage (Dec 27): all 4,862 stored readings delivered, 0 duplicates
 ```
 
 ## 3. Signed firmware update (OTA)
@@ -85,11 +87,15 @@ sequenceDiagram
   E->>E: verify hash and signature again before switching partitions
   E->>E: boot new partition, observe for 90 s
   alt healthy
-    E->>E: mark image valid
+    E->>E: mark image valid, start a 24 h probation
   else failure
     E->>E: automatic rollback to the previous partition
   end
 ```
 
+After the 90-second check the new version stays on probation for 24 hours: three crashes (panic or watchdog; a
+power cut does not count) in that window close the valve, send the station back to the previous version on its own
+and block the new one ([ADR 0014](adr/0014-ota-only-in-the-field-with-probation.md)).
+
 ## Design decisions
-See [adr/](adr/README.md) for the reasoning behind the main choices (10 records).
+See [adr/](adr/README.md) for the reasoning behind the main choices (16 records, 0001 to 0017; 0011 is reserved).

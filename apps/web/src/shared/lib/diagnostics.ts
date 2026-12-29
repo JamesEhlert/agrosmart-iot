@@ -372,7 +372,7 @@ export function logWebDiagnostic(
 
   // web 5.88.0 (WEB-DIAG-COST-01): o espelho no console fica só no ambiente de desenvolvimento.
   if (import.meta.env.DEV) {
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- único ponto do site que escreve no console (só em desenvolvimento)
     console.log(`[AGRO-DIAG][${nowIsoUtc}][${level}] ${eventName}`, sanitizedFields);
   }
   notifyListeners();

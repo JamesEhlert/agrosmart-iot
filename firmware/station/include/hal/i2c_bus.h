@@ -3,7 +3,7 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/hal/i2c_bus.h
- * REVISÃO: 2026-12-08 UTC (v5.31.0: BMP280 0x76/0x77, SENS-01; v5.29.1)
+ * REVISÃO: 2026-12-21 UTC (v5.35.3: CRC e faixa do AHT20, FW-AHT-ZERO-01; v5.31.0: BMP280 0x76/0x77, SENS-01; v5.29.1)
  * PROPÓSITO: Saúde do barramento I2C (OLED 0x3C, RTC DS3231 0x68, AHT 0x38, BMP280 0x76/0x77).
  *   - SENS-01 (v5.31.0): barômetro BMP280 da plaquinha AHT20+BMP280, com o mesmo cuidado do AHT:
  *     toda espera tem prazo, leitura que falha desiste na hora, e o sensor é vigiado e reiniciado
@@ -23,6 +23,8 @@
 #include <atomic>
 #include <stdint.h>
 
+#include "core/aht_frame.h"
+
 static constexpr uint8_t I2C_ADDR_OLED = 0x3C;
 static constexpr uint8_t I2C_ADDR_RTC  = 0x68;
 static constexpr uint8_t I2C_ADDR_AHT  = 0x38;
@@ -41,8 +43,10 @@ void i2cBusInit();
 void i2cHealthTick(const char* who);
 
 // AHT10/AHT20 com prazo (exigem o i2cMutex). Mesmos comandos da Adafruit_AHTX0 2.0.5.
+// v5.35.3 (FW-AHT-ZERO-01): a leitura confere o CRC do AHT20 e a faixa física (core/aht_frame.h);
+// `why` (opcional) diz por que falhou. Só escreve tempC/humPct quando devolve true.
 bool ahtBeginLocked();
-bool ahtReadLocked(float& tempC, float& humPct);
+bool ahtReadLocked(float& tempC, float& humPct, ahtframe::Fault* why = nullptr);
 
 // v5.31.0 (SENS-01): BMP280 com prazo (exigem o i2cMutex). begin procura em 0x76 e 0x77, confere o
 // chip (0x58; aceita BME280 0x60), lê a calibração e deixa em repouso. read faz 1 medida forçada

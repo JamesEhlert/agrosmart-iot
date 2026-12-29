@@ -374,6 +374,9 @@ export function ScheduleList({ device }: ScheduleListProps) {
             </div>
           </div>
 
+          {/* O clique no rótulo só serve para explicar por que a rotina protegida não muda (o campo está
+              desabilitado); pelo teclado o campo desabilitado nem recebe foco, e o `title` diz o motivo. */}
+          {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
           <label
             onClick={() => {
               if (isProtected) handleToggle(sched);
@@ -571,7 +574,7 @@ export function ScheduleList({ device }: ScheduleListProps) {
             {nextOverall ? (
               <>
                 <p className="text-lg font-extrabold text-brand-strong leading-tight">{formatNextRunDay(nextOverall.run, nowMs, tz)}</p>
-                <p className="text-xs font-semibold text-brand-strong/80 truncate">
+                <p className="text-xs font-semibold text-brand-strong truncate">
                   {nextOverall.s.label} · {formatRelative(nextOverall.run.inMinutes)}
                 </p>
               </>

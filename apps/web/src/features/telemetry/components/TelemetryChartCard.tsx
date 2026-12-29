@@ -131,6 +131,15 @@ export function formatPressureAxis(v: number): string {
 }
 
 /**
+ * v5.89.0 (WEB-A11Y-03): o nome lido pelo leitor de tela (e usado no comando de voz) precisa conter
+ * o texto que se vê no chip. "Solo" já está em "Umidade do solo (%)"; "Luz" não está em
+ * "Luminosidade (%)", então vira "Luz: Luminosidade (%)".
+ */
+export function chipAccessibleName(short: string, fullName: string): string {
+  return fullName.toLowerCase().includes(short.trim().toLowerCase()) ? fullName : `${short.trim()}: ${fullName}`;
+}
+
+/**
  * v5.77.0 (UX-14): cor do texto sobre o chip aceso (fundo na cor do sensor). Cores claras
  * (laranja, dourado) pedem texto escuro; as demais, branco. Luminância relativa da WCAG.
  */
@@ -794,7 +803,7 @@ export function TelemetryChartCard({ device, initialSeries = null }: TelemetryCh
               key={sensor.key}
               type="button"
               aria-pressed={isActive}
-              aria-label={fullName}
+              aria-label={chipAccessibleName(sensor.short, fullName)}
               title={fullName}
               data-testid={`series-chip-${sensor.key}`}
               onClick={() => toggleSensorKey(sensor.key)}

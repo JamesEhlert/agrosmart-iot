@@ -16,6 +16,7 @@
 #include <Wire.h>
 #include <atomic>
 #include <cstdarg>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "config/app_config.h"
@@ -101,6 +102,17 @@ uint8_t TwoWire::requestFrom(uint8_t addr, uint8_t n) {
     }
     g_bus.rx.push_back(st);
     return 1;
+  }
+  if (addr == I2C_ADDR_AHT && n == 7) {  // v5.35.3: medida + CRC-8 do AHT20
+    g_bus.ahtDataReads++;
+    g_bus.rx.assign(g_bus.ahtData, g_bus.ahtData + 6);
+    uint8_t crc = ahtframe::crc8(g_bus.ahtData, 6);
+    if (g_bus.ahtBadCrcForever || g_bus.ahtBadCrcReads > 0) {
+      crc ^= 0x01;
+      if (g_bus.ahtBadCrcReads > 0) g_bus.ahtBadCrcReads--;
+    }
+    g_bus.rx.push_back(crc);
+    return 7;
   }
   if (addr == I2C_ADDR_AHT && n == 6) {
     g_bus.rx.assign(g_bus.ahtData, g_bus.ahtData + 6);
@@ -240,6 +252,46 @@ TEST(t09_aht_leitura_normal) {
   CHECK(ahtReadLocked(t, h));
   CHECK(t == 50.0f && h == 50.0f);
   CHECK(g_bus.triggers == 1);
+}
+// v5.35.3 (FW-AHT-ZERO-01, TA-58): 7 bytes com CRC; CRC errado relê o MESMO resultado sem medir de novo.
+TEST(t09b_aht_crc_errado_uma_vez_rele_sem_medir_de_novo) {
+  resetBus();
+  g_bus.ahtBadCrcReads = 1;
+  float t = 0, h = 0;
+  ahtframe::Fault why = ahtframe::Fault::Bus;
+  CHECK(ahtReadLocked(t, h, &why));
+  CHECK(why == ahtframe::Fault::Ok && t == 50.0f && h == 50.0f);
+  CHECK(g_bus.triggers == 1 && g_bus.ahtDataReads == 2);
+}
+TEST(t09c_aht_crc_sempre_errado_descarta) {
+  resetBus();
+  g_bus.ahtBadCrcForever = true;
+  float t = 7, h = 7;
+  ahtframe::Fault why = ahtframe::Fault::Ok;
+  CHECK(!ahtReadLocked(t, h, &why));
+  CHECK(why == ahtframe::Fault::BadCrc);
+  CHECK(t == 7 && h == 7);  // nada escrito: a tarefa manda 0/0 com aht_ok = false
+  CHECK(g_bus.ahtDataReads == 1 + static_cast<int>(AHT_CRC_REREADS));
+}
+TEST(t09d_aht_valor_impossivel_com_crc_certo_descarta) {
+  resetBus();
+  // 149,8 °C e ~1 % (24/11/2026 03:45Z): temperatura bruta 0xFFC4F, umidade bruta 0x028F5
+  const uint8_t d[6] = {0x1C, 0x02, 0x8F, 0x5F, 0xFC, 0x4F};
+  memcpy(g_bus.ahtData, d, 6);
+  float t = 0, h = 0;
+  ahtframe::Fault why = ahtframe::Fault::Ok;
+  CHECK(!ahtReadLocked(t, h, &why));
+  CHECK(why == ahtframe::Fault::Implausible);
+  CHECK(g_bus.ahtDataReads == 1);  // CRC certo: não relê
+}
+TEST(t09e_aht_falha_de_barramento_diz_o_motivo) {
+  resetBus();
+  g_bus.aht = false;
+  float t = 0, h = 0;
+  ahtframe::Fault why = ahtframe::Fault::Ok;
+  CHECK(!ahtReadLocked(t, h, &why));
+  CHECK(why == ahtframe::Fault::Bus);
+  CHECK(!ahtReadLocked(t, h));  // why é opcional
 }
 TEST(t10_aht_ocupado_para_sempre_desiste_no_prazo) {
   resetBus();

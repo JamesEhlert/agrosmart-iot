@@ -161,6 +161,8 @@ export function Dialog({ open, onClose, title, eyebrow, description, children, f
       document.body.style.overflow = prevOverflow;
       restoreFocusAfterDialog(opener.current);
     };
+    // `initialFocus` é lido uma vez, ao abrir; mudar depois não pode refazer a janela (perderia o foco).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   if (!open) return null;

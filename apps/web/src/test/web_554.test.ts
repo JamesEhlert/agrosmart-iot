@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { formatInviteCode, inviteCodeHint, inviteCodeStatus, INVITE_CODE_REGEX } from '../features/guest/model/inviteCode';
-import { classifyFarewell, farewellCopy, FAREWELL_NOTICE_KEY, GUEST_LEFT_NOTICE } from '../features/guest/model/guestFarewell';
+import { classifyFarewell, farewellCopy, FAREWELL_NOTICE_KEY, GUEST_EXPIRED_NOTICE, GUEST_LEFT_NOTICE, GUEST_REPLACED_NOTICE, GUEST_REVOKED_NOTICE } from '../features/guest/model/guestFarewell';
 import { GUEST_TOUR_STEPS, VALVE_CONTROL_ANCHOR } from '../features/guest/model/guestSession';
 import { AUTHOR_SOCIAL } from '../features/about/AuthorContact';
 
@@ -60,10 +60,9 @@ describe('WEB-554 campo do código do passe', () => {
 });
 
 describe('WEB-554 despedida do convidado', () => {
-  it('WEB-554-07 o motivo sai do texto gravado (textos atuais do AppProviders travados aqui)', () => {
-    const prov = src('app/providers/AppProviders.tsx');
-    const textos = ['O tempo do seu acesso de Usuário Teste expirou.', 'Sua sessão de Usuário Teste foi encerrada ou substituída por um novo código gerado pelo administrador.', 'Sua sessão de Usuário Teste expirou ou foi encerrada pelo administrador.'];
-    for (const t of textos) expect(prov).toContain(t);
+  it('WEB-554-07 o motivo sai do texto gravado', () => {
+    // v5.90.0 (FE-REF-01): os textos viraram constantes; o comportamento está em convidado_fim_de_sessao.test.ts
+    const textos = [GUEST_EXPIRED_NOTICE, GUEST_REPLACED_NOTICE, GUEST_REVOKED_NOTICE];
     expect(textos.map(classifyFarewell)).toEqual(['expired', 'replaced', 'ended']);
     expect(classifyFarewell(GUEST_LEFT_NOTICE)).toBe('left');
     expect(classifyFarewell('qualquer outro texto')).toBe('ended');
@@ -98,8 +97,6 @@ describe('WEB-554 despedida do convidado', () => {
     expect(i).toBeGreaterThan(0);
     expect(shell.indexOf('logoutUser().catch(() => undefined);', i)).toBeGreaterThan(i);
     expect(FAREWELL_NOTICE_KEY).toBe('agrosmart_v5_demo_expired_notice');
-    const prov = semComentarios(src('app/providers/AppProviders.tsx'));
-    expect(prov.match(/if \(!sessionStorage\.getItem\('agrosmart_v5_demo_expired_notice'\)\) sessionStorage\.setItem\(/g)?.length).toBe(2);
   });
 });
 

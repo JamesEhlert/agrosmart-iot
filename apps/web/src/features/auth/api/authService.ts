@@ -33,13 +33,10 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { doc, getDoc, getDocFromServer, serverTimestamp, setDoc } from 'firebase/firestore';
 import { EnvConfig } from '../../../shared/config/env';
-import {
-  firebaseAuth,
-  firestoreDb,
-  googleAuthProvider,
-} from '../../../shared/config/firebase';
+import { firebaseAuth, googleAuthProvider } from '../../../shared/config/firebase';
+// v5.89.0 (WEB-PERF-03): a tela de login não carrega o Firestore; ele vem sob demanda aqui
+import { loadFirestore } from '../../../shared/config/firestoreOnDemand';
 import { clearWebDiagnostics, logWebDiagnostic } from '../../../shared/lib/diagnostics';
 import { VALVE_LATE_ACK_PREFIX, purgeSessionKeys } from '../../../shared/lib/sessionScopedStorage';
 
@@ -116,6 +113,9 @@ export async function verifyOperatorAccess(user: User): Promise<OperatorAccessRe
 
   let probe: OperatorProbeStatus = 'ok';
   try {
+    // v5.89.0: se a biblioteca do Firestore não vier (rede caiu), cai no mesmo `unavailable`
+    // de qualquer outra falha transitória: a tela oferece "tentar novamente" e ninguém é deslogado.
+    const { doc, getDocFromServer, firestoreDb } = await loadFirestore();
     await getDocFromServer(doc(firestoreDb, 'users', user.uid));
     probe = 'ok';
   } catch (err: unknown) {
@@ -135,6 +135,7 @@ export async function verifyOperatorAccess(user: User): Promise<OperatorAccessRe
  * nas Security Rules do Firestore.
  */
 async function ensureUserDocumentExists(user: User, displayName?: string): Promise<void> {
+  const { doc, getDoc, serverTimestamp, setDoc, firestoreDb } = await loadFirestore();
   const userRef = doc(firestoreDb, 'users', user.uid);
   const snap = await getDoc(userRef);
 

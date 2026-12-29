@@ -11,6 +11,12 @@ Números nunca são reaproveitados: uma regra que deixa de valer fica marcada co
 - **Lacuna** = a regra existe no código, mas ainda não tem teste automatizado publicado. As lacunas são
   trabalho planejado, não esquecido.
 
+<!-- rastreabilidade:inicio -->
+**Onde estamos:** 42 regras, **34 com teste automatizado**.
+Provadas em parte (falta o lado da estação): RN-002, RN-004, RN-006.
+Lacunas: RN-030, RN-040, RN-041, RN-044, RN-045.
+<!-- rastreabilidade:fim -->
+
 Atalhos para o código citado:
 
 | Apelido | Arquivo |
@@ -18,7 +24,7 @@ Atalhos para o código citado:
 | SendCommand | [`cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py`](../../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) |
 | Agendador | [`cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py`](../../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
 | Regras do Firestore | [`cloud/firebase/firestore.rules`](../../cloud/firebase/firestore.rules) |
-| Testes das regras | [`cloud/firebase/rules-tests/tests/firestore.rules.test.mjs`](../../cloud/firebase/rules-tests/tests/firestore.rules.test.mjs) (testes `R01`…`R60`) |
+| Testes das regras | [`cloud/firebase/rules-tests/tests/firestore.rules.test.mjs`](../../cloud/firebase/rules-tests/tests/firestore.rules.test.mjs) (testes `R01`…`R67`) |
 | Configuração do firmware | [`firmware/station/include/config/app_config.h`](../../firmware/station/include/config/app_config.h) |
 | Tarefa da válvula | [`firmware/station/src/tasks/task_valve_control.cpp`](../../firmware/station/src/tasks/task_valve_control.cpp) |
 
@@ -110,7 +116,7 @@ ficam as regras que o usuário percebe.
 | RN-041 | **Sem nuvem por 3 min com a válvula aberta → fecha.** A estação não depende da internet para parar de irrigar. | Firmware (`VALVE_OFFLINE_FAILSAFE_MS`) | Lacuna |
 | RN-042 | **Guarda independente da válvula:** a cada 500 ms confere o prazo; passou do prazo +5 s, ou a tarefa da válvula ficou 3 s sem dar sinal de vida → fecha e registra falha (`failsafe`). Desde o firmware 5.35.1 a guarda também fecha se o prazo guardado for impossível (mais de 900 s à frente) e lê o pino de volta: estado "fechada" com o pino no nível de aberta por 1 s → reafirma o nível fechado. | Firmware (`VALVE_GUARD_*`, `core/valve_guard.h`) | [`valve_guard_host_test.cpp`](../../firmware/station/test_host/valve_guard_host_test.cpp) |
 | RN-043 | **Modo seguro:** uma série de quedas de energia (brownout) ou de travamentos bloqueia o LIGAR por 30 min. | Firmware (`POWER_SAFE_MODE_DURATION_MS`, `CRASH_SAFE_MODE_DURATION_MS`) | [`health/test_health_v5291.cpp`](../../firmware/station/test_host/health/test_health_v5291.cpp) |
-| RN-044 | **Sem nuvem por muito tempo:** com 5 min sem MQTT a estação reinicia só o rádio Wi-Fi; com 6 h faz um reinício limpo como último recurso. As leituras desse período ficam no cartão e são enviadas depois (nada se perde). | Firmware (`NET_WIFI_SOFT_RESET_EVERY_MS`, `NET_SUPERVISOR_MAX_OFFLINE_MS`) | Lacuna (provado em bancada: 12,3 h sem internet, 1.528 de 1.528 leituras) |
+| RN-044 | **Sem nuvem por muito tempo:** com 5 min sem MQTT a estação reinicia só o rádio Wi-Fi; com 6 h faz um reinício limpo como último recurso. As leituras desse período ficam no cartão e são enviadas depois. | Firmware (`NET_WIFI_SOFT_RESET_EVERY_MS`, `NET_SUPERVISOR_MAX_OFFLINE_MS`) | Lacuna (provado em bancada: 12,3 h sem internet, 1.528 de 1.528 leituras) |
 | RN-045 | **Botão físico de irrigação:** segurar 1 s liga por 5 min (padrão); com a válvula aberta, qualquer toque desliga. Botão preso por mais de 10 s é tratado como defeito: se foi ele que ligou, a válvula é desligada, e ele só volta a valer depois de solto. | Firmware (`BTN_*`) | Lacuna |
 
 ## 5. Usuário convidado (passe temporário)

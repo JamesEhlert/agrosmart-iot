@@ -238,7 +238,8 @@ export function useLogBrowser({ deviceId, range, order, category, search }: LogB
   }, [serverKey, category, trimmed]);
 
   // ---------- Resultado derivado ----------
-  const scanDocs = scan?.docs ?? [];
+  // v5.89.0 (CI-04): lista estável enquanto `scan` não muda (antes, um [] novo a cada desenho refazia os filtros)
+  const scanDocs = useMemo(() => scan?.docs ?? [], [scan]);
   const searchedScan = useMemo(
     () => (mode === 'scan' && trimmed ? scanDocs.filter((l) => matchesSearch(l, trimmed)) : scanDocs),
     [mode, scanDocs, trimmed],

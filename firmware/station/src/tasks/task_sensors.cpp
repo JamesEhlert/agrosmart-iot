@@ -6,6 +6,10 @@
  * REVISÃO: 2026-11-21 UTC
  * PROPÓSITO: Implementação da taskSensors (AHT20 + BMP280, solo capacitivo, chuva, luz, UV,
  *            preservação de cadência entre reboots e polling de despertar de 250ms).
+ * CHANGELOG 2026-12-21 (v5.35.3, FW-AHT-ZERO-01):
+ * - AHT religado ANTES da leitura (e não depois da falha): leitura que falha sai com sys.aht_ok = false,
+ *   nunca mais 0,0 °C / 0 % com aht_ok = true. CRC do AHT20 e faixa física conferidos em ahtReadLocked;
+ *   um LOGW por motivo (barramento, ocupado, crc, impossivel).
  * CHANGELOG 2026-12-08 (v5.31.0):
  * - SENS-01: pressão do BMP280 (mesma janela do i2cMutex do AHT, leitura com prazo). Sem o
  *   barômetro, ou com leitura ruim, o campo simplesmente não vai na telemetria.
@@ -154,7 +158,12 @@ void taskSensors(void* pvParameters) {
       // v5.29.1 (FW-I2C-2): mesma lógica de antes, com leitura/reinício do AHT COM PRAZO
       float tC = 0.0f, rh = 0.0f;
       bool ahtRead = false;
-      if (g_ahtOk && ahtReadLocked(tC, rh)) {
+      // v5.35.3 (FW-AHT-ZERO-01): religa ANTES de ler, e não depois da falha. Até a 5.35.2 a leitura que falhava
+      // virava 0/0 e o reinício no mesmo ciclo deixava sys.aht_ok = true junto com 0,0 °C / 0 %. Agora aht_ok
+      // diz se ESTA leitura valeu. A leitura confere o CRC do AHT20 e a faixa física (core/aht_frame.h).
+      if (!g_ahtOk) g_ahtOk = ahtBeginLocked();
+      ahtframe::Fault ahtWhy = ahtframe::Fault::Bus;
+      if (g_ahtOk && ahtReadLocked(tC, rh, &ahtWhy)) {
         ahtRead = true;
         data.air_temp = roundf(tC * 100.0f) / 100.0f;
         data.air_hum = roundf(rh * 100.0f) / 100.0f;
@@ -170,10 +179,17 @@ void taskSensors(void* pvParameters) {
           LOGI("[AHT] Sensor voltou a variar.");
         }
       } else {
-        g_ahtOk = ahtBeginLocked();
+        g_ahtOk = false;  // o próximo ciclo religa o sensor antes de ler
         data.air_temp = 0.0f;
         data.air_hum = 0.0f;
         g_sensorErrAHT++;
+        // Um aviso por motivo (não enche o log com a mesma falha a cada leitura).
+        static ahtframe::Fault s_lastWhy = ahtframe::Fault::Ok;
+        if (ahtWhy != s_lastWhy) {
+          LOGW("[AHT] Leitura descartada (%s); total de falhas %lu.", ahtframe::faultName(ahtWhy),
+               static_cast<unsigned long>(g_sensorErrAHT.load()));
+          s_lastWhy = ahtWhy;
+        }
       }
       // v5.31.0 (SENS-01): barômetro. Sem ele (plaquinha antiga) nada muda.
       if (bmpAddress() != 0) {

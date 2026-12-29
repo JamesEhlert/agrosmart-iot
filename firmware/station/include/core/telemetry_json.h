@@ -51,6 +51,7 @@ static const char* const TRIM_ORDER[] = {
   "bb_drop", "bb_cap", "bb_err",  // v5.34.0 (FW-BLACKBOX-01): o cartão já tem o detalhe
   "stk", "bmp_temp",  // v5.31.0: diagnóstico novo sai primeiro
   "disp_tap_ign", "disp_pause", "hist_del", "hist_days", "heap_min_up", "i2c_rec", "i2c_err", "crash_streak",
+  "crash_slow",  // v5.35.2 (FW-CRASH-SLOW-01): o health=alert fica; só o número sai
   "ack_evicted", "ack_repaired", "ack_write_fail", "ack_besteffort", "ack_abandoned",
   "flood_rejects", "csv_err", "sd_del_err", "sd_torn", "q_full", "sd_repair", "sd_lost",
   "sd_vfail", "sd_boot_try", "sd_err_ago", "corrupt_lines", "rain_interlocks", "ack_drops",

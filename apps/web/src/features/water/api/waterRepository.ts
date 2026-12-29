@@ -12,7 +12,7 @@
  */
 
 import { collection, documentId, getDocs, limit, query, where } from 'firebase/firestore';
-import { firestoreDb } from '../../../shared/config/firebase';
+import { firestoreDb } from '../../../shared/config/firestore';
 import { fetchActivityLogsPage } from '../../events/api/eventRepository';
 import { parseWaterDay, WATER_DAYS_WINDOW, type WaterDay, type WaterUsage } from '../model/water';
 

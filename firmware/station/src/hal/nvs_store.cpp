@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/hal/nvs_store.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Fase 3 / Parte B — v5.24.0)
- * REVISÃO: 2026-12-08 UTC (v5.31.0: rbRecordReasonOnly, FW-LOG-6)
+ * REVISÃO: 2026-12-19 UTC (v5.35.2 FW-OTA-ACK-ORDER-01: marca de download que sobrou de um OTA terminado não
+ *          vira ACK "failed"); 2026-12-08 (v5.31.0: rbRecordReasonOnly, FW-LOG-6)
  * PROPÓSITO: Implementação do armazenamento não-volátil (NVS) e Crash Recovery.
  * CHANGELOG 2026-11-22 (v5.24.0):
  * - Implementa `isOtaVersionBlockedNVS`, `persistOtaBlockedVersionNVS` (`ota_badver`)
@@ -352,6 +353,18 @@ void loadFromNVSAndCheckCrashRecovery() {
 
   // 2. Crash Recovery de Download OTA
   String interruptedOtaCmd = p.isKey(K_OTA_INPROG) ? p.getString(K_OTA_INPROG, "") : "";
+  // v5.35.2 (FW-OTA-ACK-ORDER-01): marca do mesmo comando que já tem verificação pendente = sobra de um OTA
+  // que terminou (a energia caiu entre gravar a pendência e apagar a marca). Sem ACK "failed": responde a verificação.
+  if (interruptedOtaCmd.length() > 0) {
+    String pendingOtaCmd = p.isKey(K_OTA_CMD) ? p.getString(K_OTA_CMD, "") : "";
+    const bool selfTestPending = p.isKey(K_OTA_SELFTEST) && p.getUChar(K_OTA_SELFTEST, 0) == 1;
+    if (otaguard::inProgressMarkIsLeftover(interruptedOtaCmd.c_str(), pendingOtaCmd.c_str(), selfTestPending)) {
+      p.remove(K_OTA_INPROG);
+      LOGW("[RECOVERY][OTA] Marca de download em andamento era sobra do OTA que terminou (cmd=%s): "
+           "o resultado sai pela verificação da versão.", interruptedOtaCmd.c_str());
+      interruptedOtaCmd = "";
+    }
+  }
   if (interruptedOtaCmd.length() > 0) {
     // v5.33.2 (FW-OTA-DIAG-01): o motivo real vem do esp_reset_reason(); o `reason` do ACK continua
     // `ota_power_loss` (a nuvem e o site já conhecem) e o detalhe diz o que de fato interrompeu.

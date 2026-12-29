@@ -12,6 +12,7 @@
  */
 
 import { usePrefersReducedMotion } from './usePrefersReducedMotion';
+import { readableTextOn } from '../../shared/lib/contrast';
 
 export const COMMAND_STEPS: ReadonlyArray<{ label: string; detail: string; ms: number; color: string }> = [
   { label: 'Site → nuvem', detail: 'navegador até a API (login conferido)', ms: 265, color: '#1976D2' },
@@ -36,7 +37,8 @@ export function CommandTimeline() {
       <div className="relative h-10 rounded-xl overflow-hidden flex border border-line" role="img" aria-label={`Comando do clique à tela em cerca de ${(total / 1000).toFixed(1).replace('.', ',')} segundos`}>
         {COMMAND_STEPS.map((s) => (
           <div key={s.label} style={{ width: `${(s.ms / total) * 100}%`, background: s.color }} className="h-full flex items-center justify-center">
-            <span className="text-[11px] font-extrabold text-white/95 truncate px-1">{s.ms} ms</span>
+            {/* v5.89.0 (WEB-A11Y-02): a cor do texto sai da cor da barra (branco sobre laranja dava 2,6:1) */}
+            <span className="text-[11px] font-extrabold truncate px-1" style={{ color: readableTextOn(s.color) }}>{s.ms} ms</span>
           </div>
         ))}
         {!reduced && (
@@ -50,7 +52,7 @@ export function CommandTimeline() {
       <ol className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
         {COMMAND_STEPS.map((s, i) => (
           <li key={s.label} className="flex items-start gap-2 text-xs">
-            <span className="mt-0.5 w-5 h-5 rounded-full text-[11px] font-extrabold text-white flex items-center justify-center shrink-0" style={{ background: s.color }}>
+            <span className="mt-0.5 w-5 h-5 rounded-full text-[11px] font-extrabold flex items-center justify-center shrink-0" style={{ background: s.color, color: readableTextOn(s.color) }}>
               {i + 1}
             </span>
             <span>

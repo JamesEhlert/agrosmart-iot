@@ -11,6 +11,8 @@ Esta pasta responde a duas perguntas de quem opera o sistema:
 | Documento | Use quando |
 |---|---|
 | [Modos de falha (FMEA)](modos-de-falha.md) | Quer entender como o sistema se protege e onde estão os riscos que sobraram |
+| [Metas de serviço](metas-de-servico.md) | Quer saber se o mês foi bom: comandos no prazo, leituras sem buraco, API no ar e segurança da válvula |
+| [Quanto custa rodar](custos.md) | Quer saber a conta por mês com 1, 10 e 100 estações, e o que quebra antes dela |
 | [RB-00 Recebi um alarme por e-mail](runbooks/rb-00-alarme-recebido.md) | **Comece por aqui** quando chegar um aviso da AWS |
 | [RB-01 Estação offline](runbooks/rb-01-estacao-offline.md) | O painel mostra a estação offline ou os comandos ficam "sem confirmação" |
 | [RB-02 Atualização de firmware que falhou ou voltou](runbooks/rb-02-ota-rollback.md) | Uma OTA terminou em `ota_rollback` ou não conclui |
@@ -22,6 +24,8 @@ Esta pasta responde a duas perguntas de quem opera o sistema:
 | [RB-08 Desfazer o deploy de uma Lambda](runbooks/rb-08-desfazer-deploy-lambda.md) | Uma versão nova de uma função saiu com defeito |
 | [RB-09 Reprocessar mensagens que uma regra do IoT perdeu](runbooks/rb-09-reprocessar-regra-iot.md) | O alarme das regras do IoT disparou |
 | [RB-10 Chave que assina o firmware](runbooks/rb-10-chave-do-ota.md) | A chave do OTA foi perdida, pode ter vazado, ou para treinar a troca |
+| [RB-11 Conta invadida](runbooks/rb-11-conta-comprometida.md) | Login, chave, recurso ou custo que não foi você na AWS, no Google ou no GitHub; computador roubado |
+| [RB-12 Restaurar do zero](runbooks/rb-12-restaurar-do-zero.md) | Dado apagado ou corrompido, conta perdida, ou o ensaio de recuperação do semestre |
 | [RB-13 Trocar a placa da estação no campo](runbooks/rb-13-trocar-a-placa-no-campo.md) | A placa queimou ou vai para a bancada e uma reserva fica no lugar |
 | [RB-14 Aviso de orçamento ou custo fora do normal](runbooks/rb-14-estouro-do-orcamento.md) | Chegou o aviso de 80 % / previsão de 100 % do orçamento, ou a fatura veio alta |
 | [RB-15 Estação roubada, perdida ou violada](runbooks/rb-15-estacao-violada.md) | A estação sumiu ou a caixa foi aberta sem você |

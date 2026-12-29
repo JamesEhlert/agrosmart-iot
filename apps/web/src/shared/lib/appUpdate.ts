@@ -14,7 +14,8 @@
  * - Resposta inválida, HTML (rota desconhecida) ou falha de rede = "sem novidade".
  * =====================================================================================
  */
-import { z } from 'zod';
+// web 5.89.0 (WEB-PERF-02): `zod/mini`, a variante funcional do Zod 4. Valida igual e pesa ≈ 1/4 na primeira tela.
+import * as z from 'zod/mini';
 
 export const VERSION_FILE = '/version.json';
 /** Verificação periódica com a aba visível. */
@@ -26,8 +27,8 @@ export const FIRST_CHECK_DELAY_MS = 10_000;
 const FETCH_TIMEOUT_MS = 8_000;
 
 const RemoteBuildSchema = z.object({
-  version: z.string().regex(/^\d{1,3}\.\d{1,3}\.\d{1,3}$/),
-  build_utc: z.string().min(10).max(40),
+  version: z.string().check(z.regex(/^\d{1,3}\.\d{1,3}\.\d{1,3}$/)),
+  build_utc: z.string().check(z.minLength(10), z.maxLength(40)),
 });
 export type RemoteBuild = z.infer<typeof RemoteBuildSchema>;
 

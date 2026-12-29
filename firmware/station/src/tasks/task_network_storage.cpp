@@ -53,11 +53,13 @@
 #include "config/system_types.h"
 #include "core/ack_outbox.h"
 #include "core/command_parser.h"
+#include "core/health_rules.h"
 #include "core/log_format.h"
 #include "core/log_gate.h"
 #include "core/ota_approval.h"
 #include "core/tel_live_ring.h"
 #include "core/time_math.h"
+#include "core/tls_mem_guard.h"
 #include "core/valve_controller.h"
 #include "core/wifi_reason.h"
 #include "hal/nvs_store.h"
@@ -87,7 +89,8 @@
 // v5.29.0 (FW-MEM-1 / FW-06 / FW-03): reinício controlado. Só com a válvula fechada e sem OTA,
 // no máximo RB_GUARD_MAX_PER_24H vezes em 24 h; o motivo fica na NVS (sys.rb_why). Antes de
 // reiniciar, drena a RAM para o cartão (o que estava aguardando confirmação é reenviado no boot).
-static bool controlledRebootIfAllowed(const char* why) {
+// v5.35.2: `maxPer24h` menor que o limite geral deixa vagas para as outras regras (ver TLS_MEM_RB_MAX_PER_24H).
+static bool controlledRebootIfAllowed(const char* why, uint32_t maxPer24h = RB_GUARD_MAX_PER_24H) {
   bool valveOn = false;
   uint32_t offAt = 0;
   valveReadStateAtomic(valveOn, offAt);
@@ -96,9 +99,9 @@ static bool controlledRebootIfAllowed(const char* why) {
     return false;
   }
   uint32_t nowEpoch = getSystemTime().unixtime();
-  if (!rbGuardTryRecord(why, nowEpoch, RB_GUARD_MAX_PER_24H)) {
+  if (!rbGuardTryRecord(why, nowEpoch, maxPer24h)) {
     LOGW("[REBOOT-GUARD] %s: limite de %lu reinícios controlados em 24 h atingido; não reinicia agora.",
-         why, static_cast<unsigned long>(RB_GUARD_MAX_PER_24H));
+         why, static_cast<unsigned long>(maxPer24h));
     return false;
   }
   LOGE("====================================================================");
@@ -111,6 +114,23 @@ static bool controlledRebootIfAllowed(const char* why) {
   delay(300);
   restartWithIntent(why);  // v5.34.0 (FW-LOG-RBINTENT-01)
   return true;
+}
+
+// v5.35.2 (FW-MQTT-STUCK-01 / FW-TLS-FRAG-01): uma tentativa de conexão MQTT falhou. Se a causa foi
+// falta de memória no handshake TLS (ou a pré-checagem do maior bloco nem deixou tentar) várias vezes
+// seguidas, só um reinício desfragmenta: pede o reinício controlado "tls_mem" em ~1 a 2 min, em vez de
+// esperar a regra de 30 min (mqtt_stuck). Não fecha a válvula: com rega em andamento o reinício é
+// adiado (a rega segue pelo prazo local e a regra de 180 s sem rede continua valendo) e o pedido volta
+// depois. Outra causa (rede, tempo esgotado, credencial) zera a série.
+static void tlsMemGuardOnConnectFailure(tlsmem::State& st, bool memFailure, int tlsErr) {
+  static constexpr tlsmem::Config kCfg{TLS_MEM_STREAK_MIN, TLS_MEM_HOLD_MS, TLS_MEM_MAX_GAP_MS};
+  const uint32_t now = msNow();
+  if (tlsmem::onFailure(st, memFailure, now, kCfg) != tlsmem::Action::Reboot) return;
+  LOGE("[TLS][MEM] %u falhas seguidas do handshake por falta de memória em %lus (erro=%d | livre=%lu B | maior bloco=%lu B): só reinício desfragmenta (FW-MQTT-STUCK-01).",
+       static_cast<unsigned>(st.streak), static_cast<unsigned long>((now - st.firstMs) / 1000UL), tlsErr,
+       static_cast<unsigned long>(esp_get_free_heap_size()),
+       static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+  if (!controlledRebootIfAllowed("tls_mem", TLS_MEM_RB_MAX_PER_24H)) tlsmem::onRebootRefused(st, now);
 }
 
 // v5.34.0 (FW-LOG-NET-01): motivo que o rádio informa a cada queda/tentativa que falha. O núcleo
@@ -211,6 +231,11 @@ void taskNetworkStorage(void* pvParameters) {
   uint32_t netDisconnectedSinceMs = msNow();
   uint32_t lastMqttStuckCheckMs = 0;   // v5.29.0 (FW-03)
   uint32_t memLowSinceMs = 0;          // v5.29.0 (FW-MEM-1)
+  bool     sdFragPending = false;      // v5.35.2 (FW-SD-REMOUNT-FRAG-01): remontagem do cartão fragmentou a RAM
+  uint32_t sdFragSinceMs = 0;
+  uint32_t sdFragWaitMs = 0;           // 0 = pede o reinício na próxima conferência; depois, SD_FRAG_RETRY_MS
+  uint32_t sdBlkWhileMounted = 0;      // maior bloco livre na última vez em que o cartão ainda estava montado
+  uint32_t sdBlkMeasuredMs = 0;        // a medida percorre a heap: no máximo 1 por segundo
   uint32_t lastMemCheckMs = 0;
   uint32_t lastSoftWifiResetMs = netDisconnectedSinceMs;
   bool     valveOfflineFailsafeApplied = false;
@@ -218,6 +243,7 @@ void taskNetworkStorage(void* pvParameters) {
   loggate::Gate radioGate;  // v5.30.5 (FW-LOG-3): reinícios do rádio numa queda
   loggate::Gate dnsGate;    // v5.30.5 (FW-LOG-3): DNS do endpoint sem resposta antes do MQTT
   loggate::Gate tlsMemGate; // v5.32.0 (FW-TLS-MEM-01): memória curta antes do handshake TLS
+  tlsmem::State tlsMemSt;   // v5.35.2 (FW-MQTT-STUCK-01): série de falhas do TLS por falta de memória
   uint32_t lastPresenceHeartbeatMs = 0;
   bool     birthConfirmed = false;
 
@@ -495,7 +521,39 @@ void taskNetworkStorage(void* pvParameters) {
       }
     }
 
-    sdTryReinit();
+    // v5.35.2 (FW-SD-REMOUNT-FRAG-01): mede o maior bloco livre antes e depois de uma REmontagem do cartão.
+    // A linha vai para a caixa-preta (é a medida que faltava para o FW-TLS-FRAG-01). Se a remontagem derrubou
+    // o maior bloco abaixo do que o TLS precisa, só reinício devolve: pede o reinício controlado "sd_frag".
+    {
+      const bool sdDownBefore = !g_sdOk;
+      const bool sdMountedBefore = sdIsMounted();
+      // Com erro mas ainda montado: é a medida "antes" (vale também se o cartão for tirado e só voltar depois).
+      if (sdDownBefore && sdMountedBefore &&
+          (sdBlkWhileMounted == 0 || elapsedAtLeast(msNow(), sdBlkMeasuredMs, 1000UL))) {
+        sdBlkWhileMounted = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+        sdBlkMeasuredMs = msNow();
+      }
+      sdTryReinit();
+      if (sdDownBefore && g_sdOk) {
+        const uint32_t blkBefore = sdBlkWhileMounted;  // 0 = nunca esteve montado neste boot
+        sdBlkWhileMounted = 0;
+        const uint32_t blkAfter = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+        const bool mqttUp = g_mqttConnected && client.connected();
+        LOGM("[SD][REMOUNT] Cartão %s: maior bloco livre %lu -> %lu B | livre=%lu B | mqtt=%d",
+             blkBefore != 0 ? "remontado" : "montado", static_cast<unsigned long>(blkBefore),
+             static_cast<unsigned long>(blkAfter), static_cast<unsigned long>(esp_get_free_heap_size()),
+             static_cast<int>(mqttUp));
+        if (sdremount::fragmented(blkBefore, blkAfter, SD_REMOUNT_FRAG_MIN_DROP,
+                                  sdremount::floorBytes(mqttUp, SD_REMOUNT_FRAG_FLOOR_ONLINE,
+                                                        SD_REMOUNT_FRAG_FLOOR_OFFLINE))) {
+          LOGW("[SD][REMOUNT] A remontagem fragmentou a memória (-%lu B no maior bloco): pedindo reinício controlado sd_frag.",
+               static_cast<unsigned long>(blkBefore - blkAfter));
+          sdFragPending = true;
+          sdFragSinceMs = msNow();
+          sdFragWaitMs = 0;
+        }
+      }
+    }
 
     // v5.30.0 (SD-2/SD-6): espaço do cartão e limpeza do histórico (sdHousekeepingDue é barato)
     if (sdHousekeepingDue()) {
@@ -530,6 +588,20 @@ void taskNetworkStorage(void* pvParameters) {
              static_cast<unsigned long>(MEM_GUARD_HOLD_MS / 1000UL));
       } else if (elapsedAtLeast(msNow(), memLowSinceMs, MEM_GUARD_HOLD_MS)) {
         if (!controlledRebootIfAllowed("mem_frag")) memLowSinceMs = msNow();
+      }
+      // v5.35.2 (FW-SD-REMOUNT-FRAG-01): pedido pendente depois de uma remontagem que fragmentou. Válvula
+      // aberta, OTA ou outro reinício controlado nas últimas 24 h adiam; se a memória voltar, o pedido cai.
+      if (sdFragPending && elapsedAtLeast(msNow(), sdFragSinceMs, sdFragWaitMs)) {
+        const uint32_t floorNow = sdremount::floorBytes(g_mqttConnected && client.connected(),
+                                                        SD_REMOUNT_FRAG_FLOOR_ONLINE, SD_REMOUNT_FRAG_FLOOR_OFFLINE);
+        if (blk >= floorNow) {
+          sdFragPending = false;
+          LOGI("[SD][REMOUNT] Maior bloco livre voltou a %lu B: pedido de reinício sd_frag cancelado.",
+               static_cast<unsigned long>(blk));
+        } else if (!controlledRebootIfAllowed("sd_frag", SD_FRAG_RB_MAX_PER_24H)) {
+          sdFragSinceMs = msNow();
+          sdFragWaitMs = SD_FRAG_RETRY_MS;
+        }
       }
     }
 
@@ -580,6 +652,7 @@ void taskNetworkStorage(void* pvParameters) {
                    static_cast<unsigned long>(waitMs), static_cast<unsigned long>(tlsMemGate.total),
                    omitted ? ", avisos resumidos" : "");
             }
+            tlsMemGuardOnConnectFailure(tlsMemSt, true, 0);  // v5.35.2: adiamento por memória também conta
           } else if (tlsMemGate.total > 0) {
             LOGI("[AWS] Memória para o TLS voltou (%lu B) depois de %lu adiamento(s).",
                  static_cast<unsigned long>(blkTls), static_cast<unsigned long>(loggate::reset(tlsMemGate)));
@@ -624,8 +697,10 @@ void taskNetworkStorage(void* pvParameters) {
               client.disconnect();
               net.stop();
               backoffOnFail(mqttB, 2000, 20000);
+              tlsmem::onConnected(tlsMemSt);  // v5.35.2: o handshake passou; a falha foi na assinatura dos tópicos
             } else {
               backoffReset(mqttB);
+              tlsmem::onConnected(tlsMemSt);  // v5.35.2 (FW-MQTT-STUCK-01)
               g_mqttConnected = true;
               netDisconnectedSinceMs = 0;
               lastSoftWifiResetMs = 0;
@@ -654,8 +729,10 @@ void taskNetworkStorage(void* pvParameters) {
           } else {
             LOGE("[AWS] MQTT connect falhou: state=%d(%s)", client.state(), mqttStateName(client.state()));
             logTlsLastError();
+            const int tlsErr = tlsLastErrorCode();  // v5.35.2: ler antes do net.stop()
             net.stop();
             backoffOnFail(mqttB, 2000, 25000);
+            tlsMemGuardOnConnectFailure(tlsMemSt, tlsmem::isAllocFailure(tlsErr), tlsErr);
           }
         }
       } else {

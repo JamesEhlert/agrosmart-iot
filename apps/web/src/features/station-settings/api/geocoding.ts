@@ -8,21 +8,22 @@
  *            além do texto digitado na busca.
  * =====================================================================================
  */
-import { z } from 'zod';
+// web 5.89.0 (WEB-PERF-02): `zod/mini`, a variante funcional do Zod 4. Valida igual e pesa ≈ 1/4 na primeira tela.
+import * as z from 'zod/mini';
 
 export const GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 
 const ResultSchema = z.object({
   id: z.number(),
   name: z.string(),
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
-  country: z.string().optional(),
-  country_code: z.string().optional(),
-  admin1: z.string().optional(),
-  timezone: z.string().optional(),
+  latitude: z.number().check(z.gte(-90), z.lte(90)),
+  longitude: z.number().check(z.gte(-180), z.lte(180)),
+  country: z.optional(z.string()),
+  country_code: z.optional(z.string()),
+  admin1: z.optional(z.string()),
+  timezone: z.optional(z.string()),
 });
-const ResponseSchema = z.object({ results: z.array(ResultSchema).optional() });
+const ResponseSchema = z.object({ results: z.optional(z.array(ResultSchema)) });
 
 export interface Place {
   id: number;

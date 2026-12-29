@@ -112,7 +112,8 @@ export function GuestTour() {
         {current.shortcut && (
           <button type="button"
             onClick={() => {
-              const sc = current.shortcut!;
+              const sc = current.shortcut;
+              if (!sc) return;
               navigate(sc.route);
               close('shortcut');
               // espera a troca de tela (que volta ao topo) e então rola até o cartão

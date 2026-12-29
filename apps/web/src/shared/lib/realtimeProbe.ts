@@ -15,53 +15,14 @@
  *     nenhuma sincronia depois do login (canal em tempo real mudo).
  * =====================================================================================
  */
-import { onLog } from 'firebase/app';
 import { onSnapshotsInSync, type Firestore } from 'firebase/firestore';
 import { logWebDiagnostic } from './diagnostics';
 
-export const SDK_LOG_DEDUPE_MS = 30_000;
 export const SYNC_SILENCE_WARN_MS = 20_000;
 export const SYNC_LOG_EVERY_MS = 60_000;
 
-/** Formato do aviso entregue pelo `onLog` do Firebase (tipo não exportado pelo pacote). */
-export interface SdkLogEntry {
-  level: string;
-  message: string;
-  type: string;
-  args?: unknown[];
-}
-
-/** Chave de deduplicação: o mesmo aviso do SDK repetido em rajada vira 1 registro + contagem. */
-export function sdkLogKey(p: Pick<SdkLogEntry, 'type' | 'message'>): string {
-  return `${p.type}|${String(p.message).replace(/\d+/g, '#').slice(0, 120)}`;
-}
-
-let sdkCaptureStarted = false;
-export function startFirebaseSdkLogCapture(now: () => number = Date.now): void {
-  if (sdkCaptureStarted) return;
-  sdkCaptureStarted = true;
-  const seen = new Map<string, { at: number; suppressed: number }>();
-  try {
-    onLog((p: SdkLogEntry) => {
-      const key = sdkLogKey(p);
-      const t = now();
-      const prev = seen.get(key);
-      if (prev && t - prev.at < SDK_LOG_DEDUPE_MS) {
-        prev.suppressed += 1;
-        return;
-      }
-      seen.set(key, { at: t, suppressed: 0 });
-      logWebDiagnostic(p.level === 'error' ? 'ERROR' : 'WARN', 'firebase.sdk_log', {
-        sdk: p.type,
-        sdk_level: p.level,
-        message: String(p.message).slice(0, 240),
-        suppressed_since_last: prev?.suppressed ?? 0,
-      });
-    }, { level: 'warn' });
-  } catch {
-    // sem captura: segue normalmente
-  }
-}
+// v5.89.0: a captura dos avisos do SDK mudou para `sdkLogCapture.ts` (não depende do Firestore)
+export { SDK_LOG_DEDUPE_MS, sdkLogKey, startFirebaseSdkLogCapture, type SdkLogEntry } from './sdkLogCapture';
 
 let probeStop: (() => void) | null = null;
 /** Liga a sondagem (uma vez por sessão autenticada). Devolve a função que desliga. */

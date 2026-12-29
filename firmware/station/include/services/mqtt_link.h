@@ -24,6 +24,9 @@ extern volatile bool g_mqttConnected;
 
 const char* mqttStateName(int st);
 void        logTlsLastError();
+// v5.35.2 (FW-MQTT-STUCK-01): código do último erro do TLS (negativo = erro do Mbed TLS ou do socket;
+// 0 = sem erro novo). Chamar logo depois de um connect que falhou, antes de net.stop().
+int         tlsLastErrorCode();
 bool        mqttPublish(const char* topic, const uint8_t* payload, uint32_t len, bool retained = false);
 bool        publishPresenceOnline(const char* kindLabel = "birth");
 void        publishPresenceOtaRebooting();

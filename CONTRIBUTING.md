@@ -48,21 +48,23 @@ Problemas comuns ao rodar: [solução de problemas, seção 7](docs/solucao-de-p
 ```mermaid
 flowchart LR
   A["Branch<br/>claude/assunto<br/>ou fix/assunto"] --> B["Pull request<br/>no privado"]
-  B --> C{"Checks do PR<br/>segredos · prévia do público ·<br/>testes das Lambdas"}
+  B --> C{"Checks do PR<br/>segredos · prévia do público ·<br/>Lambdas · regras · site ponta a ponta"}
   C -- verde --> D["Revisão e<br/>aceite do titular"]
   C -- vermelho --> A
   D --> E["Ponto de restauração<br/>tag + ZIP"]
   E --> F["Release<br/>tag do componente"]
   F --> G["Exportador<br/>gera o público"]
-  G --> H["CI público<br/>8 workflows"]
+  G --> H["CI público<br/>13 workflows"]
 ```
 
 1. **Branch e PR.** Toda mudança nasce numa branch e entra por *pull request*. Assistentes de IA com
    acesso de escrita só trabalham em branches `claude/<assunto>`, nunca na `main`, nunca criam tags
    e nunca reescrevem o histórico.
 2. **Checks do PR** (no privado): varredura de segredos nos commits do PR, **prévia do repositório
-   público** (o exportador roda de verdade, seguido de varredura de segredos, contratos e links) e os
-   testes das Lambdas.
+   público** (o exportador roda de verdade, seguido de varredura de segredos, contratos, links, diagramas e
+   testes do site no formato do público), testes das Lambdas, sintaxe dos scripts de publicação, regras do
+   Firestore no emulador e o teste de ponta a ponta do site. Mudança no firmware roda também os testes de
+   host, a assinatura do OTA com Mbed TLS de verdade e o build do PlatformIO.
 3. **Revisão:** só o titular aceita o PR.
 4. **Ponto de restauração antes de publicar:** tag `ponto-restauracao-AAAAMMDD-<pacote>` no estado
    anterior e um ZIP com os arquivos como estavam (detalhes em [versionamento](docs/versionamento.md#como-uma-versão-é-lançada)).

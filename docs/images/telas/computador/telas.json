@@ -2,12 +2,12 @@
   {
     "arquivo": "01-login",
     "titulo": "Entrar",
-    "descricao": "Tela de entrada: titular entra com a conta Google; recrutadores e convidados usam a aba Convidado."
+    "descricao": "Tela de entrada, aba Titular: o titular entra com a conta Google. A tela abre na aba Convidado, que é a que recrutadores e convidados usam."
   },
   {
     "arquivo": "02-login-convidado",
     "titulo": "Entrar como convidado",
-    "descricao": "O convidado digita o código do passe temporário gerado pelo titular (acesso limitado e com prazo)."
+    "descricao": "É assim que a tela abre: o convidado digita o código do passe temporário gerado pelo titular (acesso limitado e com prazo)."
   },
   {
     "arquivo": "03-sobre-publica",

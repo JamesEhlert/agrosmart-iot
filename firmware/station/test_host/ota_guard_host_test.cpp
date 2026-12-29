@@ -3,6 +3,7 @@
 //  - FW-OTA-PROB-LOG-01: versão anterior vem da NVS (ota_prev_ver), não do esp_app_desc_t.
 //  - FW-RBWHY-01: rb_why só vale para o boot seguinte ao registro.
 //  - FW-OTA-RACE-01: marca "preparando" desligada em toda saída (RAII).
+//  - v5.35.2 (FW-OTA-ACK-ORDER-01): queda de energia em cada ponto do fim do OTA termina com uma resposta.
 //  - FW-OTA-BUDGET-01: teto do OTA para começar tentativa e para o download em curso.
 //  - FW-OTA-DIAG-01: detalhe do OTA interrompido por reinício.
 //  - FW-OTA-BUDGET-02 (v5.33.3): prazo do download de 12 min, dentro do link e do aviso do site.
@@ -151,6 +152,41 @@ int main() {
     const char* d = interruptDetail(static_cast<InterruptKind>(k));
     CHECK(std::strlen(d) < 48);  // cabe no campo detail do ACK
     CHECK(interruptText(static_cast<InterruptKind>(k))[0] != '\0');
+  }
+
+  // ---------- marca "em andamento" que sobrou de um OTA terminado (v5.35.2, FW-OTA-ACK-ORDER-01) ----------
+  CHECK(inProgressMarkIsLeftover("ota-1797644979979-480734", "ota-1797644979979-480734", true));
+  CHECK(!inProgressMarkIsLeftover("ota-1797644979979-480734", "ota-1797644979979-480734", false));  // sem verificação pendente
+  CHECK(!inProgressMarkIsLeftover("ota-2", "ota-1", true));     // a pendência é de OUTRO comando: este foi interrompido
+  CHECK(!inProgressMarkIsLeftover("ota-1", "", true));          // pendência sem comando gravado
+  CHECK(!inProgressMarkIsLeftover("", "", true));               // sem marca não há sobra
+  CHECK(!inProgressMarkIsLeftover("", "ota-1", true));
+  CHECK(!inProgressMarkIsLeftover(nullptr, "ota-1", true));
+  CHECK(!inProgressMarkIsLeftover("ota-1", nullptr, true));
+  CHECK(!inProgressMarkIsLeftover("ota-1", "ota-10", true));    // prefixo não é igual
+  CHECK(!inProgressMarkIsLeftover("OTA-1", "ota-1", true));     // comparação exata
+  {
+    // Fim do OTA com queda de energia em cada ponto. NVS de mentira: marca, pendência e flag de verificação.
+    // Ordem nova: (1) grava a pendência  (2) apaga a marca. O boot decide o que responder.
+    struct Nvs { const char* inprog; const char* pendCmd; bool selfTest; };
+    const char* cmd = "ota-1797644979979-480734";
+    const Nvs pontos[] = {
+      {cmd, "", false},   // caiu antes de (1): só a marca
+      {cmd, cmd, true},   // caiu entre (1) e (2): as duas
+      {"", cmd, true},    // caiu depois de (2): só a pendência
+    };
+    int semResposta = 0, falhaIndevida = 0;
+    for (const Nvs& n : pontos) {
+      const bool sobra = inProgressMarkIsLeftover(n.inprog, n.pendCmd, n.selfTest);
+      const bool ackFalhou = n.inprog[0] != '\0' && !sobra;   // ACK "failed" do download interrompido
+      const bool verifica = n.selfTest;                        // ACK final pela verificação
+      if (!ackFalhou && !verifica) semResposta++;
+      if (ackFalhou && verifica) falhaIndevida++;
+    }
+    CHECK(semResposta == 0);     // todo ponto de queda termina com UMA resposta
+    CHECK(falhaIndevida == 0);   // e nunca com "failed" junto de uma verificação
+    // Na ordem antiga ((1) apaga a marca, (2) grava a pendência) o ponto do meio era {"", "", false}:
+    // nem ACK "failed" nem verificação, e o site esperava o aviso de 15 min.
   }
 
   // ---------- constantes novas ----------

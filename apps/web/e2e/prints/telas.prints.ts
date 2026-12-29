@@ -161,17 +161,19 @@ test.describe('Visitante', () => {
     const ctx = await setup(context, page, 'public');
     await page.goto('/login');
     await expect(page.getByRole('button', { name: 'Convidado', exact: true })).toBeVisible();
+    // web 5.89.0 (WEB-LOGIN-GUEST-01): a tela abre em "Convidado"; este print mostra a aba do titular
+    await page.getByTestId('login-tab-operator').click();
     await settle(page);
-    await snap(page, info, ctx, { arquivo: '01-login', titulo: 'Entrar', descricao: 'Tela de entrada: titular entra com a conta Google; recrutadores e convidados usam a aba Convidado.' });
+    await snap(page, info, ctx, { arquivo: '01-login', titulo: 'Entrar', descricao: 'Tela de entrada, aba Titular: o titular entra com a conta Google. A tela abre na aba Convidado, que é a que recrutadores e convidados usam.' });
   });
 
   test('Login do convidado', async ({ page, context }, info) => {
     const ctx = await setup(context, page, 'public');
     await page.goto('/login');
-    await page.getByRole('button', { name: 'Convidado', exact: true }).click();
+    // web 5.89.0: a aba Convidado já vem aberta (sem clicar)
     await page.locator('#login-invite').fill('AGRO-TEST-KX7P');
     await settle(page, 500);
-    await snap(page, info, ctx, { arquivo: '02-login-convidado', titulo: 'Entrar como convidado', descricao: 'O convidado digita o código do passe temporário gerado pelo titular (acesso limitado e com prazo).' });
+    await snap(page, info, ctx, { arquivo: '02-login-convidado', titulo: 'Entrar como convidado', descricao: 'É assim que a tela abre: o convidado digita o código do passe temporário gerado pelo titular (acesso limitado e com prazo).' });
   });
 
   test('Sobre o projeto (pública)', async ({ page, context }, info) => {

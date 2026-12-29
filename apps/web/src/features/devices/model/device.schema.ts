@@ -20,7 +20,8 @@
  * =====================================================================================
  */
 
-import { z } from 'zod';
+// web 5.89.0 (WEB-PERF-02): `zod/mini`, a variante funcional do Zod 4. Valida igual e pesa ≈ 1/4 na primeira tela.
+import * as z from 'zod/mini';
 import { compareSemver } from '../../../shared/lib/formatters';
 import {
   DeviceAvailableOta,
@@ -42,30 +43,34 @@ export const deviceSettingsFormSchema = z
   .object({
     deviceName: z
       .string()
-      .trim()
-      .min(1, 'Informe um nome para a estação.')
-      .max(60, 'O nome deve ter no máximo 60 caracteres.'),
-    targetMoisture: z.number().min(0).max(100),
-    manualDuration: z.number().int().min(1).max(15),
-    manualDurationS: z.number().int().min(10).max(900).optional(),
-    locationLabel: z.string().trim().max(60).optional(),
-    timezoneOffset: z.number().int().min(-12).max(14),
-    latitude: z.number().min(-90).max(90),
-    longitude: z.number().min(-180).max(180),
+      .check(
+        z.trim(),
+        z.minLength(1, 'Informe um nome para a estação.'),
+        z.maxLength(60, 'O nome deve ter no máximo 60 caracteres.'),
+      ),
+    targetMoisture: z.number().check(z.gte(0), z.lte(100)),
+    manualDuration: z.int().check(z.gte(1), z.lte(15)),
+    manualDurationS: z.optional(z.int().check(z.gte(10), z.lte(900))),
+    locationLabel: z.optional(z.string().check(z.trim(), z.maxLength(60))),
+    timezoneOffset: z.int().check(z.gte(-12), z.lte(14)),
+    latitude: z.number().check(z.gte(-90), z.lte(90)),
+    longitude: z.number().check(z.gte(-180), z.lte(180)),
     enableWeatherControl: z.boolean(),
-    telemetryIntervalMs: z.number().int().min(10000).max(3600000),
-    soilRawDry: z.number().int().min(100).max(4080),
-    soilRawWet: z.number().int().min(100).max(4080),
+    telemetryIntervalMs: z.int().check(z.gte(10000), z.lte(3600000)),
+    soilRawDry: z.int().check(z.gte(100), z.lte(4080)),
+    soilRawWet: z.int().check(z.gte(100), z.lte(4080)),
   })
-  .refine((data) => data.soilRawDry - data.soilRawWet >= 100, {
-    message:
-      'O valor ADC de Solo Seco deve ser pelo menos 100 unidades maior que o de Solo Molhado.',
-    path: ['soilRawDry'],
-  });
+  .check(
+    z.refine((data) => data.soilRawDry - data.soilRawWet >= 100, {
+      message:
+        'O valor ADC de Solo Seco deve ser pelo menos 100 unidades maior que o de Solo Molhado.',
+      path: ['soilRawDry'],
+    }),
+  );
 
 const availableOtaSigSchema = z.object({
-  sig_alg: z.string().trim().min(1).max(64).optional().nullable(),
-  signed: z.boolean().optional(),
+  sig_alg: z.nullable(z.optional(z.string().check(z.trim(), z.minLength(1), z.maxLength(64)))),
+  signed: z.optional(z.boolean()),
 });
 
 function parseSafeNumber(val: unknown, fallback: number): number {

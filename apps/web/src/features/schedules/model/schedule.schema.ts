@@ -21,7 +21,8 @@
  * =====================================================================================
  */
 
-import { z } from 'zod';
+// web 5.89.0 (WEB-PERF-02): `zod/mini`, a variante funcional do Zod 4. Valida igual e pesa ≈ 1/4 na primeira tela.
+import * as z from 'zod/mini';
 import {
   DEMO_MAX_SCHEDULE_DURATION_MIN,
   DEMO_MAX_SCHEDULE_DURATION_S,
@@ -37,45 +38,56 @@ import {
  * Valida estritamente horas de 00 a 23 e minutos de 00 a 59, dias de 1 a 7 sem duplicatas
  * e duração física geral de 1 a 15 minutos.
  */
-export const scheduleFormSchema = z.object({
-  label: z
-    .string()
-    .trim()
-    .min(1, 'Digite um nome para identificar o agendamento.')
-    .max(80, 'O nome do agendamento deve ter no máximo 80 caracteres.'),
-  time: z
-    .string()
-    .trim()
-    .regex(
-      /^([01][0-9]|2[0-3]):[0-5][0-9]$/,
-      'Informe um horário válido entre 00:00 e 23:59.',
+export const scheduleFormSchema = z
+  .object({
+    label: z
+      .string()
+      .check(
+        z.trim(),
+        z.minLength(1, 'Digite um nome para identificar o agendamento.'),
+        z.maxLength(80, 'O nome do agendamento deve ter no máximo 80 caracteres.'),
+      ),
+    time: z
+      .string()
+      .check(z.trim(), z.regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Informe um horário válido entre 00:00 e 23:59.')),
+    days: z
+      .array(z.int().check(z.gte(1), z.lte(7)))
+      .check(
+        z.minLength(1, 'Selecione pelo menos um dia da semana.'),
+        z.maxLength(7, 'Máximo de 7 dias da semana.'),
+      ),
+    durationMinutes: z.optional(
+      z
+        .int()
+        .check(
+          z.gte(1, 'A duração mínima é de 1 minuto.'),
+          z.lte(
+            OWNER_MAX_SCHEDULE_DURATION_MIN,
+            `Limite de segurança embarcado: máximo de ${OWNER_MAX_SCHEDULE_DURATION_MIN} minutos por ciclo.`,
+          ),
+        ),
     ),
-  days: z
-    .array(z.number().int().min(1).max(7))
-    .min(1, 'Selecione pelo menos um dia da semana.')
-    .max(7, 'Máximo de 7 dias da semana.'),
-  durationMinutes: z
-    .number()
-    .int()
-    .min(1, 'A duração mínima é de 1 minuto.')
-    .max(
-      OWNER_MAX_SCHEDULE_DURATION_MIN,
-      `Limite de segurança embarcado: máximo de ${OWNER_MAX_SCHEDULE_DURATION_MIN} minutos por ciclo.`,
-    )
-    .optional(),
-  durationSeconds: z
-    .number()
-    .int('A duração deve ser um número inteiro de segundos.')
-    .min(SCHEDULE_MIN_DURATION_S, `A duração mínima é de ${SCHEDULE_MIN_DURATION_S} segundos.`)
-    .max(OWNER_MAX_SCHEDULE_DURATION_S, `Limite de segurança embarcado: máximo de ${OWNER_MAX_SCHEDULE_DURATION_MIN} minutos por ciclo.`)
-    .optional(),
-  isEnabled: z.boolean(),
-  createdByDemo: z.boolean().optional(),
-  demoSessionId: z.string().trim().max(64).optional().nullable(),
-}).refine((v) => v.durationSeconds !== undefined || v.durationMinutes !== undefined, {
-  message: 'Escolha a duração da rega.',
-  path: ['durationSeconds'],
-});
+    durationSeconds: z.optional(
+      z
+        .int('A duração deve ser um número inteiro de segundos.')
+        .check(
+          z.gte(SCHEDULE_MIN_DURATION_S, `A duração mínima é de ${SCHEDULE_MIN_DURATION_S} segundos.`),
+          z.lte(
+            OWNER_MAX_SCHEDULE_DURATION_S,
+            `Limite de segurança embarcado: máximo de ${OWNER_MAX_SCHEDULE_DURATION_MIN} minutos por ciclo.`,
+          ),
+        ),
+    ),
+    isEnabled: z.boolean(),
+    createdByDemo: z.optional(z.boolean()),
+    demoSessionId: z.nullable(z.optional(z.string().check(z.trim(), z.maxLength(64)))),
+  })
+  .check(
+    z.refine((v) => v.durationSeconds !== undefined || v.durationMinutes !== undefined, {
+      message: 'Escolha a duração da rega.',
+      path: ['durationSeconds'],
+    }),
+  );
 
 /**
  * Valida a duração de um agendamento de acordo com o perfil do chamador:

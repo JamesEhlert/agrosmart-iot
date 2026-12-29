@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<!-- Modelo do poster (PORT-08). Os textos ficam em textos.json; quem monta a pagina e gerar_poster.mjs. -->
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<title>{{titulo_aba}}</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=block">
+<style>
+  :root { --ceu:#d5e6e8; --tinta:#14302b; --folha:#2e7d32; --agua:#0f6fae; --volta:#e2a21b; --papel:#fbfcf8; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1240px; height: 1754px; font-family: Archivo, "Liberation Sans", sans-serif; color: var(--tinta);
+         background: var(--ceu); position: relative; overflow: hidden; -webkit-print-color-adjust: exact; }
+  header { position: absolute; left: 64px; top: 52px; right: 64px; }
+  h1 { font-size: 97px; line-height: .93; font-weight: 800; font-stretch: 74%; letter-spacing: -.012em; }
+  header p { margin-top: 20px; max-width: 760px; font-size: 21px; line-height: 1.42; }
+  svg.cena { position: absolute; left: 0; top: 0; }
+  svg text { font-family: inherit; fill: var(--tinta); }
+  .no { font-size: 23px; font-weight: 750; font-stretch: 88%; }
+  .faz { font-size: 16px; }
+  .passo { font-size: 17px; font-weight: 800; fill: #fff; text-anchor: middle; }
+  .cano { font-size: 17px; font-weight: 700; }
+  .solo { position: absolute; left: 0; right: 0; top: 1034px; }
+  .camada { display: grid; grid-template-columns: 330px 1fr 236px; column-gap: 36px; align-items: center; padding: 0 64px; height: 112px;
+            color: #fdf6ea; }
+  .camada h2 { text-wrap: balance; font-size: 27px; line-height: 1.08; font-weight: 750; font-stretch: 82%; }
+  .camada p { text-wrap: pretty; font-size: 17.5px; line-height: 1.38; }
+  .prova b { display: block; font-size: 38px; line-height: 1; font-weight: 800; font-stretch: 76%; }
+  .prova span { text-wrap: balance; display: block; margin-top: 5px; font-size: 14.5px; line-height: 1.28; }
+  .c1 { background: #6d4a30; } .c2 { background: #5c3d29; } .c3 { background: #4c3223; } .c4 { background: #3d281d; } .c5 { background: #2f1f17; }
+  footer { position: absolute; left: 0; right: 0; bottom: 0; height: 160px; background: var(--papel); padding: 0 64px;
+           display: grid; grid-template-columns: 1fr 300px 96px; column-gap: 34px; align-items: center; }
+  footer p { font-size: 16px; line-height: 1.45; }
+  footer .link { font-size: 19px; line-height: 1.35; font-weight: 700; text-align: right; }
+  footer .link span { display: block; font-size: 15px; font-weight: 400; }
+  footer svg { width: 96px; height: 96px; display: block; }
+</style>
+</head>
+<body>
+<svg class="cena" width="1240" height="1040" viewBox="0 0 1240 1040" aria-hidden="true">
+  <!-- canteiro ao fundo -->
+  <path d="M0 960 C 260 918 520 944 760 936 S 1120 920 1240 940 V1040 H0Z" fill="#8fb67a"/>
+  <path d="M0 990 C 300 962 640 984 1240 966 V1040 H0Z" fill="#5d9150"/>
+
+  <!-- ida: o pedido desce ate a valvula -->
+  <path d="M210 512 H1010 Q1034 512 1034 536 V862" fill="none" stroke="var(--agua)" stroke-width="18" stroke-linecap="round"/>
+  <!-- volta: a confirmacao sobe da estacao ate a tela -->
+  <path d="M1118 862 V724 Q1118 700 1094 700 H210" fill="none" stroke="var(--volta)" stroke-width="18" stroke-linecap="round"/>
+  <path d="M250 497 l22 15 -22 15z M1019 806 l15 22 15 -22z" fill="#fff"/>
+  <path d="M1103 806 l15 -22 15 22z M322 685 l-22 15 22 15z" fill="#fff"/>
+  <!-- historico: ramal para o reservatorio -->
+  <path d="M1112 480 V404" fill="none" stroke="var(--folha)" stroke-width="10"/>
+
+  <!-- celular -->
+  <g>
+    <rect x="64" y="452" width="164" height="312" rx="24" fill="var(--tinta)"/>
+    <rect x="74" y="466" width="144" height="284" rx="13" fill="var(--papel)"/>
+    <text x="90" y="500" font-size="17" font-weight="700">{{tela_titulo}}</text>
+    <text x="90" y="524" font-size="14.5">{{tela_solo}}</text>
+    <rect x="86" y="542" width="120" height="44" rx="9" fill="var(--agua)"/>
+    <text x="146" y="570" font-size="16.5" font-weight="750" text-anchor="middle" style="fill:#fff">{{tela_botao}}</text>
+    <circle cx="98" cy="688" r="9" fill="var(--folha)"/><path d="M94 688 l3 4 6 -7" stroke="#fff" stroke-width="2.2" fill="none"/>
+    <text x="114" y="684" font-size="14.5" font-weight="700">{{tela_ok1}}</text>
+    <text x="114" y="702" font-size="14.5" font-weight="700">{{tela_ok2}}</text>
+  </g>
+
+  <!-- caixas da nuvem -->
+  <g fill="var(--papel)" stroke="var(--tinta)" stroke-width="2.5">
+    <rect x="330" y="456" width="254" height="112" rx="5"/>
+    <rect x="650" y="456" width="254" height="112" rx="5"/>
+    <rect x="650" y="644" width="254" height="112" rx="5"/>
+    <rect x="330" y="644" width="254" height="112" rx="5"/>
+    <rect x="964" y="470" width="212" height="272" rx="5"/>
+  </g>
+  <text class="no" x="350" y="500">{{no2}}</text><text class="faz" x="350" y="526">{{no2a}}</text><text class="faz" x="350" y="547">{{no2b}}</text>
+  <text class="no" x="670" y="500">{{no3}}</text><text class="faz" x="670" y="526">{{no3a}}</text><text class="faz" x="670" y="547">{{no3b}}</text>
+  <text class="no" x="984" y="568">{{no4}}</text>
+  <text class="faz" x="984" y="598">{{no4a}}</text><text class="faz" x="984" y="619">{{no4b}}</text><text class="faz" x="984" y="640">{{no4c}}</text><text class="faz" x="984" y="661">{{no4d}}</text>
+  <text class="no" x="670" y="688">{{no6}}</text><text class="faz" x="670" y="714">{{no6a}}</text><text class="faz" x="670" y="735">{{no6b}}</text>
+  <text class="no" x="350" y="688">{{no7}}</text><text class="faz" x="350" y="714">{{no7a}}</text><text class="faz" x="350" y="735">{{no7b}}</text>
+
+  <!-- reservatorio do historico -->
+  <g>
+    <path d="M1048 318 v78 q0 14 64 14 t64 -14 v-78" fill="var(--papel)" stroke="var(--tinta)" stroke-width="2.5"/>
+    <ellipse cx="1112" cy="318" rx="64" ry="14" fill="var(--papel)" stroke="var(--tinta)" stroke-width="2.5"/>
+    <text class="no" x="1112" y="362" text-anchor="middle" style="font-size:20px">DynamoDB</text>
+    <text class="faz" x="1112" y="385" text-anchor="middle" style="font-size:14.5px">{{hist}}</text>
+  </g>
+
+  <!-- estacao -->
+  <g>
+    <path d="M1180 862 v-46" stroke="var(--tinta)" stroke-width="4"/><circle cx="1180" cy="813" r="5" fill="var(--tinta)"/>
+    <rect x="968" y="858" width="224" height="106" rx="9" fill="var(--papel)" stroke="var(--tinta)" stroke-width="3"/>
+    <rect x="1140" y="876" width="38" height="24" rx="3" fill="var(--tinta)"/>
+    <path d="M1146 884 h22 M1146 892 h14" stroke="#7fe0a0" stroke-width="2.5"/>
+    <text class="no" x="986" y="894">{{no5}}</text>
+    <text class="faz" x="986" y="920">{{no5a}}</text><text class="faz" x="986" y="941">{{no5b}}</text>
+    <path d="M1080 964 V1000" stroke="var(--tinta)" stroke-width="3"/>
+    <path d="M1070 1000 h20 v28 l-4 12 h-4 v-26 h-4 v26 h-4 l-4 -12z" fill="var(--tinta)"/>
+    <text class="faz" x="1102" y="1016" style="fill:#fff;font-weight:650">{{sonda}}</text>
+  </g>
+  <!-- valvula e agua -->
+  <path d="M968 936 H826" stroke="var(--tinta)" stroke-width="7"/>
+  <path d="M806 914 l40 44 v-44 l-40 44z" fill="var(--agua)" stroke="var(--tinta)" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M826 936 V900 M810 900 H842" stroke="var(--tinta)" stroke-width="5" stroke-linecap="round"/>
+  <path d="M806 936 H730 V914" fill="none" stroke="var(--tinta)" stroke-width="7"/>
+  <g fill="none" stroke="var(--agua)" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 11">
+    <path d="M730 906 Q660 838 566 956"/><path d="M730 906 Q684 862 622 956"/><path d="M730 906 Q706 880 680 954"/>
+    <path d="M730 906 Q630 806 508 958"/>
+  </g>
+  <text class="cano" x="862" y="908" text-anchor="start">{{valvula}}</text>
+  <!-- mudas -->
+  <g id="mudas">{{mudas}}</g>
+  <!-- numeros do caminho -->
+  <g fill="var(--tinta)">
+    <circle cx="86" cy="446" r="16"/><circle cx="330" cy="456" r="16"/><circle cx="650" cy="456" r="16"/><circle cx="964" cy="470" r="16"/>
+    <circle cx="968" cy="858" r="16"/><circle cx="650" cy="644" r="16"/><circle cx="330" cy="644" r="16"/>
+  </g>
+  <g class="passos"><text class="passo" x="86" y="452">1</text><text class="passo" x="330" y="462">2</text><text class="passo" x="650" y="462">3</text>
+    <text class="passo" x="964" y="476">4</text><text class="passo" x="968" y="864">5</text><text class="passo" x="650" y="650">6</text><text class="passo" x="330" y="650">7</text></g>
+  <text class="cano" x="1018" y="786" text-anchor="end" style="fill:#0b5a8f">{{ida}}</text>
+  <text class="cano" x="1134" y="786" text-anchor="start" style="fill:#7c5600;font-stretch:80%">{{volta}}</text>
+</svg>
+
+<header>
+  <h1>{{h1}}</h1>
+  <p>{{intro}}</p>
+</header>
+
+<section class="solo">{{camadas}}</section>
+
+<footer>
+  <p>{{pilha}}</p>
+  <p class="link">agrosmart-v5.web.app/sobre<span>github.com/JamesEhlert/agrosmart-iot</span><span>James Ehlert</span></p>
+  {{qr}}
+</footer>
+</body>
+</html>

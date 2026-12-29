@@ -8,6 +8,7 @@ a prova.
 |---|---|
 | [Regras de negócio](regras-de-negocio.md) | Como o sistema decide: válvula, agendas, chuva, segurança física, convidado, histórico, OTA. |
 | [Papéis e permissões](papeis-e-permissoes.md) | Quem pode fazer o quê, e onde isso é conferido. |
+| [Máquinas de estado e relógios](maquinas-de-estado.md) | O que um comando, a válvula e uma atualização podem ser, o que os faz mudar e todos os prazos. |
 | [Modelo de dados](modelo-de-dados.md) | Coleções, tabelas, campos, ciclo de vida dos comandos, retenção. |
 | [Glossário](glossario.md) | O significado dos termos usados no projeto. |
 

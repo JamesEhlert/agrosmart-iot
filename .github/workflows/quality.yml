@@ -1,0 +1,136 @@
+# Checks about the checks: linting of the workflows and of the Python code, a coverage floor per cloud function,
+# a size ceiling for source files, and a weekly look for known vulnerabilities in the pinned dependencies.
+# The scheduled run exists because a repository that nobody pushes to still ages (CI-02).
+name: Quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 9 * * 1"   # Mondays, 09:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: Lint (workflows, Python, file sizes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+      - name: Install the tools (exact versions, with hashes)
+        run: python -m pip install --quiet --require-hashes -r .github/ci-requirements/quality.txt
+
+      # Official binary with its published SHA-256: changing the version means changing both values.
+      - name: actionlint (syntax, expressions and shell of every workflow)
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/al.tgz" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: zizmor (security of the workflows)
+        run: zizmor --offline .github/workflows
+
+      - name: ruff (defects only, no style rules)
+        run: ruff check .
+
+      - name: cppcheck (defects only) on the station and the watchdog
+        run: |
+          sudo apt-get install -y -q cppcheck >/dev/null
+          python -I tools/qa/analise_cpp.py
+
+      - name: Source file size ceiling
+        run: python -I tools/qa/tamanho_arquivos.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Documented clocks match the code
+        run: python -I tools/qa/conferir_relogios.py
+
+      - name: Every business rule points to a test or says it has none
+        run: python -I tools/qa/rastreabilidade.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Tests of the quality tools
+        run: |
+          python -B tools/qa/test_qa.py
+          python -B tools/qa/test_slo_mensal.py
+
+  coverage:
+    name: Coverage floor of the cloud functions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"   # same runtime as the deployed functions; other versions count branches differently
+      - name: Install the tools (exact versions, with hashes)
+        run: |
+          python -m pip install --quiet --require-hashes -r .github/ci-requirements/quality.txt
+          python -m pip install --quiet --require-hashes -r cloud/aws/tests/requirements-dev.txt
+      - name: Run both suites with coverage (lines and branches)
+        run: |
+          coverage run --branch --source=cloud/aws/lambdas -m unittest discover -s cloud/aws/tests -p 'test_*.py' 2>&1 | tail -3
+          coverage run --append --branch --source=cloud/aws/lambdas -m pytest -q -p no:cacheprovider cloud/aws/tests/caracterizacao | tail -2
+          coverage json -q -o "$RUNNER_TEMP/coverage.json"
+      # One floor per file: a single project-wide number would hide a function without tests behind the others.
+      - name: No function falls below its floor
+        run: python -I tools/qa/conferir_cobertura.py "$RUNNER_TEMP/coverage.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  upkeep:
+    name: Known vulnerabilities and end-of-support dates
+    # Only on the schedule and by hand: a new advisory or a date is news, not a defect of the change being pushed.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: End-of-support calendar (runtimes, toolchains, certificates)
+        run: python -I tools/qa/calendario.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Python (tests, build tools and the layer deployed with the functions)
+        run: |
+          python -m pip install --quiet --require-hashes -r .github/ci-requirements/quality.txt
+          for f in cloud/aws/tests/requirements-dev.txt .github/ci-requirements/*.txt cloud/aws/layers/*/requirements.txt; do
+            echo "== $f"
+            pip-audit --disable-pip --no-deps --progress-spinner off -r "$f"
+          done
+      - name: Web app (what reaches the browser)
+        working-directory: apps/web
+        run: npm audit --package-lock-only --omit=dev --audit-level=moderate
+      # Never shipped to anyone: a warning, so that a tool without a fix does not leave the weekly run red for months.
+      - name: Development-only packages (warning)
+        run: |
+          for d in apps/web docs/contratos cloud/firebase/rules-tests; do
+            if ! (cd "$d" && npm audit --package-lock-only --audit-level=high > "$RUNNER_TEMP/audit.txt" 2>&1); then
+              echo "::warning::$d: a development dependency has a high or critical advisory (npm audit)"
+              { echo "### $d (development only)"; echo '```'; grep -v '^npm notice' "$RUNNER_TEMP/audit.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done

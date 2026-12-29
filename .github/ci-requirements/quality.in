@@ -1,0 +1,6 @@
+# Ferramentas de verificacao do CI (workflow Quality). Versoes fixas; o .txt e gerado com hashes (Python 3.11):
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras -o quality.txt quality.in
+coverage==7.18.1
+pip-audit==2.10.1
+ruff==0.17.8
+zizmor==1.33.1

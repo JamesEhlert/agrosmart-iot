@@ -25,7 +25,7 @@ teste, uma medição ou uma decisão registrada.
 
 | O que está provado | Resultado | Prova |
 |---|---|---|
-| Nenhuma leitura perdida em 12,3 h sem internet (ensaio de bancada) | **1.528 de 1.528** leituras entregues depois da volta, 0 repetidas, conferidas pelo número de sequência | [Estudo de caso 2](docs/estudos-de-caso.md#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) |
+| Nenhuma leitura perdida em 12,3 h sem internet (ensaio de bancada) | **1.528 de 1.528** leituras entregues depois da volta, 0 repetidas, conferidas pelo número de sequência | [Estudo de caso 2](docs/estudos-de-caso.md#2-40-horas-sem-internet-e-as-duas-leituras-que-faltaram) |
 | Comando repetido executa uma vez só (testado no servidor, na estação e na bancada) | confirmações repetidas reconhecidas, 0 aberturas a mais | [ADR 0002](docs/adr/0002-idempotent-commands-with-durable-ack.md) |
 | Clique → válvula → confirmação da estação | ≈ **1,2 s** (bancada, 08/12/2026; percentis do uso real planejados) | [Cenário de qualidade Q-05](docs/arquitetura/README.md) |
 | Atualização de firmware adulterada é recusada | assinada (ECDSA P-256); no teste de segurança, **3 de 3** imagens adulteradas recusadas; volta automática | [ADR 0004](docs/adr/0004-signed-ota-without-secure-boot.md) |
@@ -33,7 +33,7 @@ teste, uma medição ou uma decisão registrada.
 | Alguém fica sabendo quando a estação some | e-mail cerca de 25 min depois da última leitura (medido em 11/12/2026), e outro quando ela volta | [Modos de falha, FM-09](docs/operacao/modos-de-falha.md) |
 
 **Escolha o seu caminho**
-- **1 minuto:** as telas abaixo ([todas as telas](docs/telas.md), no computador e no celular), ou a [página do projeto](https://agrosmart-v5.web.app/sobre): mapa interativo da arquitetura e
+- **1 minuto:** o [pôster de 1 página](docs/poster/poster.pt.pdf), as telas abaixo ([todas as telas](docs/telas.md), no computador e no celular), ou a [página do projeto](https://agrosmart-v5.web.app/sobre): mapa interativo da arquitetura e
   um simulador "E se…?" das falhas, sem login.
 - **10 minutos:** os nove [estudos de caso](docs/estudos-de-caso.md) (problema → decisão → resultado medido
   → prova) e os [diagramas da arquitetura](docs/arquitetura/README.md).
@@ -82,20 +82,21 @@ celular, estão na [galeria de telas](docs/telas.md).
 | Entrega e segurança | GitHub Actions (ações fixadas por SHA), gitleaks, OpenSSF Scorecard, SBOM, proveniência assinada, Dependabot, imagem Docker de testes, exportador do público por lista de permissões |
 
 ## Destaques de engenharia
-- **Comandos idempotentes:** cada comando tem um `command_id` único; repetir o mesmo número nunca abre a válvula duas vezes.
-- **Resiliência:** as leituras ficam numa fila no cartão microSD durante quedas de rede e são reenviadas em ordem. Uma queda de 12 horas foi auditada pelo número de sequência: **1.528 de 1.528 leituras entregues, nenhuma perdida ou repetida**.
+- **Comandos idempotentes:** cada comando tem um `command_id` único, conferido no servidor e na estação, e um LIGAR vence em 45 s; repetir o pedido não abre a válvula duas vezes.
+- **Resiliência:** as leituras ficam numa fila no cartão microSD durante quedas de rede e são reenviadas em ordem. Uma queda real de 40,7 horas, com dois cortes de energia, foi auditada pelo número de sequência: **as 4.862 leituras gravadas chegaram, nenhuma repetida**. A mesma conferência achou 2 leituras que um reinício programado descartou antes de gravar ([caso 2](docs/estudos-de-caso.md)).
 - **Segurança física:** tempo máximo de válvula aberta e estado desligado seguro em reinício, queda de energia ou de conexão.
 - **OTA assinado** (ECDSA P-256), conferido antes de baixar e antes de gravar, com volta automática; o download acontece logo depois de um reinício limpo, para o TLS ter memória contínua suficiente numa placa sem PSRAM.
 - **Controle de acesso no servidor** em todas as rotas, limites por usuário e por estação, 67 testes das regras do Firestore no emulador, passe de convidado com validade e revogação.
 - **Saúde dos sensores:** detecta umidade parada enquanto a temperatura varia e os dois termômetros independentes (AHT20 e BMP280) discordando.
 - **Dados em série temporal:** a leitura bruta nunca é apagada; uma função acionada pelo *stream* do banco mantém resumos de 15 minutos (quantidade, média, mínima e máxima) que podem ser recalculados quantas vezes for preciso. O gráfico de 1 ano lê cerca de 365 itens em vez de cerca de 1 milhão e ainda mostra os picos reais ([ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)).
-- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 881 testes automáticos (site 5.88.0) e testes de ponta a ponta num navegador de verdade.
+- **Site:** React + TypeScript, páginas sob demanda com orçamento de peso, tema escuro, acessibilidade, atalhos, versão para celular, 1039 testes automáticos (site 5.90.0) e testes de ponta a ponta num navegador de verdade, com guardas de 320 px e de acessibilidade (axe).
 
 ## Rodar na sua máquina
 Todos os comandos rodam a partir da raiz do repositório. Não precisa de conta na nuvem, de placa nem de segredo.
 
 **Tudo com um comando (Docker):** a imagem de testes tem as mesmas versões do CI (Node.js 22, Python 3.11,
-Java 21, g++, PlatformIO com a toolchain do ESP32) e roda todas as suítes abaixo.
+Java 21, g++, PlatformIO com a toolchain do ESP32) e roda todas as suítes abaixo, menos a do navegador.
+Com [dev containers](https://containers.dev/), "Reopen in Container" abre o mesmo ambiente no editor.
 ```bash
 docker compose run --rm testes          # tudo (a 1ª vez baixa as ferramentas: alguns minutos)
 docker compose run --rm testes rapido   # tudo menos compilar o firmware e os sanitizadores
@@ -107,10 +108,10 @@ cada parte separadamente:
 |---|---|---|---|
 | Site | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Testes, tipos, build de produção e orçamento de peso |
 | Site, ponta a ponta | Node.js 22 | `cd apps/web && npx playwright install chromium && npm run test:e2e` | A demo do convidado num navegador de verdade (computador e celular), com Firebase e API de mentira; sem estação nem nuvem ([detalhes, em inglês](docs/testing.md#end-to-end-tests-of-the-guest-demo-playwright)) |
-| Lógica do firmware | g++ (C++17), Python 3, git | veja abaixo | 7 suítes no PC (com Arduino, FreeRTOS, I²C e SD falsos), protótipos, flags e linker |
+| Lógica do firmware | g++ (C++17), Python 3, git | veja abaixo | Mais de 20 programas de teste no PC (com Arduino, FreeRTOS, I²C e SD falsos): válvula, comandos, ACK durável, fila do cartão com queda de energia, supervisor de saúde, assinatura do OTA; mais protótipos, flags e linker |
 | Build do firmware | [PlatformIO Core](https://platformio.org/install/cli) | `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run` | Imagem completa do ESP32 com segredos de exemplo |
 | Funções na nuvem | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install --require-hashes -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas com Firestore, IoT e DynamoDB falsos |
-| Regras do Firestore | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 60 testes no emulador local (projeto de demonstração) |
+| Regras do Firestore | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 67 testes no emulador local (projeto de demonstração) |
 
 Testes da lógica do firmware (só precisam dos cabeçalhos do ArduinoJson, na mesma versão do firmware):
 ```bash

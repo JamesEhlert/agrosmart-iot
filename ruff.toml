@@ -1,0 +1,26 @@
+# Lint do Python (CI-04): so regras que apontam defeito, nenhuma de estilo. O projeto nao e formatado por ferramenta de
+# proposito: reformatar as funcoes que estao em producao mudaria o hash do pacote sem mudar o comportamento.
+#   ruff check .                                   (na raiz do repositorio publico)
+#   ruff check --config public-docs/ruff.toml .    (no privado)
+target-version = "py311"      # mesmo runtime das Lambdas
+
+[lint]
+select = [
+  "E9",     # nao compila
+  "F",      # pyflakes: nome inexistente, import e variavel sem uso, f-string sem campo
+  "B006",   # lista ou dicionario como valor padrao de parametro (compartilhado entre chamadas)
+  "B007",   # variavel do laco nunca usada
+  "B018",   # expressao solta que nao faz nada (comparacao no lugar de atribuicao)
+  "B023",   # funcao criada num laco que enxerga so o ultimo valor da variavel
+  "PLE",    # erros do pylint (ordem de __all__, retorno em __init__ e parecidos)
+  "S102",   # exec
+  "S307",   # eval
+  "S602",   # shell=True com texto montado
+  "S605",   # os.system e parecidos
+]
+
+[lint.per-file-ignores]
+# As tres criam a funcao dentro do laco e a chamam na mesma volta, entao o valor visto e o certo.
+"**/AgroSmart_Scheduler_Logic.py" = ["B023"]
+"**/test_sendcommand_modulos.py" = ["B023"]
+"**/provar_onda_b.py" = ["B023"]

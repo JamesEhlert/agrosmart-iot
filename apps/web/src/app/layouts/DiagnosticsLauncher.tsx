@@ -76,11 +76,12 @@ export function DiagnosticsLauncher({ isDemoUser, buttonClassName = '' }: { isDe
         type="button"
         onClick={() => setOpen(true)}
         title="Registro de diagnóstico (testes de ponta a ponta)"
-        aria-label="Abrir registro de diagnóstico"
         className={`relative inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold transition ${buttonClassName}`}
       >
-        <Activity className="w-4 h-4" />
-        <span className="hidden xl:inline">Diagnóstico</span>
+        <Activity className="w-4 h-4" aria-hidden="true" />
+        {/* v5.89.0 (WEB-A11Y-03): o nome do botão vem do que se vê ("Diagnóstico 2"); abaixo de 1280 px a
+            palavra fica só para o leitor de tela, e o número ganha "erros"/"avisos" escondido. */}
+        <span className="sr-only xl:not-sr-only">Diagnóstico</span>
         {(errors > 0 || warns > 0) && (
           <span
             className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-extrabold flex items-center justify-center ${
@@ -88,6 +89,7 @@ export function DiagnosticsLauncher({ isDemoUser, buttonClassName = '' }: { isDe
             }`}
           >
             {errors > 0 ? errors : warns}
+            <span className="sr-only"> {errors > 0 ? (errors === 1 ? 'erro' : 'erros') : warns === 1 ? 'aviso' : 'avisos'}</span>
           </span>
         )}
       </button>

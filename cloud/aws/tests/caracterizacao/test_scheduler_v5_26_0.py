@@ -17,8 +17,7 @@ import datetime
 import importlib.util
 import sys
 import types
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 

@@ -88,6 +88,7 @@ void     sdMarkErrorAndTriggerReinit(const char* context);
 /** v5.32.2: segundos desde o último sdMarkErrorAndTriggerReinit (só faz sentido com sd_err > 0). */
 uint32_t sdSecondsSinceLastError();
 void     sdTryReinit();
+bool     sdIsMounted();  // v5.35.2 (FW-SD-REMOUNT-FRAG-01): montado agora (mesmo marcado com erro)
 
 bool     isValidJsonEnvelope(const char* line, uint32_t len);
 bool     sdAppendPendingLine(const char* line, uint32_t len);

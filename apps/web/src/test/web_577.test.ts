@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { chipTextColor, coverageSentence, SENSOR_SERIES } from '../features/telemetry/components/TelemetryChartCard';
+import { chipAccessibleName, chipTextColor, coverageSentence, SENSOR_SERIES } from '../features/telemetry/components/TelemetryChartCard';
 import { isAlertLog, matchesCategory, PRIMARY_LOG_CATEGORIES, stationDayLabel, stationTimeLabel } from '../features/events/model/logFilters';
 import type { ActivityLogModel } from '../features/events/model/event.types';
 import { joinTime, parseField, splitTime, stepTime } from '../features/schedules/model/timePicker';
@@ -33,7 +33,14 @@ describe('UX-14 Gráficos', () => {
     const shorts = SENSOR_SERIES.map((s) => s.short);
     expect(shorts).toEqual(['Solo', 'Umidade do ar', 'Temperatura', 'Pressão', 'Luz', 'Chuva', 'UV']);
     expect(new Set(shorts).size).toBe(shorts.length);
-    expect(src('features/telemetry/components/TelemetryChartCard.tsx')).toContain('aria-label={fullName}');
+    // v5.90.0 (WEB-TEST-01): em vez de ler o código-fonte, confere o resultado para cada sensor: o nome
+    // lido pelo leitor de tela traz o nome completo E o texto visível do chip (WCAG 2.5.3)
+    for (const s of SENSOR_SERIES) {
+      const fullName = `${s.label}${s.unit ? ` (${s.unit})` : ''}`;
+      const name = chipAccessibleName(s.short, fullName);
+      expect(name, s.key).toContain(fullName);
+      expect(name.toLowerCase(), s.key).toContain(s.short.toLowerCase());
+    }
   });
 
   it('WEB-577-03 frase da cobertura sem jargão (LTTB, DynamoDB, "amostradas")', () => {

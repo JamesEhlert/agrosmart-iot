@@ -35,6 +35,29 @@ export function isAirHumidityPlausible(humPct: number | null | undefined): boole
   return typeof humPct === 'number' && Number.isFinite(humPct) && humPct > 0 && humPct <= 100;
 }
 
+/**
+ * web 5.90.0 (WEB-SENSOR-RANGE-01): faixa do que a estação consegue medir em luz, chuva e UV.
+ * O firmware limita a luz e a chuva a 0..100 %, lê a chuva num ADC de 12 bits (0..4095) e calcula o
+ * UV como tensão ÷ 0,1 com teto de 3,3 V (no máximo 33). Número fora disso não é clima: é lixo de
+ * memória ou de gravação (o maior float do ESP32 é 3,4E+38). Antes o site prendia o valor na borda
+ * da faixa (lixo virava "100 %" ou "chuva detectada") e o UV não tinha teto (esticava o gráfico).
+ */
+export const PERCENT_SENSOR_SLACK = 1;
+export const RAIN_RAW_MAX_ADC = 4095;
+export const UV_INDEX_MAX = 33;
+export const UV_INDEX_SLACK = 0.5;
+
+/**
+ * Valor dentro da faixa (com uma folga pequena, de arredondamento) volta limitado à faixa;
+ * fora dela, ou que não é número finito, volta `null` = leitura inválida, que as telas mostram
+ * como "sem leitura" e os gráficos pulam.
+ */
+export function withinRangeOrNull(value: number | null | undefined, min: number, max: number, slack = 0): number | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  if (value < min - slack || value > max + slack) return null;
+  return Math.max(min, Math.min(max, value));
+}
+
 export function isSoilRawPlausible(soilRaw: number | null | undefined): boolean {
   if (soilRaw === null || soilRaw === undefined) return true;
   return Number.isFinite(soilRaw) && soilRaw >= SOIL_RAW_MIN_VALID && soilRaw <= SOIL_RAW_MAX_VALID;

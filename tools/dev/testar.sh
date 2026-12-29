@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# AgroSmart V5 - roda, com um comando, as MESMAS suites do CI (GitHub Actions) neste repositorio.
+# AgroSmart V5 - roda, com um comando, as suites de teste do CI (GitHub Actions) neste repositorio.
+# Fora daqui, so no CI: ponta a ponta do site (Playwright), gitleaks, CodeQL, Scorecard, lint, piso de cobertura e a
+# compilacao do supervisor C3 e do nucleo 3 (tabela em docs/testing.md).
 # Feito para rodar dentro da imagem de testes (tools/dev/Dockerfile, via `docker compose run --rm testes`),
 # mas funciona em qualquer Linux/macOS que tenha as ferramentas (Node 22, Python 3.11+, Java 21, g++).
 #
@@ -7,7 +9,7 @@
 #   bash tools/dev/testar.sh                 # tudo
 #   bash tools/dev/testar.sh rapido          # tudo menos a compilacao do firmware e os sanitizadores
 #   bash tools/dev/testar.sh nuvem site      # so as suites escolhidas
-# Suites: nuvem, regras, site, docs, firmware, firmware-san, firmware-build
+# Suites: nuvem, regras, site, docs, firmware, supervisor, firmware-san, firmware-build
 #
 # Seguranca: nao usa rede para falar com a AWS, o Firebase ou a estacao; nada toca a producao. A compilacao
 # do firmware usa o modelo publico de segredos (include/secrets.example.h) e RECUSA rodar se ja existir um
@@ -23,8 +25,8 @@ ARDUINOJSON_SRC="${ARDUINOJSON_SRC:-/opt/ArduinoJson/src}"
 SLOT_OTA=1966080   # app0/app1 em min_spiffs.csv (0x1E0000): o .bin precisa caber no slot de OTA
 export REDOCLY_TELEMETRY=off REDOCLY_SUPPRESS_UPDATE_NOTICE=true   # sem telemetria saindo do container
 
-TODAS=(nuvem regras site docs firmware firmware-san firmware-build)
-RAPIDO=(nuvem regras site docs firmware)
+TODAS=(nuvem regras site docs firmware supervisor firmware-san firmware-build)
+RAPIDO=(nuvem regras site docs firmware supervisor)
 if [ $# -eq 0 ]; then ESCOLHIDAS=("${TODAS[@]}")
 elif [ "$1" = "rapido" ]; then ESCOLHIDAS=("${RAPIDO[@]}")
 else ESCOLHIDAS=("$@"); fi
@@ -82,6 +84,11 @@ suite_firmware() {
   ARDUINOJSON_SRC="$ARDUINOJSON_SRC" bash firmware/station/test_host/rodar_todos.sh
 }
 
+# SUP-CI-01: o supervisor externo ESP32-C3 (maquina de estados, protocolo, bateria e guardas do codigo)
+suite_supervisor() {
+  bash firmware/supervisor-c3/test_host/rodar_todos.sh
+}
+
 suite_firmware_san() {
   local dir
   dir="$(mktemp -d)"
@@ -106,8 +113,10 @@ suite_firmware_build() {
   pio run -e esp32doit-devkit-v1
   local bin=.pio/build/esp32doit-devkit-v1/firmware.bin tam ver
   tam=$(stat -c%s "$bin")
-  ver=$(sed -nE 's/.*-D FW_VERSION=\\"([0-9.]+)\\".*/\1/p' platformio.ini)
-  grep -aq "$ver" "$bin" || { echo "FW_VERSION $ver nao encontrada na imagem"; return 1; }
+  ver=$(sed -nE 's/.*-D FW_VERSION=\\"([0-9.]+)\\".*/\1/p' platformio.ini | head -1)
+  # versao vazia casaria com qualquer imagem, e o ponto do grep comum casa com qualquer letra
+  [ -n "$ver" ] || { echo "FW_VERSION nao encontrada no platformio.ini"; return 1; }
+  grep -aqF "$ver" "$bin" || { echo "FW_VERSION $ver nao encontrada na imagem"; return 1; }
   [ "$tam" -lt "$SLOT_OTA" ] || { echo "imagem ($tam B) nao cabe no slot de OTA ($SLOT_OTA B)"; return 1; }
   echo "firmware $ver: $tam B ($((tam * 100 / SLOT_OTA))% do slot de OTA) sha256 $(sha256sum "$bin" | cut -d' ' -f1)"
 }
@@ -121,6 +130,7 @@ for s in "${ESCOLHIDAS[@]}"; do
     site) rodar site suite_site ;;
     docs) rodar docs suite_docs ;;
     firmware) rodar firmware suite_firmware ;;
+    supervisor) rodar supervisor suite_supervisor ;;
     firmware-san) rodar firmware-san suite_firmware_san ;;
     firmware-build) rodar firmware-build suite_firmware_build ;;
     *) echo "suite desconhecida: $s (use: ${TODAS[*]} ou rapido)"; exit 2 ;;

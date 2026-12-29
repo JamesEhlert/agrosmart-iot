@@ -27,7 +27,7 @@ It is built like production software: each claim below points to a test, a measu
 
 | What is proven | Result | Evidence |
 |---|---|---|
-| No reading lost in a 12.3 h internet outage (bench test) | **1,528/1,528** readings delivered after reconnection, 0 duplicates, checked by sequence number | [Case study 2](docs/estudos-de-caso.md#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) |
+| No reading lost in a 12.3 h internet outage (bench test) | **1,528/1,528** readings delivered after reconnection, 0 duplicates, checked by sequence number | [Case study 2](docs/estudos-de-caso.md#2-40-horas-sem-internet-e-as-duas-leituras-que-faltaram) |
 | A repeated command runs once (tested on the server, the station and the bench) | duplicate confirmations recognised, 0 extra valve openings | [ADR 0002](docs/adr/0002-idempotent-commands-with-durable-ack.md) |
 | Click → valve → confirmation from the station | ≈ **1.2 s** (bench, 8 Dec 2026; percentiles from real use are planned) | [Quality scenario Q-05](docs/arquitetura/README.md) |
 | A tampered firmware update is refused | signed (ECDSA P-256); in the security test **3/3** tampered images rejected; automatic rollback | [ADR 0004](docs/adr/0004-signed-ota-without-secure-boot.md) |
@@ -35,7 +35,7 @@ It is built like production software: each claim below points to a test, a measu
 | Someone is told when the station goes silent | e-mail ≈ 25 min after the last reading (measured on 11 Dec 2026), and again when it is back | [Failure modes, FM-09](docs/operacao/modos-de-falha.md) |
 
 **Pick your path**
-- **1 minute:** the screenshots below ([every screen](docs/telas.md), desktop and phone), or open the [live project page](https://agrosmart-v5.web.app/sobre): an interactive
+- **1 minute:** the [one-page poster](docs/poster/poster.en.pdf), the screenshots below ([every screen](docs/telas.md), desktop and phone), or open the [live project page](https://agrosmart-v5.web.app/sobre): an interactive
   architecture map and a "what if…?" failure simulator, in Portuguese, no login needed.
 - **10 minutes:** nine [case studies](docs/estudos-de-caso.md) (problem → decision → measured result → proof)
   and the [architecture diagrams](docs/arquitetura/README.md). Both in Portuguese.
@@ -115,15 +115,15 @@ flowchart LR
 ## Engineering highlights
 | Area | What was done |
 |---|---|
-| Command safety | Every command carries a unique `command_id`; the station deduplicates it (idempotency), so a retry never opens the valve twice |
-| Offline resilience | Readings go to a write-ahead queue on microSD and are replayed in order after an outage; a 12-hour outage was audited by sequence number with **1,528/1,528 readings delivered, none lost or duplicated** |
+| Command safety | Every command carries a unique `command_id`; the server and the station both deduplicate it (idempotency), and an "on" command expires after 45 s, so a retry does not open the valve twice |
+| Offline resilience | Readings go to a write-ahead queue on microSD and are replayed in order after an outage. A 40.7-hour outage with two power cuts was audited by sequence number: **all 4,862 stored readings were delivered, none duplicated**. The audit also found 2 readings that a planned restart had dropped before they were stored ([case 2](docs/estudos-de-caso.md)) |
 | Physical safety | Maximum valve-open time, safe OFF state on reboot, brownout or lost connection; stale commands are rejected after reconnection |
 | Firmware updates | OTA images are signed (ECDSA P-256) and verified before download and before flashing, with automatic rollback; the download runs right after a clean reboot so TLS gets a large contiguous heap block on a board without PSRAM |
 | Access control | Device ownership checked on the server for every route (no IDOR); per-user and per-station rate limits; 67 Firestore rules tests in the emulator; guest passes expire and can be revoked |
 | Device identity | One X.509 certificate per station, MQTT over mutual TLS, per-thing topics and policies |
 | Sensor health | Per-channel fault detection: humidity frozen while temperature moves, and the two independent thermometers (AHT20 vs BMP280) drifting apart |
 | Time-series data | Raw readings are never deleted; a stream-triggered function keeps idempotent 15-minute rollups (count, mean, min, max), so a one-year chart reads about 365 items instead of about a million and still shows real spikes ([ADR 0017](docs/adr/0017-fifteen-minute-rollups-for-long-charts.md)) |
-| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 881 unit tests (web 5.88.0) plus end-to-end tests in a real browser |
+| Web app | React + TypeScript, lazy-loaded pages with a size budget, dark mode, accessible dialogs, keyboard shortcuts, mobile layout, 1039 unit, component and contract tests (web 5.90.0) plus end-to-end tests in a real browser, including 320 px and axe accessibility guards |
 
 ## Measured results
 | Metric | Value |
@@ -131,15 +131,17 @@ flowchart LR
 | Click → valve open → confirmation | ≈ 1.2 s (bench, 8 Dec 2026) |
 | Valve switching at the pin | ≈ 44 ms |
 | Signed OTA (1.19 MB, clean-boot download) | ≈ 60 s |
-| 12-hour internet outage | 1,528/1,528 readings delivered after reconnection (≈ 1,500 replayed in 12 min) |
-| Web app initial load (gzip) | ≈ 281 KB (CI fails above 300 KB) |
+| 12.3-hour internet outage (planned) | 1,528/1,528 readings delivered after reconnection (≈ 1,500 replayed in 12 min) |
+| 40.7-hour internet outage (real, 27 Dec 2026) | 4,862/4,862 stored readings delivered in 40 min, 0 duplicated; 2 more were lost before being stored, fix written |
+| Web app initial load (gzip) | ≈ 144 KB on the login and About pages; Firestore loads only after sign-in (CI fails above 180 KB) |
 | Security tests | 12/12 MQTT injection attempts rejected · 3/3 OTA tampering attempts rejected |
 
 ## Run it on your machine
 All commands run from the repository root. No cloud account, board or secret is needed.
 
 **Everything with one command (Docker):** the test image has the same tool versions as CI (Node.js 22,
-Python 3.11, Java 21, g++, PlatformIO with the ESP32 toolchain) and runs every suite below.
+Python 3.11, Java 21, g++, PlatformIO with the ESP32 toolchain) and runs every suite below except the browser one.
+With [dev containers](https://containers.dev/), "Reopen in Container" gives you the same environment in the editor.
 ```bash
 docker compose run --rm testes          # everything (first run downloads the tools: a few minutes)
 docker compose run --rm testes rapido   # everything except the ESP32 build and the sanitizers
@@ -151,7 +153,7 @@ its own:
 |---|---|---|---|
 | Web app | Node.js 22 | `cd apps/web && npm ci && npm test && npm run build` | Unit/component tests, type check, production build, bundle budget |
 | Web app, end to end | Node.js 22 | `cd apps/web && npx playwright install chromium && npm run test:e2e` | The guest demo in a real browser (desktop and phone) with fake Firebase and API; no station or cloud ([details](docs/testing.md#end-to-end-tests-of-the-guest-demo-playwright)) |
-| Firmware logic | g++ (C++17), Python 3, git | see below | 7 host test suites (fakes for Arduino, FreeRTOS, I²C and SD), prototype, build-flag and link checks |
+| Firmware logic | g++ (C++17), Python 3, git | see below | More than 20 host test programs (fakes for Arduino, FreeRTOS, I²C and SD): valve, commands, durable ACK, SD queue with power cuts, health supervisor, OTA signature; plus prototype, build-flag and link checks |
 | Firmware build | [PlatformIO Core](https://platformio.org/install/cli) | `cd firmware/station && cp include/secrets.example.h include/secrets.h && pio run` | Full ESP32 image with placeholder secrets |
 | Cloud functions | Python 3.11+, Node.js 20+ | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install --require-hashes -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` | Lambdas with fake Firestore, IoT and DynamoDB clients |
 | Firestore rules | Node.js 22, Java 21 | `bash cloud/firebase/rules-tests/run_testes.sh` | 67 rules tests on the local emulator (demo project) |
@@ -167,6 +169,7 @@ On Windows, run the bash commands in WSL or Git Bash (PlatformIO and the web app
 ```
 apps/web/                    React dashboard (Vite, TanStack Query, Zod, ECharts, Tailwind) + Vitest suites
 firmware/station/            ESP32 firmware (PlatformIO, Arduino, FreeRTOS)
+firmware/supervisor-c3/      External ESP32-C3 watchdog that restarts a frozen station, with its own host tests
 firmware/station/test_host/  Firmware logic tests on the PC (g++), with fakes and build checks
 cloud/aws/lambdas/           AWS Lambda functions (Python) and the Firebase authorizer (Node.js)
 cloud/aws/tests/             Lambda unit and characterization tests (no AWS access)
@@ -180,8 +183,10 @@ docs/hardware/               Station hardware: bill of materials, pinout, genera
 docs/operacao/               Failure modes (FMEA) and operator runbooks (Portuguese)
 docs/estudos-de-caso.md      Nine real problems, each with the measured result and its evidence (Portuguese)
 .github/workflows/           CI: web, firmware, cloud functions, Firestore rules, secret scan, docs,
-                             OpenSSF Scorecard, SBOM export and signed releases (actions pinned by SHA)
+                             lint and coverage, daily live site check, OpenSSF Scorecard, SBOM export and
+                             signed releases (actions pinned by SHA)
 .github/scripts/             Release notes generator (from CHANGELOG.md) and its tests
+tools/qa/                    Coverage floor, file size ceiling, documented clocks, end-of-support calendar, live site check
 ```
 Secrets, certificates, account IDs and endpoints are **not** in this repository. Configuration values are placeholders, and `firmware/station/include/secrets.example.h` shows exactly what a real station needs.
 

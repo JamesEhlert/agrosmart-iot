@@ -111,7 +111,7 @@ export const TCC_TITLE = 'Modelagem e prototipagem de um sistema de irrigação 
  */
 export const STATION_IN_GARDEN = false;
 
-export const SITE_TESTS_FLOOR = 830;  // v5.87.0: 838 testes; v5.86.0: 788 testes; v5.85.0: 766 testes; v5.84.0: 749 testes; v5.83.0: 713 testes; v5.82.1: 694 testes (piso honesto, até 10% abaixo); v5.81.3: 670
+export const SITE_TESTS_FLOOR = 900;  // v5.90.0: 1039 testes; v5.89.0: 923 testes; v5.87.0: 838 testes; v5.86.0: 788 testes; v5.85.0: 766 testes; v5.84.0: 749 testes; v5.83.0: 713 testes; v5.82.1: 694 testes (piso honesto, até 10% abaixo); v5.81.3: 670
 
 const SECTIONS = [
   { id: 'visao', label: 'Visão geral' },
@@ -389,7 +389,7 @@ const MILESTONES: ReadonlyArray<{ when: string; title: string; text: string; lin
   { when: 'dez/2026', title: 'Confirmação que resiste a rede bloqueada', text: 'Incidente real investigado com os registros da nuvem e do navegador; a tela ganhou um segundo caminho de confirmação.' },
   { when: 'dez/2026', title: 'Sensor de pressão e aviso de chuva provável', text: 'AHT20 e BMP280: a queda da pressão em 3 h, cruzada com a previsão, avisa chuva; dois termômetros revelam sensor travado.' },
   { when: 'dez/2026', title: 'Repositório reproduzível com CI', text: 'Qualquer pessoa clona e roda os testes; 10 verificações automáticas no GitHub e nota de segurança do OpenSSF Scorecard.' },
-  { when: 'dez/2026', title: 'Documentação de engenharia', text: 'Arquitetura arc42, modelo de ameaças, análise de modos de falha, 16 decisões registradas e esquema elétrico conferido contra o firmware.' },
+  { when: 'dez/2026', title: 'Documentação de engenharia', text: 'Arquitetura arc42, modelo de ameaças, análise de modos de falha, 17 decisões registradas e esquema elétrico conferido contra o firmware.' },
   { when: 'dez/2026', title: 'Refatoração em produção com prova', text: 'A função de comandos virou módulos sem mudar nenhum teste de comportamento, com versão imutável e volta automática no deploy.' },
   { when: 'dez/2026', title: 'Operação: alertas e versões assinadas', text: 'E-mail quando a estação para de mandar leituras e quando volta; alarme também para falhas que terminariam como “sucesso”; cada versão publicada com notas e proveniência assinada.' },
   { when: 'dez/2026', title: 'Testes com um comando', text: 'Uma imagem Docker com as mesmas versões do CI roda todas as suítes (firmware, nuvem, regras e site) numa máquina qualquer.' },
@@ -664,9 +664,9 @@ export function AboutProjectPage() {
             <div className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1.5 text-[12px]">
               <span className="px-2 py-0.5 rounded-md bg-[#3949AB] text-white font-bold text-[11px] h-fit">CHAVE</span>
               <span className="text-ink-soft"><strong>estação</strong> + <strong>data/hora</strong> (consulta por período é rápida)</span>
-              <span className="px-2 py-0.5 rounded-md bg-[#7986CB] text-white font-bold text-[11px] h-fit">DADOS</span>
+              <span className="px-2 py-0.5 rounded-md bg-[#5C6BC0] text-white font-bold text-[11px] h-fit">DADOS</span>
               <span className="text-ink-soft">solo, ar, pressão, luz, UV, chuva, válvula, sinal Wi-Fi, memória, firmware</span>
-              <span className="px-2 py-0.5 rounded-md bg-[#9FA8DA] text-white font-bold text-[11px] h-fit">PRÓXIMO</span>
+              <span className="px-2 py-0.5 rounded-md bg-[#9FA8DA] text-[#1A237E] font-bold text-[11px] h-fit">PRÓXIMO</span>
               <span className="text-ink-soft">resumos por hora e por dia para gráficos de meses e anos</span>
             </div>
           </div>

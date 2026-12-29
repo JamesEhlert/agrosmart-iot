@@ -10,7 +10,7 @@
  */
 
 import { useContext } from 'react';
-import { DeviceContext, DeviceContextValue } from '../../../app/providers/AppProviders';
+import { DeviceContext, type DeviceContextValue } from '../model/deviceContext';
 
 export function useSelectedDevice(): DeviceContextValue {
   return useContext(DeviceContext);

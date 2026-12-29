@@ -1,9 +1,9 @@
 # Arquitetura do AgroSmart V5 (arc42)
 
-**Versão:** 1.0 · **Data:** 2026-12-09 · **Versões descritas:** firmware 5.31.0, site 5.68.0, Comandos 5.43.0
-(as demais estão na [política de versões](../versionamento.md)). **Revisão de 15/12/2026:** contagens de testes,
-riscos e dívida técnica conferidos de novo; a estrutura (seções 3 a 8) continua valendo para as versões atuais, que estão no
-[CHANGELOG](../../CHANGELOG.md).
+**Versão:** 1.0 · **Data:** 2026-12-09 · **Revisões:** 15/12/2026 e 25/12/2026 (função de resumos na tabela de
+contêineres, OTA com experiência de 24 h, validade do LIGAR, contagens de testes, decisões e dívida técnica conferidas
+de novo). A estrutura (seções 3 a 8) vale para as versões atuais; os números de versão ficam num lugar só, a
+[política de versões](../versionamento.md), e o histórico no [CHANGELOG](../../CHANGELOG.md).
 
 Este documento segue o modelo **arc42**: 12 seções que respondem, em ordem, o que o sistema precisa
 alcançar, com quais limites, como está dividido, como as partes conversam e o que ainda é risco. Os
@@ -110,7 +110,7 @@ aplicativo de celular (o Flutter está pausado), irrigação por setores, mediç
 |---|---|---|
 | Site ↔ API | HTTPS + token do Firebase | [OpenAPI](../contratos/openapi.yaml), conferido contra o código no CI |
 | Nuvem ↔ estação | MQTT 3.1.1 sobre TLS mútuo | [AsyncAPI](../contratos/asyncapi.yaml), conferido contra o código no CI |
-| Site ↔ Firestore | SDK do Firebase + regras | [Papéis e permissões](../especificacao/papeis-e-permissoes.md), 60 testes no emulador (R01–R60) |
+| Site ↔ Firestore | SDK do Firebase + regras | [Papéis e permissões](../especificacao/papeis-e-permissoes.md), 67 testes no emulador (R01–R67) |
 | Agendador → Open-Meteo | HTTPS, sem chave | Só leitura da previsão; falha não bloqueia a agenda (RN-032) |
 
 ## 4. Estratégia de solução
@@ -165,7 +165,7 @@ flowchart LR
   GW --> TEL
   CMD --> FS
   CMD -- "publica comando" --> IOT
-  CMD -- "link de 10 min" --> S3
+  CMD -- "link de 15 min" --> S3
   TEL --> DDB
   TEL --> FS
   SCH --> FS
@@ -190,10 +190,11 @@ flowchart LR
 | Regras do Firestore | Quem lê e escreve o quê, conferido no servidor do Google | [`firestore.rules`](../../cloud/firebase/firestore.rules) |
 | Autorizador | Confere o token do Firebase antes de qualquer função ([ADR 0006](../adr/0006-api-authorizer-cache-300s.md)) | [`AgroSmart_Firebase_Authorizer`](../../cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/) |
 | SendCommand | Posse da estação, limites, passes do convidado, reserva atômica do comando, OTA | [`AgroSmart_V5_SendCommand`](../../cloud/aws/lambdas/AgroSmart_V5_SendCommand/) |
-| GetTelemetry | Leituras (última ou faixa reduzida), com posse conferida | [`AgroSmart_V5_GetTelemetry`](../../cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/) |
+| GetTelemetry | Leituras com posse conferida e limite por pessoa: as últimas direto da tabela bruta; períodos longos pelos resumos de 15 min, com no máximo 400 pontos por gráfico (RN-056, RN-083) | [`AgroSmart_V5_GetTelemetry`](../../cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/) |
 | Scheduler_Logic | Agendas, previsão, umidade-meta, comandos sem confirmação | [`AgroSmart_Scheduler_Logic`](../../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/) |
 | AckToFirestore | Aplica a confirmação da estação e devolve o recibo | [`AgroSmart_V5_AckToFirestore`](../../cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/) |
 | PresenceToFirestore | Online/offline da estação | [`AgroSmart_V5_PresenceToFirestore`](../../cloud/aws/lambdas/AgroSmart_V5_PresenceToFirestore/) |
+| TelemetryRollup | Lê o *stream* da tabela de leituras e refaz, a partir da leitura bruta, os resumos de 15 min de cada dia (contagem, média, mínimo e máximo); a leitura bruta nunca é apagada ([ADR 0017](../adr/0017-fifteen-minute-rollups-for-long-charts.md)) | [`AgroSmart_V5_TelemetryRollup`](../../cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/) |
 | Estação | Sensores, válvula, fila no SD, OTA, botões, display | [`firmware/station/`](../../firmware/station/) |
 
 ### 5.2 Dentro da estação (C4 nível 3)
@@ -285,7 +286,7 @@ sequenceDiagram
   S->>F: transação: posse, válvula livre, reserva do command_id
   S->>I: publica no tópico de comando da estação
   I->>E: entrega (TLS mútuo)
-  E->>E: descarta repetido, confere validade de 120 s, abre com teto
+  E->>E: descarta repetido, confere a validade (45 s no LIGAR, RN-004), abre com teto
   E->>I: ACK started (guardado na NVS até o recibo)
   I->>A: regra
   A->>F: comando confirmado + histórico
@@ -375,13 +376,14 @@ sequenceDiagram
   T->>W: Atualizar firmware
   W->>S: comando ota (só titular)
   S->>S: confere assinatura, versão maior e estação pronta (RN-080, RN-081)
-  S->>E: manifesto assinado + link de 10 min
+  S->>E: manifesto assinado + link de 15 min
   E->>E: recusa se a válvula estiver aberta e reinicia limpo para ter memória
-  E->>B: baixa (retoma até 10 vezes em 8 min)
+  E->>B: baixa (retoma até 10 vezes, em até 12 min)
   E->>E: confere tamanho, SHA-256 e ECDSA, e troca de partição
   E->>E: 90 s conectada e memória folgada?
   alt saudável
-    E->>E: aprova a versão
+    E->>E: aprova a versão e começa a experiência de 24 h
+    Note over E: 3 travamentos em 24 h: fecha a válvula,<br/>volta para a anterior e bloqueia a nova
   else falhou
     E->>E: volta sozinha para a anterior e bloqueia a nova
   end
@@ -396,7 +398,7 @@ flowchart TB
   end
   subgraph AWS["AWS · us-east-2 · conta única"]
     APIGW["API Gateway REST, estágio prod"]
-    LAMB["6 Lambdas ativas (Python 3.11 e Node.js)<br/>+ 2 ferramentas de manutenção inativas"]
+    LAMB["7 Lambdas ativas (Python 3.11 e Node.js)<br/>+ 2 ferramentas de manutenção inativas"]
     IOTC["IoT Core: 1 Thing, 1 certificado, 3 regras"]
     DATA["DynamoDB (3 tabelas) · S3 (3 buckets) · SSM"]
     OBS["CloudWatch: logs 30 dias, 9 alarmes ·<br/>CloudTrail · Budgets · Device Defender"]
@@ -425,7 +427,7 @@ flowchart TB
 |---|---|---|
 | Lambdas | Script gerado por ferramenta (DIAGNOSTICO, CONFIRMO, CONFERIR) no CloudShell | Pacote anterior guardado, versão imutável e desfazer ([RB-08](../operacao/runbooks/rb-08-desfazer-deploy-lambda.md)) |
 | Firmware | Imagem assinada no computador do autor, publicada no S3, instalada por OTA | Partição anterior na estação, com volta automática |
-| Site e regras | Build no computador do autor; Firebase Hosting e regras pelo Cloud Shell | Versão anterior do Hosting; backup do conjunto de regras |
+| Site e regras | Script de publicação no computador do autor: testes, build, prévia, confirmação digitada e deploy (regras antes do site), conferindo a versão no ar | Versão anterior do Hosting; backup do conjunto de regras |
 | Infraestrutura (alarmes, permissões, chaves) | Pacotes `infra N` com trava no SDK (só as escritas do modo) | Estado de antes guardado e desfazer gerado antes de mudar |
 | Repositório público | Exportador no computador do autor, só depois do merge e do deploy | Tag `ponto-restauracao-*` e backup ZIP |
 
@@ -433,7 +435,7 @@ flowchart TB
 
 ### 8.1 Segurança
 - **Defesa em camadas:** o site esconde o que o papel não permite, mas quem decide é o servidor (regras
-  do Firestore e funções). Detalhes no [modelo de ameaças](../seguranca/modelo-de-ameacas.md) (37 ameaças
+  do Firestore e funções). Detalhes no [modelo de ameaças](../seguranca/modelo-de-ameacas.md) (43 ameaças
   STRIDE) e nos [papéis e permissões](../especificacao/papeis-e-permissoes.md).
 - **Menor privilégio:** um papel IAM por função, com recursos exatos (tabela, tópico, pasta, parâmetro);
   credenciais no Parameter Store como SecureString, lidas só pela função que precisa.
@@ -493,7 +495,13 @@ As decisões ficam em [ADRs](../adr/README.md) curtos (contexto, decisão, conse
 | [0008](../adr/0008-docs-as-code-with-verified-contracts.md) | Documentação como código, com contratos conferidos contra o código |
 | [0009](../adr/0009-composition-root-for-the-command-function.md) | Raiz de composição para dividir a função de comandos |
 | [0010](../adr/0010-local-fail-safe-valve.md) | A estação garante sozinha o estado seguro da válvula |
+| [0012](../adr/0012-stay-on-arduino-core-2-for-the-field.md) | Ficar no núcleo Arduino 2.x no campo |
+| [0013](../adr/0013-no-app-check-for-the-public-demo.md) | Sem App Check na demonstração pública |
+| [0014](../adr/0014-ota-only-in-the-field-with-probation.md) | No campo só OTA, com período de experiência de 24 h |
+| [0015](../adr/0015-test-image-only-on-ubuntu-lts.md) | Imagem de testes só em Ubuntu LTS |
+| [0016](../adr/0016-manual-deploys-with-diagnose-and-confirm.md) | Deploys manuais com DIAGNOSTICO e CONFIRMO |
 | [0017](../adr/0017-fifteen-minute-rollups-for-long-charts.md) | Resumos de 15 minutos para gráficos longos, com a leitura bruta guardada ([plataforma de dados](plataforma-de-dados.md)) |
+| [0018](../adr/0018-docker-verifies-it-does-not-run-the-system.md) | O Docker serve para verificar o sistema, não para rodá-lo |
 
 ## 10. Requisitos de qualidade
 
@@ -514,7 +522,7 @@ Cada cenário diz o estímulo, a resposta esperada e a medida, e aponta a prova.
 | Q-11 | Segurança | Alguém tenta adivinhar passes → barrado, sem travar o convidado legítimo | 6/min por IP; 30 falhas → 10 min de bloqueio dos códigos errados; o certo sempre entra | RN-051 |
 | Q-12 | Segurança | Imagem de firmware adulterada → recusada | 3/3 em bancada | RN-082 |
 | Q-13 | Custo | Pico de pedidos abusivos → contido sem fatura | limites por rota e por pessoa; alarme de 4XX; orçamento de US$ 1 | D-01, D-05 |
-| Q-14 | Manutenção | Mudar um limite no código sem atualizar o contrato → o CI falha | 25 conferências | ADR 0008 |
+| Q-14 | Manutenção | Mudar um limite no código sem atualizar o contrato → o CI falha | 31 conferências | ADR 0008 |
 | Q-15 | Manutenção | Uma versão nova de função com defeito → volta ao código anterior | ~1 min, conferido por hash | RB-08 |
 | Q-16 | Privacidade | Um log de 30 dias vaza → não identifica ninguém | IP como HMAC com chave secreta; sem e-mail ou UID completo | LGPD O5 |
 
@@ -529,7 +537,7 @@ e [modos de falha](../operacao/modos-de-falha.md#7-onde-investir-o-que-a-anális
 | Acesso físico à estação revela certificado e Wi-Fi | Aceito | Sem Secure Boot (ADR 0004); troca de certificado documentada (RB-07) |
 | Estação offline: as agendas param até ela voltar | Média | E-mail em cerca de 25 min (medido em 11/12/2026; alarme `AgroSmart-V5-Estacao-Offline`); RB-01; depois de 24 h sem a nuvem, rega de emergência local 1 vez por dia (firmware 5.33.0, FM-09) |
 | Sem WAF e sem GuardDuty | Aceito | Custo; limites e alarmes cobrem o porte |
-| Contas de serviço antigas do Google | Em andamento | Leitura retirada das permissões e chaves já desativadas; apagar a partir de 12/12 |
+| Contas de serviço antigas do Google | Em andamento | Leitura retirada das permissões e chaves já desativadas; falta apagar as chaves e os 2 parâmetros antigos (passo irreversível, com DIAGNOSTICO e confirmação) |
 
 **Dívida técnica:**
 
@@ -540,7 +548,7 @@ e [modos de falha](../operacao/modos-de-falha.md#7-onde-investir-o-que-a-anális
 | SendCommand ainda com ~2.100 linhas de lógica no arquivo principal | Revisão mais lenta | Onda (c) **adiada de propósito**: o que sobrou fala com o Firestore em transação, e dividir agora aumenta o risco em produção ([guia da função, seção 9](funcao-de-comandos.md)). O arquivo encolhe quando as rotas antigas do passe forem apagadas (SC-05) |
 | Rotas legadas do passe ativas por padrão (P-07) | Superfície extra | Medir o uso e desligar |
 | Python 3.11 nas Lambdas: fim do suporte da AWS em 30/06/2027 | Atualização obrigatória | Migrar para 3.12 ou 3.13 antes da data |
-| Limite de 20 agendas aplicado só no site (RN-026) | Um cliente modificado passaria do limite | Reforço no servidor |
+| ~~Limite de 20 agendas aplicado só no site (RN-026)~~ | Resolvido | Desde o agendador 5.34.0 (16/12/2026) o servidor também aplica: acima de 20, as excedentes são puladas com o motivo no histórico |
 | Script de reprocessamento das regras do IoT não existe (OPS-01) | Reprocessar é manual | Especificado no RB-09 |
 
 ## 12. Glossário

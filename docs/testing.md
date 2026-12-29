@@ -10,25 +10,38 @@ bench, with measurements recorded in UTC.
 | Web app | `apps/web/src/test/` | Node.js (Vitest) | `cd apps/web && npm test` |
 | Web app, end to end | `apps/web/e2e/` | Playwright + Chromium (desktop and phone), fake Firebase and API | `cd apps/web && npx playwright install chromium && npm run test:e2e` |
 | Firmware logic | `firmware/station/test_host/` | g++ on the PC, no board | `bash firmware/station/test_host/rodar_todos.sh` |
-| Firmware build | `firmware/station/` | PlatformIO | `pio run` with `secrets.example.h` |
+| Watchdog logic (ESP32-C3) | `firmware/supervisor-c3/test_host/` | g++ on the PC, no board | `bash firmware/supervisor-c3/test_host/rodar_todos.sh` |
+| Firmware build | `firmware/station/`, `firmware/supervisor-c3/` | PlatformIO | `pio run` with `secrets.example.h` |
 | Cloud functions | `cloud/aws/tests/` | Python `unittest` + `pytest` (characterization), no AWS access | `python -m unittest discover -s cloud/aws/tests -p "test_*.py"` + `pip install -r cloud/aws/tests/requirements-dev.txt && python -m pytest cloud/aws/tests/caracterizacao` |
 | Security rules | `cloud/firebase/rules-tests/` | Firestore emulator (demo project) | `bash cloud/firebase/rules-tests/run_testes.sh` |
 | Hardware and cloud | bench station + production cloud | real ESP32, real AWS and Firebase | serial logs, DynamoDB audits (below) |
 
-Every row except the last runs in GitHub Actions on each release (see the badges in the README).
+Every row except the last runs in GitHub Actions on each release (see the badges in the README) and once a week,
+so a change outside this repository (a toolchain, a runner image) shows up even when nothing is published.
 
 ## Everything with one command (Docker)
 `docker compose run --rm testes` builds the test image (`tools/dev/Dockerfile`) and runs
 `tools/dev/testar.sh` inside it: the same commands as the CI workflows, in this order — cloud functions,
 Firestore rules, web app (tests, build, bundle budget), documentation checks, firmware host tests, the same
-tests under AddressSanitizer + UndefinedBehaviorSanitizer, and the ESP32 build with placeholder secrets.
+tests under AddressSanitizer + UndefinedBehaviorSanitizer, and the ESP32 build with placeholder secrets. The
+ESP32-C3 watchdog tests run right after the station's.
 `docker compose run --rm testes rapido` skips the last two; `docker compose run --rm testes nuvem site`
 runs only the suites named.
 
 - **Same versions as CI:** Ubuntu 24.04 with g++ 13 (the GitHub runner), Node.js 22, Python 3.11 (the Lambda
   runtime), Java 21, the PlatformIO and Python
   test packages from the same hash-pinned lists, ArduinoJson v6.21.5, the npm lock files. The Firestore
-  emulator is downloaded while the image is built, so the rules suite does not download anything.
+  emulator is downloaded while the image is built; the rules suite still installs its npm packages on its first
+  run, so that run needs the network.
+- **What stays in CI only:**
+
+  | Check | Why it is not in the image |
+  |---|---|
+  | End-to-end browser tests | They need Chromium; one command installs it (table above) |
+  | gitleaks, CodeQL, OpenSSF Scorecard | They read the Git history or GitHub's own data |
+  | Lint, coverage floor, vulnerability scan (`quality.yml`) | They check the code, not the behaviour; each is one command in `tools/qa/` or `ruff check .` |
+  | Arduino core 3 build and ESP32-C3 build | Each needs another toolchain of about 1 GB |
+
 - **Layers from stable to volatile:** tools, then pinned dependencies, then the code. Changing only code
   rebuilds in seconds.
 - **No secrets inside:** `.dockerignore` keeps out `secrets.h`, `.env` files, keys and certificates even if a
@@ -38,10 +51,26 @@ runs only the suites named.
   reported a false `-Wformat-truncation` in a test that passes a deliberately small buffer, while the CI's
   g++ 13 does not — exactly the "works on my machine" difference the image exists to remove. The base is
   now the runner's own Ubuntu 24.04.
+- **Editor:** `.devcontainer/` opens the same image in VS Code or GitHub Codespaces.
+- **It verifies, it does not run the product:** the reason is in [ADR 0018](adr/0018-docker-verifies-it-does-not-run-the-system.md).
 - **It does not rot:** the "Test image" workflow builds it and runs every suite on `main` and every Monday.
 - **Windows:** install Docker Desktop (free for personal use; it uses WSL 2), open a terminal in the
   repository folder and run the same command.
 
+## Quality gates and upkeep
+`quality.yml` and `live-check.yml` keep watch over what the suites do not see. Each line is a small script in
+`tools/qa/`, with its own tests, that runs on any PC:
+
+| Gate | What fails |
+|---|---|
+| Lint (`ruff.toml`, cppcheck, actionlint, zizmor) | Defect rules only, no style: undefined names, unused code, out-of-bounds and uninitialised C++, unsafe workflow patterns |
+| Coverage floor per Lambda file (`conferir_cobertura.py`) | A file that drops below its recorded floor. The floor is what exists today, not a target |
+| Source file ceiling (`tamanho_arquivos.py`) | A new file above 1,500 lines, or one of the listed exceptions growing |
+| Documented clocks (`conferir_relogios.py`) | A deadline in [state machines and clocks](especificacao/maquinas-de-estado.md) that differs from the code |
+| Rule traceability (`rastreabilidade.py`) | A business rule without a test that does not say so, or that points to a test that no longer exists |
+| End-of-support calendar (`calendario.py`) | A runtime, toolchain or certificate past its date without a recorded decision; warns 120 days before |
+| Static RAM of the firmware (`firmware.yml`) | A build that leaves less room for the heap than TLS needs |
+| Live site (`vigia_site.py`, daily) | The published site, its security headers, the 401 of the API without a token or its CORS answer to another site |
 
 ## Firmware: test the logic without the board
 Decision rules live in small modules under `firmware/station/include/core/` and `src/core/`
@@ -58,8 +87,8 @@ them. That keeps the rules deterministic and testable on a PC:
   datasheet (25.08 °C, 1006.53 hPa).
 - **Build guards.** `verificar_declaracoes.py` flags a function prototype copied into a `.cpp` that
   no longer matches its header. `verificar_flags.py` checks that the version and feature flags in
-  `platformio.ini` agree with the firmware defaults. `link/checar_link.sh` compiles all 24 source
-  files with `-Werror` against stub libraries and reports any call that would fail at link time.
+  `platformio.ini` agree with the firmware defaults. `link/checar_link.sh` compiles every firmware source
+  file (27 in December 2026) with `-Werror` against stub libraries and reports any call that would fail at link time.
   It also proves that the public `secrets.example.h` compiles. That check exists because a real
   build once passed the syntax check and failed in the linker.
 - **Sanitizers.** CI runs the same suites a second time compiled with AddressSanitizer and
@@ -73,8 +102,20 @@ Vitest covers schemas (Zod parsing of every telemetry field, including missing a
 values), pure models (pressure tendency, rain risk, notifications, schedule conflicts, CSV export
 with formula-injection protection), API clients with mocked `fetch`, and contracts on the source
 itself (for example: a guest never sees the delete action, no page imports a forbidden collection,
-the dark theme stays in sync with the color classes, color pairs keep a minimum contrast). The
-production build fails if the initial JavaScript exceeds 300 KB gzip or any page exceeds 60 KB.
+the dark theme stays in sync with the color classes, color pairs keep a minimum contrast). ESLint
+(typescript-eslint, React hooks and jsx-a11y) runs first with zero warnings allowed; since web 5.90.0 it also
+enforces the layers (a feature never imports from `app/` or `pages/`) and forbids browser dialogs.
+
+The production build has a **size budget** (`apps/web/scripts/check-budget.mjs`): it fails if the initial
+JavaScript exceeds 180 KB gzip (it is about 144 KB since web 5.89.0), if any page exceeds 60 KB, or if the
+signed-in Monitor exceeds 350 KB. Since web 5.89.0 the Firestore SDK loads only after sign-in, and two guards keep
+it that way: the build fails if Firestore is reachable from what the first screen loads, and a unit test walks
+the static import graph from the entry file and fails if it reaches Firestore or the signed-in frame.
+
+`npm run perf:lab` (`apps/web/scripts/medir-abertura.mjs`, since web 5.90.0) times the two public pages on a
+simulated phone (4× slower CPU, 1.6 Mbps, 150 ms latency, cold cache) against the production build and prints the
+largest paint, first paint and layout shift. It is a local comparison tool and **not** a CI gate: timing on shared
+runners varies too much to fail a build, so the size budget above is what blocks a regression.
 
 Since web 5.87.0 the valve command is also tested **by running the real hook** (`valvula_comando_hook.test.ts`,
 mounted with `jsdom`, cloud calls replaced by stubs): two requests in a row send one command, a confirmation
@@ -99,7 +140,7 @@ as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud ac
   production.
 - Data is fictitious (`apps/web/e2e/fixtures.ts`): example station, example coordinates, example names.
 
-What it proves (24 scenarios; 23 run on both screen sizes and 1 only on desktop = 47 runs):
+What it proves (32 scenarios; 27 run on both screen sizes and 5 on one only = 59 runs):
 
 | Scenario | What must happen |
 |---|---|
@@ -126,6 +167,14 @@ What it proves (24 scenarios; 23 run on both screen sizes and 1 only on desktop 
 | Reading without the soil moisture field | The top card says "soil without a reading"; it never shows 0 % or "all good" |
 | Rapid taps on the valve button (web 5.88.0) | Tapping every 150 ms while the station confirms sends exactly one "on"; after a short pause "stop" works on the first tap; tapping on after the stop never starts another watering |
 | Closing a dialog | After closing the schedule form and the station picker with Esc, focus is back on the button that opened them |
+| Login opens on the Guest tab (web 5.89.0) | A first-time visitor lands on the Guest tab, which is the left one; nothing is requested from any other host |
+| Unsaved settings | Switching tabs in Settings with an unsaved change asks first; "keep editing" keeps what was typed, "discard" switches, and nothing is written |
+| Leaving Settings by a menu link (web 5.90.0) | With an unsaved change, a menu link asks first; "keep editing" stays on the page with what was typed, "discard and leave" goes to the other page, and nothing is written |
+| Schedule changed on another device | The edit form is open, another device changes the same schedule, and saving writes nothing and names what changed; saving again overwrites knowingly |
+| 320 px wide: owner screens | No screen of the signed-in area scrolls sideways at 320 px |
+| 320 px wide and axe: public screens | Login and About do not scroll sideways at 320 px and axe finds no serious or critical violation (WCAG 2.1 A and AA) |
+| axe: owner screens, dark theme | No serious or critical violation on the 8 screens of the signed-in area (Monitor, Charts, Readings, Schedules, Logs, Settings, About and the design page) |
+| axe: owner screens, light theme | Same check with the light theme, where small coloured text is most likely to lose contrast |
 | Deep link without a session | Opening `/charts` signed out lands on the login (which has a `main` landmark and one visible level-1 heading) and, after signing in, on `/charts` |
 
 How to run it:
@@ -145,18 +194,18 @@ image has no browser yet, so `docker compose run --rm testes` does not run this 
   presence handler and the display-button burst ACK.
 - **Business-rule tests** (`cloud/aws/tests/caracterizacao/test_regras_sendcommand.py` and
   `test_regras_agendador.py`, 73 tests, pytest) prove one rule each, named after it (`test_rn005_...`):
-  allowed actions, 1–900 s duration, 120 s validity, busy valve and "OFF is always accepted", per-station
+  allowed actions, 1–900 s duration, command validity (45 s for ON, 120 s for the others), busy valve and "OFF is always accepted", per-station
   burst guard, OTA lock, the scheduler's decision chain and its order, fail-closed telemetry, the per-run
   limits, Open-Meteo outages and the unconfirmed-command sweep. Each was checked against deliberately broken
   code (14 of 14 mutations caught) and against a frozen clock, so no test depends on how fast the runner is.
-- **Characterization tests** (`cloud/aws/tests/caracterizacao/`, 93 tests plus 35 guard tests for the module split, pytest) pin down what the
+- **Characterization tests** (`cloud/aws/tests/caracterizacao/`, 272 tests plus 35 guard tests for the module split, pytest; counted in December 2026) pin down what the
   command function and the scheduler do today, before they are split into modules: command
   authorship and reserved prefixes, guest-pass claim and lockout, guest limits at their exact
   boundaries, OTA refusals (same version, downgrade, unknown version, missing or tampered signature),
   time zones per station and rain forecast. They are the safety net for refactoring: same inputs,
   same outputs. Each one is linked from the business rule it proves (`docs/especificacao/`).
 - **Firestore rules** run in the official emulator with owner, owner with an unverified e-mail,
-  guest pass (current and replaced session), intruder and anonymous contexts (R01–R60), including
+  guest pass (current and replaced session), intruder and anonymous contexts (R01–R67), including
   the rule that only the owner may delete audit history.
 
 ## Documentation as tested code
@@ -177,6 +226,8 @@ flipped, a branch removed) and the suite must fail. Recent examples:
 | Web 5.67.0: pressure tendency and rain-risk rules | 10 | 10 |
 | Web 5.84.0: overlapping schedules (5-minute gap, circular week, paused, self-edit) | 10 | 9 (+1 equivalent: whole-minute durations give the same answer with whole-minute start times) |
 | SendCommand 5.40.0: rate limiter | 8 | 8 |
+| Cloud functions audit, 23 Dec 2026: the rollup function and two rule modules of SendCommand | 278 | 163 (59 %); the 115 survivors became the list of tests to add, and line coverage alone (70.5 %) had not shown them |
+| Web 5.87.0: the valve command hook (two requests in a row, an "on" confirmation taken for a stop, leaving the screen mid-wait) | 6 | 3 at first; each of the 3 that slipped through now fails at least one test |
 
 ## On the bench and in the cloud
 Some properties only exist on real hardware, so they are measured there:
@@ -193,13 +244,21 @@ Some properties only exist on real hardware, so they are measured there:
   the pin ≈ 44 ms.
 
 ## Release gates
-Every release of the private repository runs a script that will not publish unless every step passes:
+Every change reaches `main` of the private repository through a pull request, and every release runs one script on
+the author's computer that will not publish unless every step passes:
 
-1. Restore-point tag pushed to GitHub and a ZIP backup of every file about to change.
-2. Patch applied only if each target file still has the expected SHA-256 (nothing is overwritten blindly).
-3. Lambda tests, web tests, type check, production build and bundle budget; for firmware, the
-   host tests (run before every delivery) and the real PlatformIO build.
-4. Guards on the built site: no owner e-mail in the bundle, the expected version in `version.json`.
-5. Deploy, then confirm that the version served online is exactly the one just built.
+1. The pull-request checks: secret scan, a preview of this public repository (exporter, gitleaks, contracts, links
+   and diagrams), cloud-function tests, Firestore rules in the emulator and the end-to-end test of the web app;
+   firmware changes also run the host tests, the OTA signature test with real Mbed TLS and the PlatformIO build.
+2. The release script refuses production code that does not match the release type (web app, rules, firmware
+   already on the station through the signed OTA, cloud function already deployed with a matching manifest).
+3. Restore-point tag pushed to GitHub and a ZIP backup of every file about to change.
+4. Tests on the author's computer (cloud functions always; web tests, type check, production build and bundle
+   budget when the web app changed), then guards on the built site: no owner e-mail in the bundle, the expected
+   version in `version.json`.
+5. Deploy with a typed confirmation (rules before the web app), then confirm that the version served online is
+   exactly the one just built. Cloud functions are deployed earlier, from AWS CloudShell, with a read-only
+   diagnosis, a confirmation, an immutable version and a generated undo script
+   ([ADR 0016](adr/0016-manual-deploys-with-diagnose-and-confirm.md)).
 6. Public export: allowlist, private list of forbidden values, secret patterns, a self-test that must
    catch fake secrets, and gitleaks. Only then is this repository updated.

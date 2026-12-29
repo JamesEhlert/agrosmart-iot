@@ -66,6 +66,7 @@
  */
 #include "hal/sd_telemetry_wal.h"
 #include "config/board_pins.h"
+#include "core/health_rules.h"
 #include "core/log_gate.h"
 #include "core/sd_layout.h"
 #include "core/sd_space.h"
@@ -662,6 +663,11 @@ void sdReconcilePendingState(const char* reason) {
   unlockSem(sdMutex);
 }
 
+// v5.35.2 (FW-SD-REMOUNT-FRAG-01): o cartão está montado (estruturas do FAT alocadas), mesmo que marcado
+// com erro? A tarefa de rede usa para comparar a memória antes e depois de uma REmontagem.
+static volatile bool s_sdMounted = false;
+bool sdIsMounted() { return s_sdMounted; }
+
 bool sdBeginWithFreq(uint32_t freqHz) {
   SPI.begin(18, 19, 23, SD_CS_PIN);
   bool ok = SD.begin(SD_CS_PIN, SPI, freqHz, "/sd", SD_MAX_OPEN_FILES);  // v5.32.2 (FW-SD-RAM-01)
@@ -681,6 +687,7 @@ bool sdInit() {
     bool ok = sdBeginWithFreq(SD_SPI_FREQ_PRIMARY);
     if (!ok) ok = sdBeginWithFreq(SD_SPI_FREQ_FALLBACK);
     g_sdOk = ok;
+    s_sdMounted = ok;  // v5.35.2 (FW-SD-REMOUNT-FRAG-01)
     g_queueBytesDirty.store(true);
     s_sdStatsOk = false;      // v5.30.0: cartão (re)montado: mede o espaço de novo
     g_sdSpaceKnown.store(false);
@@ -865,11 +872,15 @@ bool sdAppendPendingLine(const char* line, uint32_t len) {
       if (sizeReal != sizeBefore) {   // gravou pela metade (ou demais): sela a cauda
         sdSealTornTailLocked(seg);
       }
-      // v5.29.0 (FW-SD-10): até 2 novas tentativas (a 2a depois de uma pausa curta) antes de
-      // desistir e remontar o cartão, que custa RAM.
-      for (uint32_t tryN = 0; tryN < 2 && !okWrite; tryN++) {
+      // v5.29.0 (FW-SD-10): novas tentativas (a 2a depois de uma pausa curta) antes de desistir e
+      // remontar o cartão, que custa RAM. v5.35.2 (FW-SD-REMOUNT-FRAG-01): 2 -> SD_APPEND_RETRY_MAX (4),
+      // com pausas crescentes (60, 250 e 750 ms). Em 6 dias de caixa-preta, 33 de 37 falhas passaram na
+      // 2a ou 3a gravação; as 4 que remontaram fragmentaram a memória e a remontagem não curou a falha.
+      for (uint32_t tryN = 0; tryN < SD_APPEND_RETRY_MAX && !okWrite; tryN++) {
         if (tryN > 0) {
-          vTaskDelay(pdMS_TO_TICKS(SD_APPEND_RETRY_DELAY_MS));
+          vTaskDelay(pdMS_TO_TICKS(sdremount::retryDelayMs(tryN, SD_APPEND_RETRY_DELAY_MS,
+                                                             SD_APPEND_RETRY_DELAY2_MS,
+                                                             SD_APPEND_RETRY_DELAY3_MS)));
           uint32_t sNow = walFileSizeLocked(path);
           if (sNow != s2Last) sdSealTornTailLocked(seg);   // a tentativa anterior gravou pela metade
         }

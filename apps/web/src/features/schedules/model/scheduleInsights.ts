@@ -115,15 +115,18 @@ export function findConflicts(list: ScheduleModel[], gapS = 0): Map<string, stri
     return false;
   };
   const out = new Map<string, Set<string>>();
+  const link = (from: string, to: string) => {
+    const set = out.get(from) ?? new Set<string>();
+    set.add(to);
+    out.set(from, set);
+  };
   for (let i = 0; i < wins.length; i += 1) {
     for (let j = i + 1; j < wins.length; j += 1) {
       const a = wins[i];
       const b = wins[j];
       if (a.id === b.id || !overlaps(a, b)) continue;
-      if (!out.has(a.id)) out.set(a.id, new Set());
-      if (!out.has(b.id)) out.set(b.id, new Set());
-      out.get(a.id)!.add(b.id);
-      out.get(b.id)!.add(a.id);
+      link(a.id, b.id);
+      link(b.id, a.id);
     }
   }
   return new Map([...out].map(([k, v]) => [k, [...v]]));

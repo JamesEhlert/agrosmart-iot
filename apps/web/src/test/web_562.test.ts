@@ -60,7 +60,7 @@ describe('Web v5.62.0 — telemetria schema 3 (firmware 5.30.1)', () => {
       verifyFails: 0, repairs: 0, lost: 0, writeErrors: 0, queueFull: 0,
     });
     expect(t.recovery).toEqual({
-      safeMode: null, crashStreak: 0, i2cErrors: 0, i2cRecoveries: 0, ahtFrozen: false, telemetryTrimmed: 0,
+      safeMode: null, crashStreak: 0, i2cErrors: 0, i2cRecoveries: 0, ahtFrozen: false, telemetryTrimmed: 0, crashSlow: 0,
     });
     expect(describeRecovery(t.recovery)).toBeNull();
   });

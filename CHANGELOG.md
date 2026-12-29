@@ -21,13 +21,244 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
-## [repo 1.16.27] — Unreleased
+## [repo 1.16.34] — Unreleased
+
+### Added
+- **Quality workflow** (`quality.yml`): Python lint with defect rules only (ruff), cppcheck on both firmwares, workflow lint (actionlint, zizmor), a
+  coverage floor per Lambda file, a source file ceiling, documented deadlines compared with the code, and a check that
+  every business rule points to an existing test or says it has none. Once a week it also looks for known vulnerabilities
+  in pinned dependencies and for runtimes about to lose support. The scripts are in `tools/qa/`, with their own tests.
+- **Daily live check** (`live-check.yml`): the published site answers, sends its security headers, and the API refuses a
+  request without a token and grants no CORS permission to another site. No secret and no write.
+- **Firmware CI** builds the station on both Arduino cores (2.0.17 and 3.x) and the ESP32-C3 watchdog, with a ceiling for
+  static RAM. The Docker test image runs the watchdog tests too.
+- **Dev container** (`.devcontainer/`): the test image, opened in the editor.
+- `docs/especificacao/maquinas-de-estado.md`: state machines of the command, the valve and the firmware update, and one
+  timeline with all 24 deadlines of the system.
+- Runbooks RB-11 (compromised account) and RB-12 (restore from scratch; written, not rehearsed yet).
+- [What it costs to run](docs/operacao/custos.md) with 1, 10 and 100 stations, computed by `tools/qa/custos.py` from the
+  number of messages, writes and calls the code makes, plus the limits that break before the cost does.
+- [Service level objectives](docs/operacao/metas-de-servico.md) and a read-only monthly report (`tools/qa/slo_mensal.py`):
+  confirmed commands, readings without gaps, API availability and valve safety. Safety is counted case by case, never averaged,
+  by comparing two independent sources: the command records and the valve state inside each reading.
+- [One-page poster](docs/poster/poster.en.pdf) of the whole system, in English and Portuguese, printable on A4.
+- [ADR 0018](docs/adr/0018-docker-verifies-it-does-not-run-the-system.md): Docker verifies the system, it does not run it.
+- Test that the helpers copied across the Lambda functions behave the same and that no log line carries a full user ID,
+  e-mail or token.
+
+### Changed
+- Every test workflow also runs once a week, and checkouts no longer keep the GitHub token on disk.
+- `release_notes.py` warns when a published section still says "Unreleased", appears twice or has text glued to it.
+- Contract tooling: Redocly CLI 2.91.0 and jsdom 31.3.0 (0 known vulnerabilities).
+
+### Fixed
+- **Claims that went further than the code.** A queued reading leaves the station after 75 seconds of stable connection, not
+  "when the cloud confirms it"; the station and scheduler paths do not pass through the JWT authorizer. Case study 2 now
+  tells the real 40.7-hour outage of December 27: all 4,862 stored readings arrived, none twice, and 2 readings were lost
+  before being stored.
+
+## [web 5.90.0] — Unreleased
+
+Structural batch of the front-end audit. No screen changes its layout.
+
+### Added
+- **Repeated station crashes have their own alert.** Firmware 5.35.2 and later reports `sys.crash_slow`, a level
+  from 0 to 8 that rises on each crash restart and drops by one every 12 hours without a crash. From level 5 the
+  app used to show a generic "general alert". It now says what happened, the level and what to check (power
+  supply, newer firmware), and that the alert clears after about two days without a crash.
+- **A schedule changed on another device is no longer overwritten silently.** Saving an edit runs inside a
+  Firestore transaction that compares the stored schedule with what the form was opened with. If it changed,
+  nothing is written and the form names the fields that changed; saving again overwrites knowingly. If it was
+  deleted, the form says so. Firestore rules are unchanged.
+- **Leaving Settings with unsaved changes asks first** on any in-app link, and closing or reloading the tab
+  triggers the browser's own warning. The browser's back button is not covered.
+- **A misconfigured build says what is missing.** On start the app checks its seven configuration variables.
+  Placeholder values, an API address without `https`, or one carrying credentials or query parameters lead to a
+  "configuration incomplete" screen that lists variable **names** and the kind of problem, never a value.
+
+### Fixed
+- **An absurd number in a sensor reading is shown as "no reading".** A corrupted reading can carry a value such
+  as 3.4E+38. Soil, air and pressure already rejected out-of-range values; light, rain and UV pinned the value to
+  the edge of the range, so garbage became "100 %", "rain detected" (on screen only: the rain interlock lives in
+  the firmware) or, for UV, which had no ceiling, stretched the chart axis. Values outside what the station can
+  measure are now left without a reading on cards, charts and CSV; only rounding overshoot is clamped.
+
+### Changed
+- **A refused command is explained by a code, not by reading the sentence.** When the command function answers
+  409 (station busy), the app used to pick its message by matching the response text with a regular expression.
+  It now reads `reason`, the stable code sent by the command function from 5.49.0 on (running schedule, manual
+  watering still held by the server, another watering, firmware update in progress, repeated request). Text
+  matching remains only as a fallback for an older function or an unknown code, and it is what keeps the
+  "send safety stop" shortcut available when the server still holds a manual watering.
+- **Layers are enforced by lint.** The session and station contexts moved from `app/` into their features, the
+  guest-pass expiry guard became a hook around a pure decision function, and ESLint now fails when `features/`
+  imports from `app/` or `pages/`, or when `shared/` imports from any of the three.
+- Browser dialogs (`alert`, `confirm`, `prompt`) are forbidden by ESLint (`no-alert`); two tests that read source
+  code as text were replaced by behaviour checks.
+
+### Performance
+- `npm run perf:lab` measures how long the public pages take to show on a simulated phone (4× slower CPU,
+  1.6 Mbps, 150 ms latency) against the production build, with no third-party service. Three cold loads with the
+  same ruler: web 5.88.0 takes 2.68 s (login) and 3.28 s (About) to the largest paint; this version takes 1.87 s
+  and about 2.5 s (2.48 to 2.57 s over three runs of the tool), with no layout shift. The gain comes from loading Firestore only after sign-in (web 5.89.0). The
+  measurement is a local tool, not a CI gate, because timing on shared runners varies too much to fail a build.
+- First screen 144.7 KB of JavaScript (gzip; limit 180), signed-in Monitor 324.3 KB (limit 350).
+
+### Tests
+- 1039 unit tests (86 files) and 32 end-to-end scenarios.
+
+### Known gap
+- The guest (demo) view does not receive `sys.crash_slow` yet: the telemetry function in production projects a fixed
+  list of fields for guests and this one is not on it, so the repeated-crash alert shows for the owner only. The
+  field joins the guest projection in tel 5.34.0. Until then the projection test names it as decided and pending,
+  and fails if the name is no longer read by the app or is already delivered.
+
+## [web 5.89.0] — Unreleased
+
+Second and third batches of the front-end audit: weight, tooling and accessibility guards.
+
+### Performance
+- **The first screen is half the size.** The Firestore SDK (about 81 KB gzip) and the frame of the signed-in area
+  are now downloaded only after sign-in. The login and About pages load **143.8 KB** of JavaScript (gzip) instead
+  of 292.6 KB; the static import graph from the entry file went from 92 to 38 modules. To hide the wait, a browser
+  that has had a session before starts the download with the page, and the login screen starts it by itself 2.5 s
+  later while idle. If the download fails the user gets the "service unavailable, try again" screen; access is
+  never granted on failure. Measured cost: the signed-in Monitor totals 322.1 KB (it was 312.0 KB).
+- Validation moved to `zod/mini` (same library, tree-shakeable functional API); same rules, 18 KB less.
+- **Tighter build budget:** the initial JavaScript limit went from 300 KB to **180 KB**, the signed-in Monitor has
+  its own limit (350 KB), and the build fails if Firestore finds its way back into the first screen.
+- The diagnostic log has a `perf.first_screen` line (first paint, largest paint, layout shift, script files and how
+  many came from cache), so a real visit can be measured without any third-party service.
+
+### Changed
+- **The login page opens on the Guest tab,** which is what a visitor needs. A browser where the owner has signed
+  in before opens on the Owner tab.
+- **Settings ask before discarding unsaved changes** when switching tabs.
+
+### Accessibility
+- Contrast fixes found by axe (command timeline, About page diagram and tags, small text on Schedules in the light
+  theme). The command timeline now picks black or white text from each bar colour with the WCAG formula.
+- Accessible names now contain the visible label (station button, search, diagnostics, sensor cards, chart chips).
+- No sideways scroll at 320 px on any screen, including the internal design page.
+
+### Tooling
+- **ESLint is on** (typescript-eslint, React hooks and jsx-a11y) with zero warnings allowed; the 23 existing
+  warnings were fixed one by one. It runs in CI before the tests.
+- **Four new end-to-end guards:** no sideways scroll at 320 px on public and owner screens, and no serious or
+  critical axe violation (WCAG 2.1 A and AA) on public screens and on owner screens in both themes. The guards wait
+  for entry animations and loading skeletons to finish, because measuring mid-animation reports false contrast.
+- Development dependencies: `jsdom` 31 and `semver` updated; `npm audit` reports 0. Running the unit tests now
+  needs Node 22.22.2 or newer.
+- 923 unit tests (79 files) and 30 end-to-end scenarios.
+
+## [fw 5.35.3] — 2026-12-25
+
+### Fixed
+- **Air sensor readings are checked before they become telemetry.** The AHT20 sends a CRC-8 byte after each
+  measurement; the firmware ignored it, so a single flipped bit on the I2C wire could become 149.8 °C on a chart. The
+  read now takes 7 bytes, verifies the CRC (polynomial 0x31, init 0xFF), re-reads the same result once on a mismatch
+  and rejects values outside the plausible range (−20..70 °C, humidity above 0 and up to 100 %), the same range the
+  cloud functions and the web app use.
+- **`sys.aht_ok` no longer says "ok" next to a failed reading.** A failed read is sent as 0 °C / 0 % (unchanged); the
+  sensor used to be re-initialised in the same cycle, so the flag could be true. The sensor is now re-initialised
+  before the next read, and the flag describes the reading it travels with.
+
+## [fw 5.35.2] — 2026-12-25
+
+Shipped to the station as part of fw 5.35.3; there is no separate `fw-v5.35.2` tag.
+
+### Fixed
+- **Fast recovery when the MQTT TLS handshake runs out of memory.** After an automatic SD-card remount the heap can be
+  left fragmented: plenty of free memory, but no contiguous block large enough for the TLS handshake. On 2026-12-18
+  the station had a good Wi-Fi link and still stayed offline for 30 minutes (90 handshakes in a row failed with the
+  Mbed TLS "memory allocation failed" error) until the 30-minute "MQTT stuck" rule restarted it; it reconnected 7 s
+  after the restart. Only a restart defragments the heap, so the station now asks for a controlled restart after
+  three consecutive out-of-memory handshake failures lasting at least one minute. The restart still requires a closed
+  valve and no OTA in progress, never closes the valve by itself, and may use at most two of the three controlled
+  restarts allowed per 24 h. Network failures, timeouts and credential errors reset the streak: a restart would not
+  help there, and the existing 30-minute and 6-hour rules still apply. The reason is reported as
+  `sys.rb_why = "tls_mem"`.
+
+- **SD-card remounts that fragment the heap.** Six days of on-card black-box logs (2026-12-16 to 2026-12-21) showed
+  37 failed write verifications of the telemetry queue: the card reported a successful write and the file did not
+  grow. 33 were fixed by the second or third attempt; 4 ended in a card remount. The remount did not cure the failure
+  and cut the largest free heap block at once (38,900 to 20,468 bytes in one case) until the next restart, which is
+  what led to the 30-minute outage of 2026-12-18 and to a memory-guard restart on 2026-12-21. The firmware now
+  (1) retries the write up to four times with pauses of 60, 250 and 750 ms before remounting (it was two retries
+  within about 190 ms); (2) logs the largest free block before and after every remount to the black box
+  (`[SD][REMOUNT]`); and (3) when a remount drops the largest block by 8 KB or more and leaves it below what the TLS
+  connection needs, asks for a controlled restart right away (`sys.rb_why = "sd_frag"`) instead of waiting for the
+  next Wi-Fi drop to expose the problem. That restart keeps the usual guards (closed valve, no OTA in progress,
+  readings drained to the card) and is allowed only when no other controlled restart happened in the last 24 hours.
+  Why the card drops writes is still open (card module supply or timing is the main suspect) and so is remounting
+  without reallocating; the likely cause of the memory cost was checked against the ESP-IDF 4.4.7 sources (the FAT
+  context is freed and requested again, and the allocator rounds the request up, so the hole of the same size is not
+  reused) but has not been measured on the board yet.
+
+- **OTA command left without a final answer after a power cut at the very end of the update.** When an update
+  finished, the "download in progress" mark was erased before the "verification pending" record was written. A power
+  cut between the two writes left the OTA command with no final ACK, and the app waited for its 15-minute warning.
+  The record is now written first, and at boot a leftover mark for a command that already has a pending
+  verification is dropped without a `failed` ACK: the verification of the new version answers. The failure path of
+  the OTA is unchanged.
+
+### Added
+- **Slow crash warning (`sys.crash_slow`).** The crash-loop guard only sees crashes that happen within 10 minutes of
+  boot. A station crashing every 20 minutes, or every time a watering ends, would restart forever without any signal
+  of its own once the 24-hour OTA probation is over. A long-term count now works like a leaky bucket: each abnormal
+  restart (panic or watchdog) adds 1 to a level stored in NVS (capped at 8), and every 12 hours of uninterrupted
+  uptime removes 1. At level 5 or above the telemetry reports `health = "alert"`. The level is sent as the new
+  optional field `sys.crash_slow`, only when it is above zero. Crashes counted by another firmware version do not
+  count for the running one, and the wall clock is not used because it may not be available at boot. This is a
+  warning only: it never blocks the valve, because a station that crashes now and then still waters between crashes
+  and every restart already begins with the valve closed. The fast crash-loop safe mode is unchanged.
+- **Host test for the slow crash rule** (`crash_slow_host_test.cpp`, about 600,000 checks): crash intervals from
+  11 minutes to 11 hours raise the alert exactly at the fifth crash, one crash every 12 hours or more never does, a
+  year of power cuts and requested restarts stays at level 0 with a single NVS write, the alert clears by itself
+  within 48 stable hours, and a corrupted stored value cannot become a permanent alert.
+- **Host tests for the stubborn SD write and the remount rule** (`test_host/sd_wal`, 3 new tests): three or four lost
+  writes in a row no longer remount the card and the line ends up whole and unique in the queue; five in a row still
+  remount without losing the reading; the restart rule is checked with the numbers from the field logs.
+- **Caller check for the unlocked network buffers** (`test_host/config/verificar_buffers_rede.py`, part of the host
+  suite and of CI). The telemetry, presence and ACK builders share static JSON documents and one static buffer
+  without a lock, which is safe only because the network task is their single user. The check counts every use per
+  file and fails on any new one, so a call from another task cannot slip in unnoticed.
+- **Pure decision header `core/tls_mem_guard.h` with a host test** (`tls_mem_guard_host_test.cpp`, about 1.9 million
+  checks): every Mbed TLS allocation-failure code, streak and hold time, long pauses, refused restarts, the 49-day
+  millisecond counter wrap-around, and 20,000 random sequences against an independent model. Replaying the
+  2026-12-18 incident, the restart request comes after 61 s instead of 1,800 s.
+
+## [repo 1.16.27] — 2026-12-25 (no tag of its own)
 
 ### Security
 - **Development dependency update.** `postcss-selector-parser` 6.1.5 → 6.1.6 in `apps/web/package-lock.json`
   (GHSA-67xj-gfww-g738, quadratic complexity in selector parsing). It is a transitive, build-time-only dependency of
   Tailwind CSS and is not part of the deployed web app (`npm audit --omit=dev` reports 0). The generated CSS is
   byte-for-byte identical before and after the update.
+
+## [repo 1.16.28] — Unreleased
+
+### Documentation
+- **General review of the documentation against the code** (requested by the owner, 2026-12-25). The previous review
+  was on 2026-12-17; since then six web releases, three firmware versions and eight function versions went out and
+  several pages still described the older state.
+- `docs/versionamento.md`: the "live versions" table is now dated 2026-12-25.
+- `docs/architecture.md` and `docs/arquitetura/README.md` (arc42): the telemetry rollup function and its table are in
+  the component tables; the OTA flow shows the 24-hour probation, the 15-minute signed link and the 12-minute resume
+  budget; the deployment view counts 7 functions; the ADR table lists 0012 to 0016; the test counts are the current
+  ones (67 Firestore rules tests, 31 contract checks); the "20 schedules enforced only in the web app" debt is marked
+  as resolved (enforced by the scheduler since 5.34.0).
+- `docs/seguranca/modelo-de-ameacas.md` (threat model, v1.6): the rollup function, the DynamoDB stream and the rollup
+  table were missing from the model. They are now in the data-flow diagram (F13) with four new threats: T-10 (repeated
+  or late readings distorting a rollup), T-11 (impossible readings or test periods entering the averages), D-10 (long
+  chart reading the whole table) and E-07 (the rollup role limited to its own tables). 43 threats in total.
+- `docs/seguranca/privacidade-lgpd.md`: LGPD-02 said raw telemetry would expire after the rollups; the decision
+  recorded in ADR 0017 is the opposite (raw readings are kept). The line now says so.
+- `docs/testing.md`: current numbers, two more mutation results (278 planted faults in the cloud functions, 59 %
+  caught, and the valve command hook of the web app) and "Release gates" rewritten for the pull-request flow.
+- `CONTRIBUTING.md`: the full list of pull-request checks and 11 public workflows.
+- `README.md`, `README.pt-BR.md`, `docs/README.md`, `docs/arquitetura/funcao-de-comandos.md`,
+  `docs/operacao/modos-de-falha.md`: counts and revision notes.
 
 ## [sched 5.35.0] — 2026-12-25
 
@@ -133,7 +364,7 @@ Firmware, web app and the other functions are unchanged.
   slots, and two periods were added to the shared quarantine block of both functions. Raw readings are kept;
   only summaries and chart points leave the periods out.
 
-## [repo 1.16.24] — Unreleased
+## [repo 1.16.24] — 2026-12-25 (no tag of its own)
 
 ### Tooling
 - **Dependency check before local test runs.** `npm run deps:check` (`apps/web/scripts/conferir-dependencias.mjs`)
@@ -173,7 +404,7 @@ scenarios and six faults planted on purpose).
 - Mutation check: three of the six planted faults used to pass the whole suite (double-request guard removed, a
   missing value turned into a number, a stop confirmed without checking the action). Each now fails at least one test.
 
-## [repo 1.16.22] — Unreleased
+## [repo 1.16.22] — 2026-12-21 (no tag of its own)
 
 ### Documentation
 - **Screenshots of every screen, rendered from the code.** `npm run prints` (Playwright, `apps/web/e2e/prints/`) opens
@@ -317,7 +548,7 @@ command; nothing new can open the valve.
   data (RTC memory after a brownout, log secret filter, OTA URL, SD line).
 
 
-## [repo 1.16.16] — Unreleased
+## [repo 1.16.16] — 2026-12-19 (no tag of its own)
 
 ### Changed
 - **Power and backup diagram matches the parts bought for the reference installation.** The relay coil reservoir C1
@@ -1524,31 +1755,6 @@ account, a board or a secret. No firmware, web, cloud function or rules version 
 
 ### Removed
 - `firmware/station/test/`, an empty `pio test` skeleton.
-
-
-
-### Changed
-- Readings history (list, cards and table) shows barometric pressure instead of light for readings
-  that have a barometer; older readings keep showing light. Light stays in the CSV and charts.
-
-### Fixed
-- The pressure chart axis no longer repeats labels (it rounded 0.5 hPa ticks to integers).
-
-
-
-### Added
-- Barometric pressure card (BMP280, firmware 5.31.0+) in place of the light card when the station has
-  a barometer, with the standard 3-hour pressure tendency (now minus the median of readings around
-  3 h ago; steady/slow/normal/fast bands). Light stays in charts, history and CSV.
-- "Rain likely" notification that crosses the station's own pressure drop with the Open-Meteo
-  hourly precipitation probability for the next 6 h (same request as the daily forecast). Small
-  drops are ignored because the atmospheric tide alone moves pressure 1-2 hPa a day.
-- Dedicated alerts for the new air sensor: barometer without a valid reading, humidity stuck, and
-  AHT20 vs BMP280 temperature drift.
-- Pressure chart series on its own right-hand axis; `Pressao_hPa` appended as the last CSV column.
-
-### Tests
-- 17 new tests; 10/10 mutants of the trend and rain-risk rules killed. 451 web tests in total.
 
 ## [web 5.67.1] — 2026-12-08
 

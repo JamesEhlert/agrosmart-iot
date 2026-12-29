@@ -13,7 +13,7 @@
 ## O que é normal
 
 - O projeto roda no nível gratuito. O gasto típico da AWS é de **centavos de dólar por mês** (IoT Core, pedidos ao
-  S3, DynamoDB e API Gateway, mais imposto), contra um orçamento de US$ 1.
+  S3, DynamoDB e API Gateway, mais imposto), contra um orçamento de US$ 1. A conta por serviço está em [quanto custa rodar](../custos.md).
 - O aviso de **10 % do orçamento** chega quase todo mês e é esperado: ele existe para provar que o e-mail funciona.
   Os avisos que pedem ação são **real > 80 %** e **previsto > 100 %**.
 

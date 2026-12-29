@@ -4,10 +4,10 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-23T11:30:00Z
- * VERSÃO: v5.59.0 (código do App Check removido); v5.56.1 (avisos do SDK no registro de
+ * VERSÃO: v5.89.0 (Firestore sai daqui, WEB-PERF-03); v5.59.0 (código do App Check removido); v5.56.1 (avisos do SDK no registro de
  *         diagnóstico); v5.55.0 (App Check desligado); v5.34.0
- * PROPÓSITO: Inicializa e exporta as instâncias Singleton do Firebase Authentication,
- *            Cloud Firestore e provedor Google OAuth 2.0.
+ * PROPÓSITO: Inicializa e exporta as instâncias Singleton do Firebase Authentication e do
+ *            provedor Google OAuth 2.0. O Cloud Firestore fica em `./firestore.ts`.
  * CHANGELOG:
  * - v5.59.0: App Check e reCAPTCHA removidos do site (decisão do titular em 2026-12-01: nada
  *            pode impedir um recrutador de usar o sistema). Os itens v5.33/v5.34 abaixo são
@@ -27,8 +27,7 @@
 
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
-import { startFirebaseSdkLogCapture } from '../lib/realtimeProbe';
+import { startFirebaseSdkLogCapture } from '../lib/sdkLogCapture';
 import { EnvConfig } from './env';
 
 /** Instância principal da aplicação Firebase (`agrosmart-v5`). */
@@ -38,8 +37,8 @@ export const firebaseApp =
 /** Instância Singleton do serviço de autenticação Firebase Auth. */
 export const firebaseAuth = getAuth(firebaseApp);
 
-/** Instância Singleton do banco de dados em tempo real Cloud Firestore. */
-export const firestoreDb = getFirestore(firebaseApp);
+// v5.89.0 (WEB-PERF-03): o Firestore mora em `./firestore.ts` e só é baixado depois do login
+// (ou adiantado por `firestoreOnDemand.ts`); este arquivo é carregado pela tela de login.
 
 // v5.56.1: avisos/erros do SDK do Firebase vão para o registro de diagnóstico
 startFirebaseSdkLogCapture();

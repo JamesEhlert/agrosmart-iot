@@ -57,6 +57,7 @@ import {
 } from '../../telemetry/model/soilReading';
 import { userFacingError } from '../../../shared/lib/userFacingError';
 
+import { isCalibrationDraftDirty, useReportUnsaved } from '../model/unsavedChanges';
 interface NvsCalibrationCardProps {
   device: DeviceModel;
   disabled?: boolean;
@@ -126,6 +127,10 @@ export function NvsCalibrationCard({
     setSoilDry(baseline.dry);
     setSoilWet(baseline.wet);
   }, [phase, baselineKey, baseline.intervalMs, baseline.dry, baseline.wet]);
+
+  // v5.89.0 (WEB-DRAFT-01): avisa a página quando há alteração não enviada (em repouso; durante o
+  // envio o próprio card já mostra o andamento)
+  useReportUnsaved('calibracao', phase === 'idle' && isCalibrationDraftDirty({ intervalMs, dry: soilDry, wet: soilWet }, baseline));
 
   const intervalOptions = useMemo(() => {
     if (INTERVAL_PRESETS.some((p) => p.ms === intervalMs)) {

@@ -23,6 +23,7 @@
 #include "core/sd_layout.h"
 #include "core/sd_space.h"
 #include "core/reboot_guard.h"
+#include "core/health_rules.h"
 #include "hal/sd_telemetry_wal.h"
 
 extern MockFs g_fs;
@@ -602,13 +603,82 @@ TEST(sd_terceira_tentativa_evita_remontar) {   // caso de 07/12 15:15:08Z (verif
   CHECK(publishedExactly(1, 2));
 }
 
-TEST(sd_tres_falhas_seguidas_remonta) {
+// v5.35.2 (FW-SD-REMOUNT-FRAG-01): 5 gravações (original + 4) antes de remontar. Casos reais em que as 3
+// gravações antigas falharam em ~190 ms e o cartão foi remontado: 18/12 08:39:33Z, 20/12 05:37:03Z,
+// 21/12 01:46:04Z e 21/12 14:11:05Z (a remontagem fragmentou a memória e não curou a falha).
+TEST(sd_quarta_e_quinta_tentativas_evitam_remontar) {
+  for (int perdidas = 3; perdidas <= 4; ++perdidas) {
+    resetAll();
+    appendSeq(1);
+    uint32_t errAntes = g_sdWriteErrors.load();
+    g_fs.dropWrites = 2 * perdidas;   // a gravação original e as primeiras repetições "somem"
+    appendSeq(2);
+    CHECK(g_sdOk);                    // não remontou
+    CHECK(g_sdWriteErrors.load() == errAntes);
+    CHECK(g_sdVerifyFails == 1);
+    CHECK(seg0() == line(1) + "\n" + line(2) + "\n");   // a linha entrou uma vez só
+    drainAll();
+    CHECK(publishedExactly(1, 2));
+  }
+}
+
+TEST(sd_cinco_falhas_seguidas_remonta) {
   resetAll();
   appendSeq(1);
-  g_fs.dropWrites = 6;   // nenhuma das 3 gravações chega ao cartão
+  g_fs.dropWrites = 10;  // nenhuma das 5 gravações chega ao cartão
   std::string l = line(2);
   CHECK(!sdAppendPendingLine(l.c_str(), l.size()));
   CHECK(!g_sdOk);        // aí sim: remonta (e a amostra volta para a fila de RAM no chamador)
+  CHECK(sdIsMounted());  // com erro, mas ainda montado: é a medida "antes" da remontagem
+  CHECK(seg0() == line(1) + "\n");
+}
+
+TEST(sd_pausas_das_regravacoes_e_remontagem_que_fragmenta) {
+  // pausas: imediata, 60 ms, 250 ms, 750 ms (e 750 dali em diante)
+  CHECK(sdremount::retryDelayMs(0, 60, 250, 750) == 0);
+  CHECK(sdremount::retryDelayMs(1, 60, 250, 750) == 60);
+  CHECK(sdremount::retryDelayMs(2, 60, 250, 750) == 250);
+  CHECK(sdremount::retryDelayMs(3, 60, 250, 750) == 750);
+  CHECK(sdremount::retryDelayMs(9, 60, 250, 750) == 750);
+  uint32_t total = 0;
+  for (uint32_t t = 0; t < SD_APPEND_RETRY_MAX; ++t) {
+    total += sdremount::retryDelayMs(t, SD_APPEND_RETRY_DELAY_MS, SD_APPEND_RETRY_DELAY2_MS, SD_APPEND_RETRY_DELAY3_MS);
+  }
+  CHECK(total == 1060 && total <= 2000);   // a tarefa de rede não fica presa mais que isso
+  CHECK(SD_APPEND_RETRY_MAX == 4);
+
+  const uint32_t on = sdremount::floorBytes(true, SD_REMOUNT_FRAG_FLOOR_ONLINE, SD_REMOUNT_FRAG_FLOOR_OFFLINE);
+  const uint32_t off = sdremount::floorBytes(false, SD_REMOUNT_FRAG_FLOOR_ONLINE, SD_REMOUNT_FRAG_FLOOR_OFFLINE);
+  CHECK(on == 32768 && off == 49152);
+  const uint32_t D = SD_REMOUNT_FRAG_MIN_DROP;
+  // números da caixa-preta (maior bloco com o MQTT de pé)
+  CHECK(sdremount::fragmented(38900, 20468, D, on));    // 21/12 14:11Z
+  CHECK(sdremount::fragmented(32756, 19444, D, on));    // 20/12 05:37Z -> mem_frag no dia seguinte
+  CHECK(sdremount::fragmented(30708, 18420, D, on));    // 18/12 08:39Z -> 30 min fora da nuvem
+  // remontagem que reaproveitou o buraco: nada a fazer
+  CHECK(!sdremount::fragmented(38900, 38900, D, on));
+  CHECK(!sdremount::fragmented(38900, 36852, D, on));   // caiu 2 KB: abaixo do mínimo
+  CHECK(!sdremount::fragmented(20468, 38900, D, on));   // subiu (a remontagem devolveu o bloco)
+  CHECK(!sdremount::fragmented(0, 20468, D, on));       // sem medida "antes" (cartão nunca montado neste boot)
+  // sem MQTT (TLS liberado): 81.908 -> ~63 KB ainda cabe o handshake; 45.044 -> 26 KB não cabe
+  CHECK(!sdremount::fragmented(81908, 63476, D, off));
+  CHECK(sdremount::fragmented(45044, 26612, D, off));
+  // cartão tirado com o MQTT fora e recolocado com o MQTT de pé
+  CHECK(sdremount::fragmented(81908, 20468, D, on));
+  // limites exatos
+  CHECK(sdremount::fragmented(40000, 40000 - D, D, 40000));
+  CHECK(!sdremount::fragmented(40000, 40000 - D + 1, D, 40000));
+  CHECK(!sdremount::fragmented(60000, 40000, D, 40000));  // caiu muito, mas ficou no piso
+  CHECK(sdremount::fragmented(60000, 39999, D, 40000));
+  CHECK(!sdremount::fragmented(0xFFFFFFFFu, 0xFFFFFFFFu, D, on));
+  // o reinício "sd_frag" só entra se for o 1º reinício controlado em 24 h
+  uint32_t h[3] = {0, 0, 0};
+  const uint32_t t0 = 1797800000u;
+  CHECK(rbguard::allow(h, 3, t0, SD_FRAG_RB_MAX_PER_24H));
+  rbguard::push(h, 3, t0);
+  CHECK(!rbguard::allow(h, 3, t0 + 3600, SD_FRAG_RB_MAX_PER_24H));   // já houve um: sd_frag espera
+  CHECK(rbguard::allow(h, 3, t0 + 3600, RB_GUARD_MAX_PER_24H));      // mem_frag e mqtt_stuck ainda têm vaga
+  CHECK(rbguard::allow(h, 3, t0 + 86400 + 1, SD_FRAG_RB_MAX_PER_24H));
 }
 
 // ================= v5.29.0: limite de reinícios controlados (FW-06) =================

@@ -13,6 +13,8 @@ npm test            # Vitest unit tests
 npm run test:e2e    # Playwright: guest demo end to end, with fake Firebase and API (no network)
 npm run prints      # Playwright: screenshots of every screen (desktop + phone) with sample data, same fakes
 npm run build       # type check + production build + bundle size budget
+npm run lint        # ESLint with zero warnings allowed (also enforces the layer rule: features never import app/)
+npm run perf:lab    # lab timing of the public pages on a simulated phone (needs a configured build)
 npm run dev         # local dev server (needs the configuration below)
 ```
 
@@ -41,6 +43,13 @@ examples ([ADR 0005](../../docs/adr/0005-public-repo-generated-by-exporter.md)).
   which is kept out of the public tree. To deploy your own copy, set `VITE_AWS_API_BASE_URL` **and** put the
   same host in `connect-src`, or the browser will block every API call.
 - `YOUR_FIREBASE_WEB_API_KEY`, `YOUR_FIREBASE_APP_ID` and zeros in the sender ID: same reason.
+
+Since web 5.90.0 the app checks these values when it starts
+([`src/shared/config/envCheck.ts`](src/shared/config/envCheck.ts)). With the placeholders above, an API address
+without `https`, or one that carries credentials or query parameters, it shows a "configuration incomplete" screen
+that lists the **names** of the variables to fix and never prints a value. So a clone that runs `npm run dev`
+without a `.env` gets that screen instead of a login that cannot work. The tests and the screenshots do not need
+any configuration: they run with fake values defined in `e2e/vite.e2e.config.ts`.
 
 ## Routes worth knowing
 

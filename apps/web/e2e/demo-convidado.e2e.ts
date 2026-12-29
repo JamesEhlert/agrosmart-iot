@@ -910,3 +910,246 @@ test('WEB-DEEPLINK-01 e WEB-A11Y-05: link direto sem sessão passa pelo login (c
   await expect(page.getByRole('heading', { name: 'Gráficos analíticos' })).toBeVisible();
   expect(st.external).toEqual([]);
 });
+
+// web 5.89.0 (WEB-LOGIN-GUEST-01): o login abre em "Convidado"; o navegador do titular abre em "Titular".
+test('WEB-LOGIN-GUEST-01: o login abre em Convidado para o visitante e em Titular no navegador em que o titular já entrou', async ({ page, context }) => {
+  const st = await setup(context, 'public');
+  await page.goto('/login');
+  await expect(page.locator('#login-invite')).toBeVisible(); // já abre em Convidado, sem clicar em nada
+  const guestTab = await page.getByTestId('login-tab-guest').boundingBox();
+  const operatorTab = await page.getByTestId('login-tab-operator').boundingBox();
+  expect(guestTab!.x).toBeLessThan(operatorTab!.x);
+
+  // o visitante entra direto, sem escolher aba
+  await page.locator('#login-invite').fill('AGRO-TEST-ABCD');
+  await page.getByRole('button', { name: 'Validar código e entrar' }).click();
+  await expect.poll(() => st.claims).toBe(1);
+  await expect(page).toHaveURL(/\/monitor$/);
+
+  // navegador em que o titular já entrou: abre na aba dele; o convite por link continua em Convidado
+  const owner = await context.newPage();
+  await owner.addInitScript(() => localStorage.setItem('agro:last-login-kind', 'operator'));
+  await owner.goto('/login');
+  await expect(owner.getByTestId('login-tab-operator')).toBeVisible();
+  await expect(owner.locator('#login-invite')).toHaveCount(0);
+  await owner.getByTestId('login-tab-guest').click();
+  await expect(owner.locator('#login-invite')).toBeVisible();
+  await owner.close();
+  expect(st.external).toEqual([]);
+});
+
+// web 5.89.0 (CI-08): duas guardas que rodam em toda mudança do site. Antes eram medidas só em auditoria.
+import AxeBuilder from '@axe-core/playwright';
+
+const OWNER_SCREENS = ['/monitor', '/charts', '/readings', '/schedules', '/logs', '/settings', '/about', '/design'] as const;
+const PUBLIC_SCREENS = ['/login', '/sobre'] as const;
+
+async function waitScreenReady(page: Page) {
+  await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  // Sem animação: uma entrada com transparência pela metade faria o axe medir uma cor que ninguém vê.
+  await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important}' });
+  // Mede a tela pronta, não o "carregando": espera os esqueletos sumirem (os cards de sensor do Monitor
+  // chegam depois da primeira leitura) e dá um instante para o último desenho.
+  await expect(page.locator('.animate-pulse')).toHaveCount(0, { timeout: 15_000 });
+  await page.waitForTimeout(400);
+}
+
+/** Rolagem lateral da página: quantos px sobram e quais elementos passam da borda (para a falha dizer onde é). */
+async function sidewaysOverflow(page: Page, path: string): Promise<string[]> {
+  const found = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const extra = doc.scrollWidth - doc.clientWidth;
+    if (extra <= 0) return null;
+    const culprits: string[] = [];
+    for (const el of Array.from(document.body.querySelectorAll<HTMLElement>('*'))) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.right > doc.clientWidth + 1 && !Array.from(el.children).some((c) => c.getBoundingClientRect().right > doc.clientWidth + 1)) {
+        culprits.push(`${el.tagName.toLowerCase()}.${String(el.className).slice(0, 60)} (até ${Math.round(r.right)} px)`);
+      }
+      if (culprits.length >= 3) break;
+    }
+    return { extra, culprits };
+  });
+  return found ? [`${path}: rolagem lateral de ${found.extra} px | ${found.culprits.join(' ; ')}`] : [];
+}
+
+/** Violações "sérias" ou "críticas" do axe (WCAG 2.1 A e AA), uma linha por elemento, para a falha já dizer onde é. */
+async function seriousAxeProblems(page: Page, path: string): Promise<string[]> {
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  const out: string[] = [];
+  for (const v of axe.violations) {
+    if (v.impact !== 'serious' && v.impact !== 'critical') continue;
+    for (const n of v.nodes) {
+      const why = (n.any[0]?.message ?? n.failureSummary ?? '').replace(/\s+/g, ' ').slice(0, 150);
+      out.push(`${path}: ${v.id} | ${n.html.replace(/\s+/g, ' ').slice(0, 140)} | ${why}`);
+    }
+  }
+  return out;
+}
+
+test('CI-08: nenhuma tela tem rolagem lateral a 320 px de largura', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name !== 'celular', 'a largura é fixada no próprio teste; basta rodar uma vez');
+  test.setTimeout(120_000);
+  const st = await setup(context, 'owner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  const overflow: string[] = [];
+  const measure = async (path: string) => {
+    await page.goto(path);
+    await waitScreenReady(page);
+    overflow.push(...(await sidewaysOverflow(page, path)));
+  };
+  for (const path of OWNER_SCREENS) await measure(path);
+  expect(overflow).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('CI-08: telas públicas a 320 px sem rolagem lateral e sem violação séria de acessibilidade (axe)', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name !== 'celular', 'a largura é fixada no próprio teste; basta rodar uma vez');
+  test.setTimeout(120_000);
+  const st = await setup(context, 'public');
+  await page.setViewportSize({ width: 320, height: 640 });
+  const problems: string[] = [];
+  for (const path of PUBLIC_SCREENS) {
+    await page.goto(path);
+    await waitScreenReady(page);
+    problems.push(...(await sidewaysOverflow(page, path)));
+    problems.push(...(await seriousAxeProblems(page, path)));
+  }
+  expect(problems).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+async function ownerScreensAxe(page: Page, context: BrowserContext, theme: 'dark' | 'light'): Promise<{ problems: string[]; st: Station }> {
+  const st = await setup(context, 'owner');
+  await context.addInitScript((t) => {
+    try { localStorage.setItem('agrosmart.theme', t); } catch { /* sem armazenamento */ }
+  }, theme);
+  const problems: string[] = [];
+  for (const path of OWNER_SCREENS) {
+    await page.goto(path);
+    await waitScreenReady(page);
+    // a guarda só vale se olhar a tela com dados: no Monitor, os cards de sensor já chegaram
+    if (path === '/monitor') await expect(page.getByTestId('sensor-card-pressure')).toBeVisible();
+    problems.push(...(await seriousAxeProblems(page, path)));
+  }
+  return { problems, st };
+}
+
+test('CI-08: telas do titular sem violação séria de acessibilidade (axe), tema escuro', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name !== 'computador', 'o axe olha a marcação e as cores; basta um tamanho de tela');
+  test.setTimeout(180_000);
+  const { problems, st } = await ownerScreensAxe(page, context, 'dark');
+  expect(problems).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('CI-08: telas do titular sem violação séria de acessibilidade (axe), tema claro', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name !== 'computador', 'o axe olha a marcação e as cores; basta um tamanho de tela');
+  test.setTimeout(180_000);
+  const { problems, st } = await ownerScreensAxe(page, context, 'light');
+  expect(problems).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+// web 5.89.0 (WEB-DRAFT-01): trocar de aba em Configurações não descarta calado o que foi digitado.
+test('WEB-DRAFT-01: trocar de aba em Configurações com alteração não salva pergunta antes de descartar', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  await page.goto('/settings');
+  const nome = page.locator('#op-device-name');
+  await expect(nome).toBeVisible();
+  const salvo = await nome.inputValue();
+
+  // sem alteração: troca direto, sem pergunta
+  await page.getByRole('tab', { name: 'Local e previsão' }).click();
+  await expect(page.getByTestId('settings-panel-local')).toBeVisible();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Rega' }).click();
+  await expect(page.getByTestId('settings-panel-rega')).toBeVisible();
+
+  // com alteração: pergunta; "Continuar editando" mantém a aba e o que foi digitado
+  await nome.fill('Estação renomeada no teste');
+  await page.getByRole('tab', { name: 'Local e previsão' }).click();
+  const pergunta = page.locator('dialog[open]');
+  await expect(pergunta).toContainText('Descartar as alterações não salvas?');
+  await pergunta.getByRole('button', { name: 'Continuar editando' }).click();
+  await expect(page.getByTestId('settings-panel-rega')).toBeVisible();
+  await expect(nome).toHaveValue('Estação renomeada no teste');
+
+  // "Descartar e trocar de aba" troca; ao voltar, o campo mostra o valor salvo (nada foi gravado)
+  await page.getByRole('tab', { name: 'Local e previsão' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Descartar e trocar de aba' }).click();
+  await expect(page.getByTestId('settings-panel-local')).toBeVisible();
+  await page.getByRole('tab', { name: 'Rega' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('#op-device-name')).toHaveValue(salvo);
+  expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-DRAFT-01: sair de Configurações por um link do menu com alteração não salva pergunta antes', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  await page.goto('/settings');
+  const nome = page.locator('#op-device-name');
+  await expect(nome).toBeVisible();
+  // o mesmo link serve no computador (menu lateral) e no celular (barra de baixo)
+  const linkMonitor = page.locator('a[href="/monitor"]:visible').first();
+
+  // com alteração: o clique no menu pergunta; "Continuar editando" mantém a página e o que foi digitado
+  await nome.fill('Estação renomeada no teste');
+  await linkMonitor.click();
+  const pergunta = page.locator('dialog[open]');
+  await expect(pergunta).toContainText('Sair sem salvar?');
+  await pergunta.getByRole('button', { name: 'Continuar editando' }).click();
+  await expect(page).toHaveURL(/\/settings/);
+  await expect(nome).toHaveValue('Estação renomeada no teste');
+
+  // "Descartar e sair" vai para o destino do link; nada foi gravado
+  await linkMonitor.click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Descartar e sair' }).click();
+  await expect(page).toHaveURL(/\/monitor/);
+  await expect(page.getByTestId('sensor-card-pressure')).toBeVisible();
+
+  // de volta a Configurações, sem alteração: o menu troca de página sem perguntar
+  await page.goto('/settings');
+  await expect(page.locator('#op-device-name')).not.toHaveValue('Estação renomeada no teste');
+  await page.locator('a[href="/monitor"]:visible').first().click();
+  await expect(page).toHaveURL(/\/monitor/);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-EDIT-CONC-01: agenda alterada em outro aparelho enquanto a janela de edição está aberta avisa antes de gravar por cima', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  await page.goto('/schedules');
+  await skipTour(page);
+  await expect(page.getByRole('heading', { name: 'Rega da manhã' })).toBeVisible();
+  await page.getByRole('button', { name: 'Editar agendamento Rega da manhã' }).first().click();
+  await page.locator('#schedule-label-input').fill('Rega da manhã (ajustada)');
+
+  // "outro aparelho" muda o horário da mesma agenda enquanto esta janela está aberta
+  await page.evaluate((dev) => {
+    const e2e = (window as unknown as { __E2E__: { write: (p: string, d: unknown, m?: boolean) => void } }).__E2E__;
+    e2e.write(`devices/${dev}/schedules/a1`, { time: '18:00' }, true);
+  }, DEVICE);
+
+  // 1ª tentativa: aviso com o que mudou, nada gravado, a janela continua aberta com o que foi digitado
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
+  const aviso = page.locator('dialog[open]').getByRole('alert');
+  await expect(aviso).toContainText('alterada em outro aparelho');
+  await expect(aviso).toContainText('mudou o horário');
+  expect(await scheduleWrites(page)).toEqual([]);
+  await expect(page.locator('#schedule-label-input')).toHaveValue('Rega da manhã (ajustada)');
+
+  // 2ª tentativa, já sabendo: grava os valores desta janela
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect(page.getByRole('heading', { name: 'Rega da manhã (ajustada)' })).toBeVisible();
+  const writes = await scheduleWrites(page);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ op: 'update', data: { label: 'Rega da manhã (ajustada)', time: '06:30' } });
+
+  expect(st.commands, 'agenda não manda comando para a estação').toEqual([]);
+  expect(await fakeErrors(page)).toEqual([]);
+  expect(st.external).toEqual([]);
+});

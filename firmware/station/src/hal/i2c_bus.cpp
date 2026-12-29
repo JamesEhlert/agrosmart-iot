@@ -2,7 +2,7 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/hal/i2c_bus.cpp
- * REVISÃO: 2026-12-08 UTC (v5.31.0: BMP280, SENS-01; v5.29.1)
+ * REVISÃO: 2026-12-21 UTC (v5.35.3: CRC e faixa do AHT20, FW-AHT-ZERO-01; v5.31.0: BMP280, SENS-01; v5.29.1)
  * PROPÓSITO: Saúde do barramento I2C (FW-02), AHT com prazo (FW-I2C-2) e BMP280 com prazo
  *            (SENS-01). Ver i2c_bus.h.
  * ===================================================================================
@@ -198,15 +198,24 @@ bool ahtBeginLocked() {
   return (st & aht::STATUS_CALIBRATED) != 0;
 }
 
-bool ahtReadLocked(float& tempC, float& humPct) {
+// v5.35.3 (FW-AHT-ZERO-01): lê os 7 bytes (o 7º é o CRC-8 do AHT20) e só aceita medida com CRC certo e
+// valor possível. CRC errado = relê o MESMO resultado (sem medir de novo) até AHT_CRC_REREADS vezes.
+bool ahtReadLocked(float& tempC, float& humPct, ahtframe::Fault* why) {
+  ahtframe::Fault f = ahtframe::Fault::Bus;
   uint8_t cmd[3] = {AHT_CMD_TRIGGER, 0x33, 0x00};
-  if (!ahtWriteLocked(cmd, 3)) return false;
-  if (!ahtWaitReadyLocked(AHT_WAIT_TIMEOUT_MS)) return false;
-  uint8_t d[6];
-  if (!ahtReadBytesLocked(d, 6)) return false;
-  if (d[0] & aht::STATUS_BUSY) return false;
-  aht::convert(d, tempC, humPct);
-  return true;
+  if (ahtWriteLocked(cmd, 3) && ahtWaitReadyLocked(AHT_WAIT_TIMEOUT_MS)) {
+    for (uint8_t tentativa = 0; tentativa <= AHT_CRC_REREADS; tentativa++) {
+      uint8_t d[ahtframe::FRAME_LEN];
+      if (!ahtReadBytesLocked(d, static_cast<uint8_t>(ahtframe::FRAME_LEN))) {
+        f = ahtframe::Fault::Bus;
+        break;
+      }
+      f = ahtframe::decode(d, AHT_CRC_CHECK != 0, tempC, humPct);
+      if (f != ahtframe::Fault::BadCrc) break;
+    }
+  }
+  if (why) *why = f;
+  return f == ahtframe::Fault::Ok;
 }
 
 // ------------------------------- BMP280 com prazo (v5.31.0, SENS-01) -------------------------------

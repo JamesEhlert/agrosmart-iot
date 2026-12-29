@@ -1,6 +1,11 @@
 # Função de comandos (`AgroSmart_V5_SendCommand`)
 
-**Versão do documento:** 1.0 · **Função no ar:** 5.43.0 · **Data:** 2026-12-10
+**Versão do documento:** 1.0 · **Escrito para a função 5.43.0** · **Data:** 2026-12-10
+
+> **Revisão de 2026-12-25.** A estrutura descrita aqui (raiz de composição, 8 módulos sem estado, invólucros) continua
+> valendo; a versão que está no ar fica na [política de versões](../versionamento.md). As contagens de linhas das
+> seções 1 e 3 são as da 5.43.0: em 25/12/2026 (função 5.47.0) o arquivo principal tinha 3.567 linhas e os módulos
+> 1.526, porque entraram regras novas (validade curta do LIGAR, recusa com a estação offline, proteção do passe).
 
 A função de comandos é a única porta por onde um clique no site vira uma ação na válvula. Ela também
 cuida dos passes de convidado e da publicação de atualizações (OTA). É uma Lambda em Python 3.11,

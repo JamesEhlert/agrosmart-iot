@@ -1,0 +1,12 @@
+{
+  "_leia": "Datas de fim de suporte que obrigam alguma mudança (MAINT-CAL-01). 'limite' = último dia para agir com folga; 'aceito' = risco aceito, com o documento que explica. Conferir a fonte antes de mudar uma data.",
+  "conferido_em": "2026-12-28",
+  "itens": [
+    {"id": "PY-313", "o_que": "Python 3.11 nas 6 Lambdas", "limite": "2027-06-30", "depois": "a AWS para de corrigir; criar função nova é bloqueado em 29/07/2027 e atualizar o código em 31/08/2027", "acao": "passar as funções e a camada para python3.13", "fonte": "https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html"},
+    {"id": "AUTH-NODE", "o_que": "Node.js da Lambda do autorizador (o CI testa com o 22; conferir no console qual roda na conta)", "limite": "2027-05-30", "depois": "a AWS para de corrigir; criar é bloqueado em 29/07/2027 e atualizar em 31/08/2027", "acao": "passar para nodejs24.x (suporte até 30/04/2028)", "fonte": "https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html"},
+    {"id": "CI-NODE22", "o_que": "Node.js 22 no CI, na imagem de testes e no build do site", "limite": "2027-04-30", "depois": "sem correção de segurança", "acao": "passar para o Node 24", "fonte": "https://nodejs.org/en/about/previous-releases"},
+    {"id": "FW-CORE-01", "o_que": "ESP-IDF 4.4 (núcleo Arduino 2.0.17) na estação e no supervisor", "limite": "2024-07-31", "depois": "sem correção da Espressif", "acao": "núcleo 3 depois da instalação no jardim; o ambiente core3 já compila no CI", "fonte": "https://www.espressif.com/en/support/documents/advisories", "aceito": "docs/adr/0012-stay-on-arduino-core-2-for-the-field.md"},
+    {"id": "ROOT-CA", "o_que": "Amazon Root CA 1 gravada no firmware (TLS da estação)", "limite": "2038-01-17", "depois": "a estação deixa de confiar na AWS", "acao": "trocar a CA por OTA antes disso", "fonte": "https://www.amazontrust.com/repository/"},
+    {"id": "UBUNTU", "o_que": "Ubuntu 24.04 LTS na imagem de testes", "limite": "2029-04-30", "depois": "sem correção de segurança", "acao": "próxima LTS (ADR 0015: só LTS)", "fonte": "https://ubuntu.com/about/release-cycle"}
+  ]
+}

@@ -45,6 +45,8 @@ export default defineConfig({
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined;
           if (/[\\/]node_modules[\\/](echarts|zrender)[\\/]/.test(id)) return 'vendor-echarts';
+          // v5.89.0 (WEB-PERF-03): o Firestore tem arquivo próprio, baixado só depois do login
+          if (/[\\/]node_modules[\\/](@firebase[\\/](firestore|webchannel-wrapper)|firebase[\\/]firestore)[\\/]/.test(id)) return 'vendor-firestore';
           if (/[\\/]node_modules[\\/](@firebase|firebase)[\\/]/.test(id)) return 'vendor-firebase';
           // v5.43.0: ícones num pacote só (as páginas sob demanda reusam sem dezenas de arquivos minúsculos)
           if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return 'vendor-icons';

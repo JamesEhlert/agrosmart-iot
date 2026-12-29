@@ -13,32 +13,13 @@
  * =====================================================================================
  */
 import React from 'react';
+import { reloadOnceIfStale, shouldReloadForChunkError } from '../../shared/lib/lazyModule';
 
 type PageModule = { default: React.ComponentType };
 export type PreloadablePage = React.LazyExoticComponent<React.ComponentType> & { preload: () => Promise<PageModule> };
 
-const CHUNK_ERROR = /dynamically imported module|Importing a module script failed|error loading dynamically|Failed to fetch/i;
-const RELOAD_KEY = 'agrosmart.chunkReloadAt';
-
-/**
- * Depois de um deploy novo, uma aba antiga pode pedir um arquivo de página que não
- * existe mais. Nesse caso recarrega a página UMA vez (no máximo a cada 60 s) para
- * pegar a versão nova, em vez de mostrar a tela de erro.
- */
-export function shouldReloadForChunkError(err: unknown, now: number, lastReloadAt: number | null): boolean {
-  const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
-  return CHUNK_ERROR.test(msg) && (lastReloadAt === null || now - lastReloadAt > 60_000);
-}
-
-function reloadOnceIfStale(err: unknown): void {
-  try {
-    const last = Number(sessionStorage.getItem(RELOAD_KEY)) || null;
-    if (shouldReloadForChunkError(err, Date.now(), last)) {
-      sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
-      window.location.reload();
-    }
-  } catch { /* sessionStorage indisponível: a tela de erro aparece normalmente */ }
-}
+// v5.89.0: a regra da recarga única mora em shared/lib/lazyModule (usada também pelo Firestore sob demanda)
+export { shouldReloadForChunkError };
 
 function lazyPage(load: () => Promise<PageModule>): PreloadablePage {
   let pending: Promise<PageModule> | null = null;
@@ -51,6 +32,8 @@ function lazyPage(load: () => Promise<PageModule>): PreloadablePage {
   return Comp;
 }
 
+// v5.89.0 (WEB-PERF-03): a moldura da área logada (menu, sino, seletor de estação) também vem sob demanda
+export const AppShell = lazyPage(() => import('../layouts/AppShell').then((m) => ({ default: m.AppShell })));
 export const MonitorPage = lazyPage(() => import('../../pages/MonitorPage').then((m) => ({ default: m.MonitorPage })));
 export const ChartsPage = lazyPage(() => import('../../pages/ChartsPage').then((m) => ({ default: m.ChartsPage })));
 export const ReadingsHistoryPage = lazyPage(() => import('../../pages/ReadingsHistoryPage').then((m) => ({ default: m.ReadingsHistoryPage })));

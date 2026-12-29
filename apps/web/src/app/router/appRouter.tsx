@@ -14,11 +14,11 @@ import { Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Sprout } from 'lucide-react';
 import { useAuth } from '../../features/auth/hooks/useAuth';
-import { AppShell } from '../layouts/AppShell';
 import { LoginPage } from '../../pages/LoginPage';
 // v5.43.0: páginas sob demanda (cada uma num arquivo próprio, pré-carregadas pelo menu)
 import {
   AboutProjectPage,
+  AppShell,
   ChartsPage,
   DesignSystemPage,
   LogsPage,
@@ -69,7 +69,11 @@ export function AppRouter() {
 
   // v5.43.0: com login confirmado, já baixa o Monitor (primeira tela) em paralelo.
   useEffect(() => {
-    if (user) MonitorPage.preload().catch(() => { /* tenta de novo ao abrir */ });
+    if (user) {
+      // v5.89.0 (WEB-PERF-03): a moldura da área logada também é baixada só depois do login
+      AppShell.preload().catch(() => { /* tenta de novo ao abrir */ });
+      MonitorPage.preload().catch(() => { /* tenta de novo ao abrir */ });
+    }
   }, [user]);
 
   if (isAuthLoading) {
@@ -82,7 +86,7 @@ export function AppRouter() {
     <BrowserRouter>
       {user ? (
         <Routes>
-          <Route element={<AppShell />}>
+          <Route element={<Suspense fallback={<SplashLoadingScreen />}><AppShell /></Suspense>}>
             <Route path="/" element={<Navigate to="/monitor" replace />} />
             <Route path="/monitor" element={<Suspense fallback={<PageFallback />}><MonitorPage /></Suspense>} />
             <Route path="/charts" element={<Suspense fallback={<PageFallback />}><ChartsPage /></Suspense>} />

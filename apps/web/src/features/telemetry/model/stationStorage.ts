@@ -127,6 +127,23 @@ export function describeStorage(s: StationStorage, sdOk: boolean): StorageSummar
   return { tone, usedPct: s.usedPct, headline, items };
 }
 
+/** v5.90.0 (WEB-CRASH-SLOW-01): os mesmos números do firmware (`CRASH_SLOW_ALERT_LEVEL`, `CRASH_SLOW_MAX_LEVEL`). */
+export const CRASH_SLOW_ALERT_LEVEL = 5;
+export const CRASH_SLOW_MAX_LEVEL = 8;
+
+/**
+ * v5.90.0 (WEB-CRASH-SLOW-01): texto do alerta de travamentos repetidos. Antes o site mostrava só
+ * "alerta geral no autodiagnóstico", sem dizer o que era nem o que fazer. O nível não é uma contagem
+ * exata (ele também desce com o tempo), por isso o texto fala em nível e não em "N vezes".
+ */
+export function describeCrashSlow(level: number): string {
+  const shown = Math.min(Math.max(Math.trunc(level), 0), CRASH_SLOW_MAX_LEVEL);
+  return (
+    `A estação reiniciou sozinha por travamento várias vezes nos últimos dias (nível ${shown} de ${CRASH_SLOW_MAX_LEVEL}). ` +
+    'Ela continua regando; confira a fonte de energia e veja se há firmware novo. O aviso some depois de cerca de 2 dias sem travar.'
+  );
+}
+
 /** Linha "Autodiagnóstico": só aparece quando há algo a contar. */
 export function describeRecovery(r: StationRecovery): { tone: HealthTone; items: string[] } | null {
   const items: string[] = [];
@@ -142,10 +159,19 @@ export function describeRecovery(r: StationRecovery): { tone: HealthTone; items:
         : `${r.crashStreak} reinícios anormais seguidos (modo seguro a partir de 3)`,
     );
   }
+  // v5.90.0 (WEB-CRASH-SLOW-01): abaixo do nível de alerta o número já aparece aqui, como histórico.
+  if (r.crashSlow > 0) {
+    items.push(
+      r.crashSlow >= CRASH_SLOW_ALERT_LEVEL
+        ? `Travamentos repetidos: nível ${Math.min(r.crashSlow, CRASH_SLOW_MAX_LEVEL)} de ${CRASH_SLOW_MAX_LEVEL} (em alerta; cai 1 a cada 12 h sem travar)`
+        : `Travamentos recentes: nível ${r.crashSlow} de ${CRASH_SLOW_MAX_LEVEL} (alerta a partir de ${CRASH_SLOW_ALERT_LEVEL}; cai 1 a cada 12 h sem travar)`,
+    );
+  }
   if (r.telemetryTrimmed > 0) {
     items.push(`${r.telemetryTrimmed} ${plural(r.telemetryTrimmed, 'campo de diagnóstico omitido', 'campos de diagnóstico omitidos')} para a leitura caber no cartão`);
   }
   if (items.length === 0) return null;
-  const tone: HealthTone = r.crashStreak > 0 || r.i2cRecoveries > 0 ? 'warn' : 'ok';
+  const tone: HealthTone =
+    r.crashStreak > 0 || r.i2cRecoveries > 0 || r.crashSlow >= CRASH_SLOW_ALERT_LEVEL ? 'warn' : 'ok';
   return { tone, items };
 }

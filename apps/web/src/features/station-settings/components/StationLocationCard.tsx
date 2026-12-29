@@ -41,6 +41,7 @@ import {
 } from '../model/stationLocation';
 import { userFacingError } from '../../../shared/lib/userFacingError';
 
+import { isLocationDraftDirty, useReportUnsaved } from '../model/unsavedChanges';
 interface StationLocationCardProps {
   device: DeviceModel;
   disabled?: boolean;
@@ -83,6 +84,9 @@ export function StationLocationCard({ device, disabled = false }: StationLocatio
     setTimezoneOffset(saved.timezoneOffset);
     setLocationLabel(saved.locationLabel);
   }, [device.id, saved.enableWeatherControl, saved.latitude, saved.longitude, saved.timezoneOffset, saved.locationLabel]);
+
+  // v5.89.0 (WEB-DRAFT-01): avisa a página quando há alteração não salva nesta aba
+  useReportUnsaved('local', !disabled && isLocationDraftDirty({ enableWeather, latStr, lonStr, timezoneOffset, locationLabel }, saved));
 
   const timezoneOptions = useMemo(() => {
     if (ALL_TIMEZONE_OPTIONS.some((tz) => tz.offset === timezoneOffset)) return ALL_TIMEZONE_OPTIONS;

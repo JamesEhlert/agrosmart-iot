@@ -21,7 +21,6 @@ import importlib.util
 import json
 import sys
 import types
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pytest

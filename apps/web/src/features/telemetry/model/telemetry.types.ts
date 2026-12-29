@@ -162,6 +162,12 @@ export interface StationRecovery {
   ahtFrozen: boolean;
   /** Campos de diagnóstico cortados para a linha caber no cartão. */
   telemetryTrimmed: number;
+  /**
+   * v5.90.0 (WEB-CRASH-SLOW-01): nível do "travamento lento" (firmware 5.35.2+, `sys.crash_slow`).
+   * Cada reinício anormal soma 1, cada 12 h de uso sem travar tira 1; a estação avisa a partir de 5
+   * (teto 8). Ausente = 0. Só avisa: não bloqueia a válvula.
+   */
+  crashSlow: number;
 }
 
 /** v5.41.0: estado do display e dos botões físicos (`sys.disp*`, `sys.btn_*`, firmware 5.27.0+). */

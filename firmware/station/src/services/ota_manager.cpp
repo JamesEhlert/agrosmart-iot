@@ -6,6 +6,9 @@
  * REVISÃO: 2026-12-12 UTC (v5.33.0 FW-OTA-PROB-01: 24 h de experiência depois do OTA aprovado;
  *          FW-OTA-APPROVE-01: verificador reprovado nunca aprova, erro do bootloader segue pendente)
  * REVISÃO ANTERIOR: 2026-12-08 UTC (v5.30.6 FW-MEM-3: OTA em boot limpo)
+ * CHANGELOG 2026-12-19 (v5.35.2, FW-OTA-ACK-ORDER-01):
+ * - Fim do OTA que deu certo: a pendência de verificação é gravada ANTES de apagar a marca "em andamento"
+ *   (queda de energia entre as duas gravações deixava o comando sem ACK final).
  * CHANGELOG 2026-12-16 (v5.34.1, FW-OTA-PRES-01):
  * - Presença "offline" (kind=ota_download) publicada ANTES do disconnect educado que libera a RAM
  *   para o download: o broker descarta o LWT nesse caso e o site mostrava "Online" o OTA inteiro.
@@ -1287,10 +1290,9 @@ void executePendingOtaJobIfAny() {
          static_cast<unsigned long>(totalWritten), static_cast<unsigned long>(totalTarget));
   }
 
-  persistOtaInProgressNVS(nullptr);
-
-  s_otaJobFromBoot = false;
   if (!otaSuccess) {
+    persistOtaInProgressNVS(nullptr);
+    s_otaJobFromBoot = false;
     g_otaInProgress = false;
     LOGE("[OTA][FINAL-FAIL] Procedimento OTA encerrado com falha: reason=%s error=%s",
          finalFailReason, finalFailError);
@@ -1299,7 +1301,12 @@ void executePendingOtaJobIfAny() {
   }
 
   otaPrevVerStore(FW_VERSION);  // v5.33.2 (FW-OTA-PROB-LOG-01): esta versão fica na outra partição
+  // v5.35.2 (FW-OTA-ACK-ORDER-01): a pendência de verificação é gravada ANTES de apagar a marca "em andamento".
+  // Queda de energia entre as duas gravações deixa as duas na NVS, e o boot trata a marca como sobra
+  // (otaguard::inProgressMarkIsLeftover): o comando do OTA não fica mais sem resposta final.
   persistPendingOtaVerificationNVS(cmdId, targetVer);
+  persistOtaInProgressNVS(nullptr);
+  s_otaJobFromBoot = false;
   enqueueAck(cmdId, "done", "ota", 0, "ota_rebooting", nullptr);
 
   valveApplyCommand(false, 0);

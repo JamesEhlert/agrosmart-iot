@@ -17,7 +17,7 @@
 import { doc, getDocFromServer, onSnapshot } from 'firebase/firestore';
 import { awsAuthenticatedFetch } from '../../../shared/api/httpClient';
 import { EnvConfig } from '../../../shared/config/env';
-import { firestoreDb } from '../../../shared/config/firebase';
+import { firestoreDb } from '../../../shared/config/firestore';
 import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
 import { parseFirestoreDate } from '../../devices/model/device.schema';
 import {

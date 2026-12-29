@@ -12,6 +12,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 |---|---|
 | Entender o projeto em 5 minutos | [README](../README.pt-BR.md) ([English](../README.md)) |
 | Ver problemas reais e como foram resolvidos | [Estudos de caso](estudos-de-caso.md) (9 casos, cada um com a prova) |
+| Mostrar o sistema em 1 página (entrevista, LinkedIn, impressão A4) | Pôster em português ([PDF](poster/poster.pt.pdf), [imagem](poster/poster.pt.png)) e em inglês ([PDF](poster/poster.en.pdf), [imagem](poster/poster.en.png)) |
 | Ver todas as telas do site, no computador e no celular | [Galeria de telas](telas.md) (geradas a partir do código, com dados fictícios) |
 | Entender o desenho do sistema | [Arquitetura (arc42)](arquitetura/README.md) |
 | Saber por que uma decisão foi tomada | [Decisões de arquitetura (ADRs)](adr/README.md) |
@@ -25,10 +26,10 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | [Arquitetura (arc42)](arquitetura/README.md) | Metas, restrições, contexto e contêineres (C4), fluxos, implantação, conceitos transversais, cenários de qualidade, riscos e dívida técnica |
 | [Função de comandos](arquitetura/funcao-de-comandos.md) | Como a Lambda principal foi dividida em módulos, o caminho de um LIGAR, os testes e o que falta |
 | [Architecture (English summary)](architecture.md) | Os três fluxos principais, em inglês |
-| [ADRs](adr/README.md) | 16 decisões, com contexto e consequências |
+| [ADRs](adr/README.md) | 17 decisões, com contexto e consequências |
 | [Plataforma de dados: hoje e plano da V6](arquitetura/plataforma-de-dados.md) | Como os gráficos de meses e anos ficaram leves (resumos de 15 min), o que projetos parecidos fazem e o plano em fases de bronze/prata/ouro, BI e ciência de dados |
 | [Segurança: visão geral](security.md) | Controles, cadeia de suprimentos, Scorecard (inglês) |
-| [Modelo de ameaças](seguranca/modelo-de-ameacas.md) | Ativos, fronteiras de confiança, 37 ameaças STRIDE, riscos aceitos e pendências |
+| [Modelo de ameaças](seguranca/modelo-de-ameacas.md) | Ativos, fronteiras de confiança, 43 ameaças STRIDE, riscos aceitos e pendências |
 | [Privacidade e LGPD](seguranca/privacidade-lgpd.md) | Registro das operações de tratamento, bases legais, retenção |
 | [Modos de falha (FMEA)](operacao/modos-de-falha.md) | 27 falhas, reação automática, detecção e onde investir |
 | [Estudos de caso](estudos-de-caso.md) | 9 problemas reais: contexto, decisão, resultado medido e evidência |
@@ -39,6 +40,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 |---|---|
 | [Regras de negócio](especificacao/regras-de-negocio.md) | Cada regra (RN-xxx) com o código que a garante e o teste que a prova |
 | [Papéis e permissões](especificacao/papeis-e-permissoes.md) | Titular, convidado e anônimo: quem faz o quê e onde é conferido |
+| [Máquinas de estado e relógios](especificacao/maquinas-de-estado.md) | O comando, a válvula e a atualização de firmware em diagramas; todos os prazos do sistema numa linha do tempo, conferidos contra o código |
 | [Modelo de dados](especificacao/modelo-de-dados.md) | Coleções, tabelas, campos, ciclo de vida, retenção |
 | [Glossário](especificacao/glossario.md) | Termos do projeto |
 | [Contratos (OpenAPI e AsyncAPI)](contratos/) | API REST e mensagens MQTT, conferidos contra o código no CI |
@@ -52,7 +54,7 @@ Mapa de toda a documentação, organizado pelo que você quer fazer. A organiza�
 | Documento | Para quem |
 |---|---|
 | [Solução de problemas](solucao-de-problemas.md) | Quem usa o site: parte do sintoma que a pessoa vê |
-| [Runbooks de operação](operacao/README.md) | Quem opera: alarme recebido, estação offline, OTA que voltou, sensor, cartão SD, 429, troca de certificado, desfazer deploy, reprocessar mensagens, resumos da telemetria |
+| [Runbooks de operação](operacao/README.md) | Quem opera: alarme recebido, estação offline, OTA que voltou, sensor, cartão SD, previsão do tempo fora, 429, troca de certificado, desfazer deploy, reprocessar mensagens, chave do OTA, troca da placa no campo, conta invadida, restaurar do zero, estouro do orçamento, estação violada, resumos da telemetria (17 runbooks) |
 
 ## Convenções
 - **Idioma:**

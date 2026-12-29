@@ -15,6 +15,11 @@ struct FakeBus {
   bool ahtStatusReadFails = false;
   bool ahtCalibrated = true;
   uint8_t ahtData[6] = {0x1C, 0x80, 0x00, 0x08, 0x00, 0x00};
+  // v5.35.3 (FW-AHT-ZERO-01): o 7º byte é o CRC-8 do AHT20 (calculado pelo teste); ahtBadCrcReads = quantas
+  // leituras de 7 bytes chegam com o CRC trocado (ruído passageiro); ahtBadCrcForever = todas.
+  int ahtBadCrcReads = 0;
+  bool ahtBadCrcForever = false;
+  int ahtDataReads = 0;
   // v5.31.0 (SENS-01): BMP280 falso, modelo de registradores (ponteiro + leitura sequencial)
   uint8_t bmpAddr = 0;          // 0 = sem barômetro; 0x76 ou 0x77
   uint8_t bmpChipId = 0x58;

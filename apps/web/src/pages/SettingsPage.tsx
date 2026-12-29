@@ -11,7 +11,7 @@
  * =====================================================================================
  */
 
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Unlink, ShieldAlert, AlertCircle, Settings } from 'lucide-react';
 import { PageHeader } from '../shared/ui';
@@ -38,6 +38,8 @@ import {
 import { useConfirm } from '../shared/ui/Feedback.providers';
 import { userFacingError } from '../shared/lib/userFacingError';
 
+import { UnsavedChangesProvider, createUnsavedRegistry } from '../features/station-settings/model/unsavedChanges';
+import { useLeaveGuard } from '../shared/lib/leaveGuard';
 export function SettingsPage() {
   const { isDemoUser } = useAuth();
   const { selectedDevice } = useSelectedDevice();
@@ -45,6 +47,21 @@ export function SettingsPage() {
   const [unlinkError, setUnlinkError] = useState<string | null>(null);
   const confirm = useConfirm();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  // v5.89.0 (WEB-DRAFT-01): quais formulários desta página têm alteração não salva
+  const [unsaved] = useState(() => createUnsavedRegistry());
+  // v5.90.0 (WEB-DRAFT-01, resto): sair da página por um link (menu) ou fechar a aba também pergunta
+  const askLeave = useCallback(
+    () =>
+      confirm({
+        title: 'Sair sem salvar?',
+        message: 'Você mudou campos em Configurações e ainda não salvou. Se sair agora, o que foi digitado se perde. Nada muda na estação.',
+        confirmLabel: 'Descartar e sair',
+        cancelLabel: 'Continuar editando',
+        tone: 'danger',
+      }),
+    [confirm],
+  );
+  useLeaveGuard(unsaved.hasUnsaved, askLeave);
 
   if (!selectedDevice) return null;
 
@@ -67,19 +84,33 @@ export function SettingsPage() {
   const tab = parseSettingsTab(searchParams.get(SETTINGS_TAB_PARAM), false);
   const tabIndex = Math.max(0, tabs.findIndex((t) => t.id === tab));
 
-  const selectTab = (next: SettingsTab) => {
+  // v5.89.0 (WEB-DRAFT-01): trocar de aba desmonta o formulário; com alteração não salva, pergunta antes.
+  const selectTab = async (next: SettingsTab): Promise<boolean> => {
+    if (next === tab) return true;
+    if (unsaved.hasUnsaved()) {
+      const discard = await confirm({
+        title: 'Descartar as alterações não salvas?',
+        message: 'Você mudou campos desta aba e ainda não salvou. Se trocar de aba agora, o que foi digitado se perde. Nada muda na estação.',
+        confirmLabel: 'Descartar e trocar de aba',
+        cancelLabel: 'Continuar editando',
+        tone: 'danger',
+      });
+      if (!discard) return false;
+    }
     const params = new URLSearchParams(searchParams);
     if (next === 'rega') params.delete(SETTINGS_TAB_PARAM);
     else params.set(SETTINGS_TAB_PARAM, next);
     setSearchParams(params, { replace: false });
+    return true;
   };
 
   const onTabKey = (e: KeyboardEvent) => {
     const n = nextSettingsTabIndex(tabIndex, e.key, tabs.length);
     if (n !== tabIndex) {
       e.preventDefault();
-      selectTab(tabs[n].id);
-      tabRefs.current[n]?.focus();
+      void selectTab(tabs[n].id).then((switched) => {
+        if (switched) tabRefs.current[n]?.focus();
+      });
     }
   };
 
@@ -112,6 +143,8 @@ export function SettingsPage() {
       />
 
       {/* v5.79.0 (UX-19): abas; a escolhida fica na URL (?aba=) */}
+      {/* O foco fica nas abas (uma por vez, com as setas); o contêiner só agrupa e escuta as teclas. */}
+      {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus */}
       <div
         role="tablist"
         aria-label="Partes das configurações"
@@ -132,7 +165,7 @@ export function SettingsPage() {
               aria-selected={on}
               aria-controls={settingsPanelId(t.id)}
               tabIndex={on ? 0 : -1}
-              onClick={() => selectTab(t.id)}
+              onClick={() => void selectTab(t.id)}
               className={cn(
                 'shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-sm font-bold whitespace-nowrap transition',
                 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus',
@@ -148,6 +181,7 @@ export function SettingsPage() {
         })}
       </div>
 
+      <UnsavedChangesProvider report={unsaved.report}>
       <div
         role="tabpanel"
         id={settingsPanelId(tab)}
@@ -216,6 +250,7 @@ export function SettingsPage() {
 
         {tab === 'convidado' && <DemoAccessManagerCard device={selectedDevice} />}
       </div>
+      </UnsavedChangesProvider>
     </div>
   );
 }

@@ -29,26 +29,38 @@
  * =====================================================================================
  */
 
-import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onIdTokenChanged, User } from 'firebase/auth';
-import { doc, onSnapshot } from 'firebase/firestore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '../../shared/theme/ThemeProvider';
 import { FeedbackProvider } from '../../shared/ui/Feedback.providers';
 import { AlertCircle, LogOut, RefreshCw } from 'lucide-react';
-import { firebaseAuth, firestoreDb } from '../../shared/config/firebase';
+import { firebaseAuth } from '../../shared/config/firebase';
+// v5.89.0 (WEB-PERF-03): o Firestore só é baixado quando há sessão (ou adiantado para quem já teve)
+import { forgetHadSession, loadFirestore, rememberHadSession, warmUpFirestoreIfReturning } from '../../shared/config/firestoreOnDemand';
+import { lazyModule } from '../../shared/lib/lazyModule';
 import { ApiException } from '../../shared/api/httpClient';
 import {
   OperatorAccessResult,
   verifyOperatorAccess,
 } from '../../features/auth/api/authService';
 import { DeviceModel } from '../../features/devices/model/device.types';
-import { subscribeToDeviceDocument } from '../../features/devices/api/deviceRepository';
+// v5.90.0 (FE-REF-01): os contratos dos contextos moram nas features; aqui eles só são preenchidos
+import { AuthContext, type UserRole } from '../../features/auth/model/authContext';
+import { DeviceContext } from '../../features/devices/model/deviceContext';
+import { GUEST_REVOKED_NOTICE, leaveGuestSessionNotice } from '../../features/guest/model/guestFarewell';
+import { useGuestSessionExpiry } from '../../features/guest/hooks/useGuestSessionExpiry';
 import { createOtaDiagnosticsTracker } from '../../features/firmware-update/model/otaDiagnostics';
 import { clearWebDiagnostics, logWebDiagnostic } from '../../shared/lib/diagnostics';
 import { adoptSessionOwner } from '../../shared/lib/sessionScopedStorage';
 import { forgetValveCommandStatusOfPreviousOwner } from '../../features/irrigation/model/valveCommandStatus';
 import { userFacingError } from '../../shared/lib/userFacingError';
+
+// v5.89.0 (WEB-PERF-03): o repositório da estação (que usa o Firestore) também vem sob demanda
+const loadDeviceRepository = lazyModule(() => import('../../features/devices/api/deviceRepository'));
+
+// Navegador que já teve sessão: começa a baixar o Firestore junto com a restauração do login
+warmUpFirestoreIfReturning();
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -66,42 +78,6 @@ export const queryClient = new QueryClient({
       retry: 0,
     },
   },
-});
-
-export type UserRole = 'admin' | 'customer' | 'recruiter';
-
-export interface AuthContextValue {
-  user: User | null;
-  isAuthLoading: boolean;
-  userRole: UserRole;
-  isDemoUser: boolean;
-  demoSessionId: string | null;
-}
-
-export const AuthContext = createContext<AuthContextValue>({
-  user: null,
-  isAuthLoading: true,
-  userRole: 'customer',
-  isDemoUser: false,
-  demoSessionId: null,
-});
-
-export interface DeviceContextValue {
-  userDeviceIds: string[];
-  selectedDeviceId: string | null;
-  selectedDevice: DeviceModel | null;
-  isLoadingDevices: boolean;
-  deviceLoadError: string | null;
-  selectDevice: (deviceId: string) => void;
-}
-
-export const DeviceContext = createContext<DeviceContextValue>({
-  userDeviceIds: [],
-  selectedDeviceId: null,
-  selectedDevice: null,
-  isLoadingDevices: true,
-  deviceLoadError: null,
-  selectDevice: () => undefined,
 });
 
 const SELECTED_DEVICE_STORAGE_PREFIX = 'agrosmart_v5_selected_device_id';
@@ -145,6 +121,11 @@ function forgetPreviousOwnerIfChanged(uid: string, demoSessionId: string | null)
   forgetValveCommandStatusOfPreviousOwner();
   clearWebDiagnostics('Registro zerado: outra conta entrou nesta aba');
   logWebDiagnostic('INFO', 'auth.session_owner_changed', { cleared: 'valve_marks+diagnostics' });
+}
+
+/** Encerra a sessão sem propagar erro (referência estável: é dependência de efeitos). */
+function signOutQuietly(): void {
+  firebaseAuth.signOut().catch(() => undefined);
 }
 
 function isFirestorePermissionDeniedError(err: unknown): boolean {
@@ -222,6 +203,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           setJwtDemoSid(sid);
           setJwtDemoDeviceId(claimedDevId);
           forgetPreviousOwnerIfChanged(currentUser.uid, sid);
+          rememberHadSession();
           setUser(currentUser);
           return;
         }
@@ -243,6 +225,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           setJwtDemoSid(null);
           setJwtDemoDeviceId(null);
           forgetPreviousOwnerIfChanged(currentUser.uid, null);
+          rememberHadSession();
           setUser(currentUser);
           return;
         }
@@ -318,6 +301,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       }
 
       if (!currentUser) {
+        // v5.89.0: sem sessão (saída, expiração ou visitante): a próxima abertura não adianta o Firestore
+        forgetHadSession();
         previousUid = null;
         operatorAccessCacheRef.current.clear();
         setUser(null);
@@ -372,59 +357,71 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     if (!userUid) return;
     setIsLoadingUserList(true);
 
-    const userRef = doc(firestoreDb, 'users', userUid);
-    const unsubscribeUser = onSnapshot(
-      userRef,
-      (snap) => {
-        if (!snap.exists()) {
-          setFirestoreRole(hasDemoClaim ? 'recruiter' : 'customer');
-          const fallbackIds = jwtDemoDeviceId ? [jwtDemoDeviceId] : [];
-          setUserDeviceIds(fallbackIds);
-          setSelectedDeviceId(fallbackIds[0] ?? null);
-          setSelectedDevice(null);
+    // v5.89.0: a escuta começa quando a biblioteca do Firestore chega. `cancelled` cobre a troca
+    // de conta (ou a saída) durante o download: a escuta antiga nunca é ligada.
+    let cancelled = false;
+    let unsubscribeUser: () => void = () => undefined;
+    const onUserDocError = () => {
+      if (jwtDemoDeviceId) {
+        setUserDeviceIds([jwtDemoDeviceId]);
+        setSelectedDeviceId(jwtDemoDeviceId);
+      }
+      setIsLoadingUserList(false);
+    };
+    loadFirestore().then(({ doc, onSnapshot, firestoreDb }) => {
+      if (cancelled) return;
+      unsubscribeUser = onSnapshot(
+        doc(firestoreDb, 'users', userUid),
+        (snap) => {
+          if (!snap.exists()) {
+            setFirestoreRole(hasDemoClaim ? 'recruiter' : 'customer');
+            const fallbackIds = jwtDemoDeviceId ? [jwtDemoDeviceId] : [];
+            setUserDeviceIds(fallbackIds);
+            setSelectedDeviceId(fallbackIds[0] ?? null);
+            setSelectedDevice(null);
+            setIsLoadingUserList(false);
+            return;
+          }
+
+          const data = snap.data();
+          setFirestoreRole(typeof data?.role === 'string' ? data.role : 'customer');
+
+          const rawList = data?.my_devices;
+          const firestoreIds = Array.isArray(rawList)
+            ? rawList.filter(
+                (item): item is string =>
+                  typeof item === 'string' && item.trim().length > 0,
+              )
+            : [];
+
+          const ids = jwtDemoDeviceId ? [jwtDemoDeviceId] : firestoreIds;
+          setUserDeviceIds(ids);
+
+          setSelectedDeviceId((prevSelected) => {
+            if (ids.length === 0) return null;
+            if (jwtDemoDeviceId) return jwtDemoDeviceId;
+            if (prevSelected && ids.includes(prevSelected)) return prevSelected;
+
+            const stored = readStoredDeviceId(userUid);
+            if (stored && ids.includes(stored)) return stored;
+
+            const firstId = ids[0];
+            writeStoredDeviceId(userUid, firstId);
+            return firstId;
+          });
+
           setIsLoadingUserList(false);
-          return;
-        }
+        },
+        onUserDocError,
+      );
+    }).catch(() => {
+      if (!cancelled) onUserDocError();
+    });
 
-        const data = snap.data();
-        setFirestoreRole(typeof data?.role === 'string' ? data.role : 'customer');
-
-        const rawList = data?.my_devices;
-        const firestoreIds = Array.isArray(rawList)
-          ? rawList.filter(
-              (item): item is string =>
-                typeof item === 'string' && item.trim().length > 0,
-            )
-          : [];
-
-        const ids = jwtDemoDeviceId ? [jwtDemoDeviceId] : firestoreIds;
-        setUserDeviceIds(ids);
-
-        setSelectedDeviceId((prevSelected) => {
-          if (ids.length === 0) return null;
-          if (jwtDemoDeviceId) return jwtDemoDeviceId;
-          if (prevSelected && ids.includes(prevSelected)) return prevSelected;
-
-          const stored = readStoredDeviceId(userUid);
-          if (stored && ids.includes(stored)) return stored;
-
-          const firstId = ids[0];
-          writeStoredDeviceId(userUid, firstId);
-          return firstId;
-        });
-
-        setIsLoadingUserList(false);
-      },
-      () => {
-        if (jwtDemoDeviceId) {
-          setUserDeviceIds([jwtDemoDeviceId]);
-          setSelectedDeviceId(jwtDemoDeviceId);
-        }
-        setIsLoadingUserList(false);
-      },
-    );
-
-    return () => unsubscribeUser();
+    return () => {
+      cancelled = true;
+      unsubscribeUser();
+    };
   }, [userUid, hasDemoClaim, jwtDemoDeviceId]);
 
   // 3. Escuta em tempo real `devices/{id}` (Titular) ou `devices/{id}/demo_view/current` (Demo)
@@ -440,45 +437,47 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     setIsLoadingDeviceDoc(true);
     setDeviceLoadError(null);
 
-    const unsubscribeDevice = subscribeToDeviceDocument(
-      selectedDeviceId,
-      (deviceModel) => {
-        setSelectedDevice(deviceModel);
-        const otaEv = otaDiagTracker.current.observe(deviceModel);
-        if (otaEv) logWebDiagnostic(otaEv.level, otaEv.eventName, otaEv.fields);
-        setIsLoadingDeviceDoc(false);
-        setDeviceLoadError(null);
-      },
-      (err) => {
-        setSelectedDevice(null);
-        setIsLoadingDeviceDoc(false);
+    let cancelled = false;
+    let unsubscribeDevice: () => void = () => undefined;
+    const onDeviceError = (err: unknown) => {
+      setSelectedDevice(null);
+      setIsLoadingDeviceDoc(false);
 
-        // Quando o passe expira ou é revogado em private/demo_auth, o Firestore nega leitura imediatamente
-        if (isFirestorePermissionDeniedError(err) && isDemoUser) {
-          try {
-            sessionStorage.removeItem('agrosmart_v5_demo_session_id');
-            sessionStorage.removeItem('agrosmart_v5_demo_device_id');
-            // v5.54.0: não sobrescreve um aviso já gravado (ex.: o convidado acabou de sair por conta própria)
-            if (!sessionStorage.getItem('agrosmart_v5_demo_expired_notice')) sessionStorage.setItem(
-              'agrosmart_v5_demo_expired_notice',
-              'Sua sessão de Usuário Teste expirou ou foi encerrada pelo administrador.',
-            );
-          } catch {
-            // Ignora
-          }
-          firebaseAuth.signOut().catch(() => undefined);
-          return;
-        }
+      // Quando o passe expira ou é revogado em private/demo_auth, o Firestore nega leitura imediatamente
+      if (isFirestorePermissionDeniedError(err) && isDemoUser) {
+        // v5.54.0: não sobrescreve um aviso já gravado (ex.: o convidado acabou de sair por conta própria)
+        leaveGuestSessionNotice(GUEST_REVOKED_NOTICE);
+        signOutQuietly();
+        return;
+      }
 
-        setDeviceLoadError(
-          // v5.75.0 (SEC-UI-02): sem a mensagem crua do Firestore nem o id da estação na tela
-          userFacingError(err, 'Não foi possível carregar os dados da estação agora.'),
-        );
-      },
-      { isDemoView: isDemoUser },
-    );
+      setDeviceLoadError(
+        // v5.75.0 (SEC-UI-02): sem a mensagem crua do Firestore nem o id da estação na tela
+        userFacingError(err, 'Não foi possível carregar os dados da estação agora.'),
+      );
+    };
+    loadDeviceRepository().then(({ subscribeToDeviceDocument }) => {
+      if (cancelled) return;
+      unsubscribeDevice = subscribeToDeviceDocument(
+        selectedDeviceId,
+        (deviceModel) => {
+          setSelectedDevice(deviceModel);
+          const otaEv = otaDiagTracker.current.observe(deviceModel);
+          if (otaEv) logWebDiagnostic(otaEv.level, otaEv.eventName, otaEv.fields);
+          setIsLoadingDeviceDoc(false);
+          setDeviceLoadError(null);
+        },
+        onDeviceError,
+        { isDemoView: isDemoUser },
+      );
+    }).catch((err: unknown) => {
+      if (!cancelled) onDeviceError(err);
+    });
 
-    return () => unsubscribeDevice();
+    return () => {
+      cancelled = true;
+      unsubscribeDevice();
+    };
   }, [userUid, selectedDeviceId, isDemoUser]);
 
   const selectDevice = useCallback(
@@ -497,42 +496,14 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   const demoExpiresEpoch = selectedDevice?.settings.demoExpiresEpoch ?? null;
   const demoPassClaimed = Boolean(selectedDevice?.settings.demoPassClaimed);
 
-  useEffect(() => {
-    if (!userUid || !isDemoUser || !hasSelectedDeviceLoaded) return;
-
-    const checkPassValidity = () => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const isExpired = !demoExpiresEpoch || nowSec >= expiresEpochSafe(demoExpiresEpoch);
-      const isSessionInvalid = !demoPassClaimed || !jwtDemoSid;
-
-      if (isExpired || isSessionInvalid) {
-        try {
-          sessionStorage.removeItem('agrosmart_v5_demo_session_id');
-          sessionStorage.removeItem('agrosmart_v5_demo_device_id');
-          if (!sessionStorage.getItem('agrosmart_v5_demo_expired_notice')) sessionStorage.setItem(
-            'agrosmart_v5_demo_expired_notice',
-            isExpired
-              ? 'O tempo do seu acesso de Usuário Teste expirou.'
-              : 'Sua sessão de Usuário Teste foi encerrada ou substituída por um novo código gerado pelo administrador.',
-          );
-        } catch {
-          // Ignora se sessionStorage estiver indisponível
-        }
-        firebaseAuth.signOut().catch(() => undefined);
-      }
-    };
-
-    checkPassValidity();
-    const timer = window.setInterval(checkPassValidity, 5000);
-    return () => window.clearInterval(timer);
-  }, [
-    userUid,
-    isDemoUser,
-    hasSelectedDeviceLoaded,
+  // v5.90.0 (FE-REF-01): a guarda saiu daqui para `features/guest` (mesma regra, mesmo intervalo de 5 s)
+  useGuestSessionExpiry({
+    active: Boolean(userUid) && isDemoUser && hasSelectedDeviceLoaded,
     demoExpiresEpoch,
     demoPassClaimed,
-    jwtDemoSid,
-  ]);
+    hasSessionClaim: Boolean(jwtDemoSid),
+    onSessionEnded: signOutQuietly,
+  });
 
   const userRole: UserRole = useMemo(() => {
     if (isDemoUser) return 'recruiter';
@@ -627,8 +598,4 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       </ThemeProvider>
     </QueryClientProvider>
   );
-}
-
-function expiresEpochSafe(val: number | null): number {
-  return typeof val === 'number' && Number.isFinite(val) ? val : 0;
 }

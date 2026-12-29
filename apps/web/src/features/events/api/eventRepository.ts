@@ -37,7 +37,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { firestoreDb } from '../../../shared/config/firebase';
+import { firestoreDb } from '../../../shared/config/firestore';
 import {
   ActivityLogModel,
   parseActivityLogFromFirestore,

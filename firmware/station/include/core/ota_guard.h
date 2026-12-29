@@ -8,8 +8,10 @@
 //  - FW-OTA-BUDGET-01: o teto do OTA vale para começar uma tentativa E para o download em curso
 //    (com uma folga), para a estação não ficar sem MQTT além do que a fila de RAM aguenta.
 //  - FW-OTA-DIAG-01: OTA interrompido por reinício: o motivo real (energia, travamento, reset).
+//  - v5.35.2 (FW-OTA-ACK-ORDER-01): marca "em andamento" que sobrou de um OTA que terminou.
 // =====================================================================================
 #include <stdint.h>
+#include <string.h>
 
 namespace otaguard {
 
@@ -71,6 +73,17 @@ inline const char* interruptText(InterruptKind k) {
     case IntExternal: return "reset externo (botão EN ou supervisor)";
     default:          return "reinício de motivo desconhecido";
   }
+}
+
+// v5.35.2 (FW-OTA-ACK-ORDER-01): no fim de um OTA que deu certo, a pendência de verificação é gravada ANTES
+// de a marca "download em andamento" ser apagada (antes era o contrário, e uma queda de energia entre as duas
+// gravações deixava o comando sem resposta final). Com a ordem nova, a queda nesse instante deixa as duas na
+// NVS. No boot, a marca do MESMO comando que já tem verificação pendente é sobra: o download terminou. Ela é
+// apagada sem ACK "failed"; quem responde é a verificação da versão nova (ou o aviso de volta de versão).
+inline bool inProgressMarkIsLeftover(const char* inProgCmd, const char* pendingCmd, bool selfTestPending) {
+  if (!selfTestPending || inProgCmd == nullptr || pendingCmd == nullptr) return false;
+  if (inProgCmd[0] == '\0') return false;
+  return strcmp(inProgCmd, pendingCmd) == 0;
 }
 
 }  // namespace otaguard

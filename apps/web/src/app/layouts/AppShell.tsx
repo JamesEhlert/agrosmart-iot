@@ -72,7 +72,7 @@ import { GuestSessionBar } from '../../features/guest/components/GuestSessionBar
 import { GuestTour } from '../../features/guest/components/GuestTour';
 import { FAREWELL_NOTICE_KEY, GUEST_LEFT_NOTICE } from '../../features/guest/model/guestFarewell';
 import { startRealtimeProbe } from '../../shared/lib/realtimeProbe';
-import { firestoreDb } from '../../shared/config/firebase';
+import { firestoreDb } from '../../shared/config/firestore';
 import { PageErrorBoundary } from './PageErrorBoundary';
 import { MobileMoreSheet } from './MobileMoreSheet';
 import { settingsHref } from '../../features/station-settings/model/settingsTabs';
@@ -388,7 +388,6 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={() => setIsSelectorOpen(true)}
-                aria-label={`Estação ${selectedDevice.settings.deviceName}, ${selectedDevice.isOnline ? 'online' : 'offline'}. Trocar de estação`}
                 className="flex items-center gap-2 sm:gap-3.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl sm:rounded-2xl bg-black/20 hover:bg-black/30 border border-white/20 transition text-left min-w-0 shadow-sm"
               >
                 <div className="min-w-0">
@@ -420,7 +419,12 @@ export function AppShell() {
                     </span>
                   </div>
                 </div>
-                <ChevronDown className="w-4 h-4 text-white/85 shrink-0" />
+                {/* v5.89.0 (WEB-A11Y-03): o nome do botão vem do texto que se vê (comando de voz acha "Estação
+                    Exemplo"); o que só o leitor de tela precisa entra escondido. No celular a linha
+                    "Online/Offline" some, então a situação é dita aqui. */}
+                <span className="sr-only sm:hidden">, {selectedDevice.isOnline ? 'online' : 'offline'}</span>
+                <span className="sr-only">. Trocar de estação</span>
+                <ChevronDown className="w-4 h-4 text-white/85 shrink-0" aria-hidden="true" />
               </button>
             ) : (
               <div className="flex items-center gap-2.5">
@@ -469,13 +473,13 @@ export function AppShell() {
               type="button"
               onClick={openCommandPalette}
               title="Buscar telas e ações (Ctrl+K)"
-              aria-label="Buscar telas e ações (Ctrl+K)"
               aria-keyshortcuts="Control+K"
               className="hidden lg:inline-flex items-center gap-2 h-10 pl-3 pr-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white/90 text-xs font-semibold transition"
               data-testid="open-command-palette"
             >
               <Search className="w-4 h-4" aria-hidden="true" />
               <span>Buscar</span>
+              {/* v5.89.0 (WEB-A11Y-03): o nome do botão é o texto que se vê ("Buscar Ctrl K"); o `title` explica o resto */}
               <span className="ml-2 px-1.5 py-0.5 rounded-md bg-black/20 text-[11px] font-bold tracking-wide">Ctrl K</span>
             </button>
             {selectedDevice && <NotificationBell device={selectedDevice} isDemo={isDemoUser} />}
@@ -581,7 +585,8 @@ export function AppShell() {
       <nav aria-label="Navegação principal" data-testid="bottom-nav"
         className="lg:hidden fixed bottom-0 inset-x-0 bg-surface border-t border-line flex items-stretch justify-around z-30 shadow-lg h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         {MOBILE_PRIMARY_ROUTES.map((to) => {
-          const item = NAV_ITEMS.find((n) => n.to === to)!;
+          const item = NAV_ITEMS.find((n) => n.to === to);
+          if (!item) return null;
           const Icon = item.icon;
           return (
             <NavLink

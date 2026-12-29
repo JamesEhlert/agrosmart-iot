@@ -3,10 +3,14 @@
  * ===================================================================================
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/include/core/health_rules.h
- * REVISÃO: 2026-12-08 UTC (v5.31.0: sensorwatch por canal / SENS-02; v5.30.0: FW-07; v5.29.1: demais regras)
+ * REVISÃO: 2026-12-19 UTC (v5.35.2: crashslow / FW-CRASH-SLOW-01; v5.31.0: sensorwatch por canal / SENS-02;
+ *          v5.30.0: FW-07; v5.29.1: demais regras)
  * PROPÓSITO: Regras puras (sem hardware, testadas no PC) do supervisor de saúde:
  *   - i2chealth : quando recuperar o barramento I2C (FW-02);
  *   - crashloop : série de reinícios anormais -> modo seguro (FW-04);
+ *   - crashslow : travamento "lento" (um por hora, por exemplo) -> alerta de saúde (FW-CRASH-SLOW-01);
+ *   - sdremount : gravação teimosa antes de remontar o cartão e remontagem que fragmentou a RAM
+ *                 (FW-SD-REMOUNT-FRAG-01);
  *   - heapwatch : quando registrar um novo mínimo histórico de RAM (FW-MEM-3);
  *   - aht       : conversão dos 6 bytes do AHT10/AHT20 (mesma fórmula da Adafruit 2.0.5);
  *   - sensorwatch: sensor de ar "congelado" (FW-07).
@@ -85,6 +89,78 @@ inline bool safeModeOn(uint8_t streak, uint8_t threshold) {
 }
 
 }  // namespace crashloop
+
+// v5.35.2 (FW-CRASH-SLOW-01): travamento "lento". A série do crashloop zera com 10 min de uso; um
+// firmware que trava a cada 20 min, ou toda vez que uma rega termina, nunca era visto como defeito
+// depois das 24 h de experiência do OTA. Aqui a conta é de longo prazo, como um balde furado:
+//   - cada reinício anormal (panic/watchdog) soma 1 ao nível, guardado na NVS;
+//   - cada `leakMs` de uso SEGUIDO sem travar (medido no boot atual) tira 1;
+//   - nível >= `threshold` = alerta de saúde na telemetria (não bloqueia a válvula);
+//   - firmware diferente do que contou os travamentos começa do zero (o defeito era da outra versão).
+// O relógio de parede não entra na conta: no boot ele pode não existir ainda.
+namespace crashslow {
+
+inline uint8_t onBoot(uint8_t level, bool abnormalReset, bool sameFirmware, uint8_t maxLevel) {
+  if (!sameFirmware) return 0;                // o travamento que causou este boot foi da versão anterior
+  if (level > maxLevel) level = maxLevel;     // valor estragado na NVS não vira alerta eterno
+  if (abnormalReset && level < maxLevel) level = static_cast<uint8_t>(level + 1U);
+  return level;
+}
+
+inline bool alertOn(uint8_t level, uint8_t threshold) {
+  return threshold > 0 && level >= threshold;
+}
+
+// Quantos "furos" já venceram neste boot (um a cada leakMs de uso). leakMs == 0 desliga o vazamento.
+inline uint32_t leaksDue(uint64_t uptimeMs, uint32_t leakMs) {
+  if (leakMs == 0) return 0;
+  const uint64_t n = uptimeMs / leakMs;
+  return n > 0xFFFFFFFFULL ? 0xFFFFFFFFU : static_cast<uint32_t>(n);
+}
+
+// Aplica os furos vencidos e ainda não aplicados. `done` = quantos já foram aplicados neste boot.
+inline uint8_t afterLeak(uint8_t level, uint32_t due, uint32_t& done) {
+  while (done < due && level > 0) {
+    level = static_cast<uint8_t>(level - 1U);
+    done++;
+  }
+  if (done < due) done = due;  // nível já em zero: nada a tirar, não acumula "crédito"
+  return level;
+}
+
+}  // namespace crashslow
+
+// v5.35.2 (FW-SD-REMOUNT-FRAG-01). Caixa-preta de 16 a 21/12/2026: a conferência de gravação da fila falhou
+// 37 vezes em 6 dias (o cartão diz que gravou e o arquivo não cresce); 33 se resolveram na 2ª ou 3ª tentativa
+// e 4 viraram remontagem do cartão. Nas 3 remontagens com memória registrada o maior bloco livre caiu ~13 a
+// 18 KB de uma vez (38.900 -> 20.468 B em 21/12 14:11Z) e só voltou com reinício; duas delas terminaram em queda
+// da nuvem (18/12, 30 min) e em reinício `mem_frag` (21/12). Causa provável, conferida no código do ESP-IDF
+// 4.4.7: remontar libera e pede de novo o bloco do FAT (~18 KB), e o alocador (TLSF) arredonda o pedido para
+// cima, não reaproveita o buraco do mesmo tamanho e corta o maior bloco.
+//   - retryDelayMs: mais paciência antes de remontar (a remontagem não cura a falha e custa memória);
+//   - fragmented  : a remontagem derrubou o maior bloco abaixo do que a conexão segura (TLS) precisa?
+namespace sdremount {
+
+// Espera antes da regravação nº `retry` (0 = a primeira, imediata).
+inline uint32_t retryDelayMs(uint32_t retry, uint32_t d1, uint32_t d2, uint32_t d3) {
+  if (retry == 0) return 0;
+  if (retry == 1) return d1;
+  if (retry == 2) return d2;
+  return d3;
+}
+
+// Piso do maior bloco: com o MQTT de pé o TLS já está alocado (sobra menos); sem ele, o piso é o que o
+// handshake precisa.
+inline uint32_t floorBytes(bool mqttConnected, uint32_t floorOnline, uint32_t floorOffline) {
+  return mqttConnected ? floorOnline : floorOffline;
+}
+
+inline bool fragmented(uint32_t blockBefore, uint32_t blockAfter, uint32_t minDrop, uint32_t floor) {
+  if (blockBefore == 0 || blockAfter >= blockBefore) return false;  // sem medida, ou não caiu
+  return (blockBefore - blockAfter) >= minDrop && blockAfter < floor;
+}
+
+}  // namespace sdremount
 
 namespace heapwatch {
 

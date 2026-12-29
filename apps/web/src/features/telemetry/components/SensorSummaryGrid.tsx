@@ -150,11 +150,13 @@ function SensorCardItem({
         type="button"
         onClick={() => onOpenChart(chartKey)}
         title={title}
-        aria-label={`${label}: ${value}. Ver as últimas 24 horas`}
         data-testid={testId}
         className={cardClass}
       >
         {body}
+        {/* v5.89.0 (WEB-A11Y-03): o nome do card é o texto que se vê (nome, valor e frase de apoio); só a
+            ação entra escondida. Antes o `aria-label` trocava o texto e o comando de voz não achava o card. */}
+        <span className="sr-only">. Ver as últimas 24 horas</span>
       </button>
     );
   }
@@ -162,11 +164,11 @@ function SensorCardItem({
     <Link
       to={chartKey ? `/charts?serie=${chartKey}` : '/charts'}
       title={hint ? `${hint} · Toque para ver o gráfico` : 'Toque para ver o gráfico'}
-      aria-label={`${label}: ${value}. Ver gráfico`}
       data-testid={testId}
       className={cardClass}
     >
       {body}
+      <span className="sr-only">. Ver gráfico</span>
     </Link>
   );
 }

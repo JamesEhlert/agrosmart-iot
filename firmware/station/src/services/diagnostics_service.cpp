@@ -3,7 +3,8 @@
  * PROJETO: AgroSmart Precision IoT V5
  * ARQUIVO: firmware/src/services/diagnostics_service.cpp
  * RESPONSÁVEL PELA ALTERAÇÃO: Revisão de Segurança (Bloco 2 — F4.2 Tópico ack_receipt)
- * REVISÃO: 2026-12-08 UTC (v5.31.0: sensors.pressure_hpa, sys.bmp_*, sys.aht_hum_frozen,
+ * REVISÃO: 2026-12-19 UTC (v5.35.2: travamento lento, sys.crash_slow, FW-CRASH-SLOW-01);
+ *          2026-12-08 (v5.31.0: sensors.pressure_hpa, sys.bmp_*, sys.aht_hum_frozen,
  *          sys.aht_drift, sys.battery_*, sys.stk); 2026-12-07 (v5.30.3: sys.ack_outbox_free;
  *          v5.30.1: schema 3, contadores de erro só quando > 0 (FW-JSON-2);
  *          v5.30.0: sys.sd_free_mb, sd_used_pct, hist_days, hist_del, aht_frozen;
@@ -107,6 +108,9 @@ static void initBrownoutSafeMode(esp_reset_reason_t rr) {
 // v5.29.1 (FW-04): série de reinícios anormais (panic/watchdog) com menos de CRASH_STREAK_CLEAR_MS de uso
 // (3 min até a 5.35.0; 10 min desde a 5.35.1, FW-CRASH-WINDOW-01).
 uint8_t                  g_crashStreak = 0;
+// v5.35.2 (FW-CRASH-SLOW-01): nível do travamento "lento" (balde furado; regra em core/health_rules.h).
+std::atomic<uint8_t>     g_crashSlow{0};
+static uint32_t          s_crashSlowLeaksDone = 0;  // furos já aplicados neste boot
 std::atomic<uint32_t>    g_heapMinUptimeS{0};
 static volatile bool     s_crashSafeModeActive  = false;
 static volatile uint32_t s_crashSafeModeUntilMs = 0;
@@ -121,8 +125,30 @@ void initCrashLoopGuard() {
   uint8_t streak = p.isKey(K_CRASH_STREAK) ? p.getUChar(K_CRASH_STREAK, 0) : 0;
   uint8_t next = crashloop::nextStreak(streak, abnormal);
   if (next != streak) p.putUChar(K_CRASH_STREAK, next);
+  // v5.35.2 (FW-CRASH-SLOW-01): conta de longo prazo. Travamento de outra versão não conta para esta.
+  String slowVer = p.isKey(K_CRASH_SLOW_V) ? p.getString(K_CRASH_SLOW_V, "") : String("");
+  const bool sameFw = (strcmp(slowVer.c_str(), FW_VERSION) == 0);
+  const uint8_t slowOld = p.isKey(K_CRASH_SLOW) ? p.getUChar(K_CRASH_SLOW, 0) : 0;
+  const uint8_t slowNew = crashslow::onBoot(slowOld, abnormal, sameFw, CRASH_SLOW_MAX_LEVEL);
+  if (!sameFw) p.putString(K_CRASH_SLOW_V, FW_VERSION);
+  if (slowNew != slowOld) {
+    if (slowNew == 0) p.remove(K_CRASH_SLOW);
+    else p.putUChar(K_CRASH_SLOW, slowNew);
+  }
   p.end();
   g_crashStreak = next;
+  g_crashSlow.store(slowNew);
+  if (crashslow::alertOn(slowNew, CRASH_SLOW_ALERT_LEVEL)) {
+    LOGE("[CRASH-SLOW] Nível %u de %u (alerta a partir de %u; último reinício: %s): a estação vem travando "
+         "de tempos em tempos. Telemetria com health=alert; a válvula NÃO é bloqueada. Cada %lu h sem travar tira 1.",
+         static_cast<unsigned>(slowNew), static_cast<unsigned>(CRASH_SLOW_MAX_LEVEL),
+         static_cast<unsigned>(CRASH_SLOW_ALERT_LEVEL), resetReasonName(rr),
+         static_cast<unsigned long>(CRASH_SLOW_LEAK_MS / 3600000UL));
+  } else if (slowNew > 0) {
+    LOGW("[CRASH-SLOW] Nível %u (alerta a partir de %u; cada %lu h sem travar tira 1).",
+         static_cast<unsigned>(slowNew), static_cast<unsigned>(CRASH_SLOW_ALERT_LEVEL),
+         static_cast<unsigned long>(CRASH_SLOW_LEAK_MS / 3600000UL));
+  }
   if (crashloop::safeModeOn(next, CRASH_LOOP_THRESHOLD)) {
     s_crashSafeModeUntilMs = msNow() + CRASH_SAFE_MODE_DURATION_MS;
     s_crashSafeModeActive = true;
@@ -146,7 +172,30 @@ bool crashSafeModeActive() {
   return true;
 }
 
+// v5.35.2 (FW-CRASH-SLOW-01): cada CRASH_SLOW_LEAK_MS de uso seguido sem travar tira 1 do nível.
+static void crashSlowTick() {
+  const uint8_t level = g_crashSlow.load();
+  if (level == 0) return;
+  const uint32_t due = crashslow::leaksDue(uptimeMs64(), CRASH_SLOW_LEAK_MS);
+  if (due <= s_crashSlowLeaksDone) return;
+  uint32_t done = s_crashSlowLeaksDone;
+  const uint8_t next = crashslow::afterLeak(level, due, done);
+  Preferences p;
+  if (!p.begin(NVS_NS, false)) return;  // NVS ocupada: tenta de novo na próxima volta
+  if (next == 0) {
+    if (p.isKey(K_CRASH_SLOW)) p.remove(K_CRASH_SLOW);
+  } else {
+    p.putUChar(K_CRASH_SLOW, next);
+  }
+  p.end();
+  s_crashSlowLeaksDone = done;
+  g_crashSlow.store(next);
+  LOGI("[CRASH-SLOW] Nível %u -> %u (%lu h de uso sem travar).", static_cast<unsigned>(level),
+       static_cast<unsigned>(next), static_cast<unsigned long>(CRASH_SLOW_LEAK_MS / 3600000UL));
+}
+
 static void crashLoopTick(uint32_t nowMs) {
+  crashSlowTick();
   if (s_crashSafeModeActive && timeReached(nowMs, s_crashSafeModeUntilMs)) {
     s_crashSafeModeActive = false;
     LOGW("[CRASH-LOOP][SAFE-MODE] Modo seguro expirou (30 min estável); LIGAR liberado.");
@@ -483,6 +532,10 @@ bool buildTelemetryJson(const TelemetryData& d, char* out, size_t outSz, uint32_
       sys["health"] = "alert";
     }
     if (g_crashStreak > 0) sys["crash_streak"] = g_crashStreak;
+    // v5.35.2 (FW-CRASH-SLOW-01): travamento lento. Só avisa; não entra em sys.safe porque não bloqueia nada.
+    const uint8_t slow = g_crashSlow.load();
+    if (slow > 0) sys["crash_slow"] = slow;
+    if (crashslow::alertOn(slow, CRASH_SLOW_ALERT_LEVEL)) sys["health"] = "alert";
   }
   // v5.30.0 (SD-6): uso do cartão e histórico guardado
   if (g_sdSpaceKnown.load()) {

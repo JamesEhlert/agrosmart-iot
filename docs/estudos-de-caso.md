@@ -7,13 +7,13 @@ entrada do [CHANGELOG](../CHANGELOG.md). Nada aqui é hipotético.
 | # | Caso | Tema |
 |---|---|---|
 | 1 | [Memória insuficiente na atualização pela internet](#1-memória-insuficiente-na-atualização-pela-internet) | Firmware embarcado |
-| 2 | [12 horas sem internet e nenhuma leitura perdida](#2-12-horas-sem-internet-e-nenhuma-leitura-perdida) | Confiabilidade em IoT |
+| 2 | [40 horas sem internet, e as duas leituras que faltaram](#2-40-horas-sem-internet-e-as-duas-leituras-que-faltaram) | Confiabilidade em IoT |
 | 3 | [Um clique repetido não pode abrir a válvula duas vezes](#3-um-clique-repetido-não-pode-abrir-a-válvula-duas-vezes) | Sistemas distribuídos |
 | 4 | [Dividir 4.100 linhas em produção provando que nada mudou](#4-dividir-4100-linhas-em-produção-provando-que-nada-mudou) | Refatoração e deploy |
 | 5 | [O cache que parecia um risco e não era](#5-o-cache-que-parecia-um-risco-e-não-era) | Decisão de arquitetura |
 | 6 | [A análise de falhas mostrou que a estação não sabe se a água saiu](#6-a-análise-de-falhas-mostrou-que-a-estação-não-sabe-se-a-água-saiu) | Análise de risco |
 | 7 | [Um valor de exemplo em maiúsculas derrubou 9 testes](#7-um-valor-de-exemplo-em-maiúsculas-derrubou-9-testes) | CI e depuração |
-| 8 | [8 alertas de vulnerabilidade e risco real zero](#8-8-alertas-de-vulnerabilidade-e-risco-real-zero) | Segurança de dependências |
+| 8 | [8 alertas de vulnerabilidade e nenhum caminho até o site](#8-8-alertas-de-vulnerabilidade-e-nenhum-caminho-até-o-site) | Segurança de dependências |
 | 9 | [Um LIGAR atrasado não pode virar água agora](#9-um-ligar-atrasado-não-pode-virar-água-agora) | Segurança física e Zero Trust |
 
 ---
@@ -47,7 +47,7 @@ contínuo". Às vezes a solução é mudar **quando** a operação acontece, nã
 
 ---
 
-## 2. 12 horas sem internet e nenhuma leitura perdida
+## 2. 40 horas sem internet, e as duas leituras que faltaram
 
 **Contexto.** A estação fica no jardim, e a internet cai. Uma leitura perdida ou repetida estraga o
 histórico e as decisões de irrigação que dependem dele.
@@ -56,15 +56,25 @@ histórico e as decisões de irrigação que dependem dele.
 mesmo com quedas longas e reinícios no meio.
 
 **Decisão e ação.**
-- Fila no cartão microSD no estilo *write-ahead log*: a leitura é gravada **antes** de ser enviada e
-  só sai da fila quando a nuvem confirma.
+- Fila no cartão microSD no estilo *write-ahead log*: a leitura é gravada **antes** de ser enviada e só
+  sai da fila depois de **75 segundos seguidos de conexão estável** após o envio. Não há um recibo por
+  leitura: se a conexão cair nesse intervalo, o lote inteiro é reenviado, e a cópia cai
+  em cima do mesmo item da tabela (a chave é estação + horário).
 - Cada leitura tem um número de sequência sem buracos (`telemetry_seq`); o reenvio é em ordem e em
   lotes.
 - Uma conferência no banco compara a sequência e conta buracos e repetições.
 
-**Resultado.** Numa queda de **12,3 horas, com 2 reinícios, 1.528 de 1.528 leituras** chegaram ao
-banco: nenhuma faltando, nenhuma repetida. As ~1.500 leituras guardadas foram enviadas em cerca de
-12 minutos depois que a internet voltou.
+**Resultado.**
+- Dezembro, 1º teste: queda de **12,3 horas com 2 reinícios, 1.528 de 1.528 leituras** no banco, nenhuma
+  repetida.
+- 27/12, 2º teste, sem planejar: uma queda de luz na rua deixou a estação **40,7 horas sem internet**, com 2
+  cortes de energia e um travamento no meio. As **4.862 leituras gravadas no cartão chegaram todas**, nenhuma
+  repetida, em 40 minutos.
+
+**O que o segundo teste ensinou.** A conferência número a número mostrou que **2 leituras nunca chegaram ao
+cartão**: a medição estava pela metade quando a estação se reiniciou de propósito para recuperar a rede. O
+registro do travamento apontou a biblioteca de Wi-Fi, provavelmente ao desligar o rádio durante uma reconexão. As duas
+correções estão escritas e testadas no PC, no firmware 5.35.4, e esperam a prova na placa.
 
 **Evidência.** Cenário Q-06 da [arquitetura](arquitetura/README.md) (com o diagrama de sequência);
 [hardware, decisões de projeto](hardware/README.md#9-decisões-de-projeto); testes da fila no PC em
@@ -72,7 +82,8 @@ banco: nenhuma faltando, nenhuma repetida. As ~1.500 leituras guardadas foram en
 [modos de falha](operacao/modos-de-falha.md).
 
 **O que aprendi.** Confiabilidade se prova com um número que outra pessoa consegue conferir, não com
-"funcionou aqui".
+"funcionou aqui". E o teste que passa quase inteiro vale mais que o que passa inteiro: foi a conta que não
+fechou que achou os defeitos.
 
 ---
 
@@ -211,7 +222,7 @@ os dois.
 
 ---
 
-## 8. 8 alertas de vulnerabilidade e risco real zero
+## 8. 8 alertas de vulnerabilidade e nenhum caminho até o site
 
 **Contexto.** Ao ligar o Dependabot, o GitHub acusou 8 vulnerabilidades no site: 1 crítica e 7 altas.
 
@@ -223,8 +234,8 @@ Mesmo assim fixei a versão corrigida (`overrides`), mudando só as linhas neces
 escrevi a análise de exposição no CHANGELOG.
 
 **Resultado.** `npm audit` com 0 vulnerabilidades, todos os testes do site verdes e os 8 alertas
-fechados automaticamente logo após a publicação. Alertas novos passam pelo mesmo processo, e hoje
-não há nenhum aberto.
+fechados automaticamente logo após a publicação. Alertas novos passam pelo mesmo processo, e uma rotina
+semanal do CI confere as dependências fixadas contra as bases de vulnerabilidades.
 
 **Evidência.** [CHANGELOG repo 1.2.1](../CHANGELOG.md#repo-121--2026-12-09);
 [modelo de segurança](security.md).

@@ -10,7 +10,7 @@
  */
 
 import { useContext } from 'react';
-import { AuthContext, AuthContextValue } from '../../../app/providers/AppProviders';
+import { AuthContext, type AuthContextValue } from '../model/authContext';
 
 export function useAuth(): AuthContextValue {
   return useContext(AuthContext);

@@ -161,7 +161,7 @@ export function buildTelemetryCsv(items: TelemetryModel[], tzOffsetHours: number
       it.pressureHpa !== null && it.pressureHpa !== undefined ? escapeCsvCell(it.pressureHpa.toFixed(2)) : '',
     ].join(','),
   );
-  return `﻿${[CSV_HEADER.join(','), ...rows].join('\r\n')}\r\n`;
+  return `\uFEFF${[CSV_HEADER.join(','), ...rows].join('\r\n')}\r\n`;
 }
 
 function utcStamp(d: Date): string {

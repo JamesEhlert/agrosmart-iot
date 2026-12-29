@@ -1,6 +1,7 @@
 # 0006 — Keep the API authorizer cache at 300 seconds
 
-**Status:** accepted (2026-12-09)
+**Status:** accepted (2026-12-09). Note of 2026-12-28: where this record says App Check "only logs", read "off":
+[ADR 0013](0013-no-app-check-for-the-public-demo.md) turned it off, and the web app no longer sends the header.
 
 **Context.** Every REST route goes through one Lambda authorizer (`FirebaseBearer`, type REQUEST).
 Its identity source is the `Authorization` header, so API Gateway caches each decision per token.

@@ -150,7 +150,10 @@ def test_rega_normal_sem_calibracao_continua_igual(monkeypatch: pytest.MonkeyPat
 
 
 # ------------------------- gravação real (save_history_log) -------------------------
-def _grava(db: _FakeDb, code: str = "soil_wet", water: Any = {"liters": 6.0, "calibration_id": CAL}) -> bool:
+_AGUA = {"liters": 6.0, "calibration_id": CAL}
+
+
+def _grava(db: _FakeDb, code: str = "soil_wet", water: Any = _AGUA) -> bool:
     return sched.save_history_log(
         db, "est-f", "skipped", "schedule", "Ignorado: Solo já húmido", "sched-ag-1-20261130-0600", "ag-1",
         schedule_label="Rega", extra={"soil_moisture": 80.0, "target_moisture": 60.0},

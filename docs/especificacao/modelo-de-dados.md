@@ -66,21 +66,9 @@ O ID é o próprio `command_id` (idempotência, RN-003). Campos: `requested_acti
 (`user_id`, tipo de usuário), `origin`, `issued_at`, `expires_at`, `status` / `last_status` e, conforme a
 ação, metadados de ajuste ou de OTA.
 
-Ciclo de vida do `status`:
-
-```mermaid
-stateDiagram-v2
-  [*] --> pending: reservado e publicado
-  pending --> publish_failed: falha ao publicar no MQTT
-  pending --> started: estação confirmou o início
-  pending --> unconfirmed: 150 s sem confirmação
-  started --> done: terminou (inclui prazo, DESLIGAR, chuva)
-  started --> failed: falha física ou guarda de segurança
-  done --> [*]
-  failed --> [*]
-  publish_failed --> [*]
-  unconfirmed --> [*]
-```
+Ciclo de vida do `status`: `pending` → `received` (só OTA) → `started` → `done` ou `failed`; `publish_failed` se a AWS
+recusou a publicação e `unconfirmed` se a estação não respondeu em 150 s (uma resposta atrasada ainda o corrige). O diagrama,
+quem decide cada passagem e os prazos estão em [máquinas de estado e relógios](maquinas-de-estado.md#1-o-comando).
 
 Só o backend cria e altera comandos (R22). O titular lê e lista; o convidado lê só os próprios LIGAR/DESLIGAR.
 

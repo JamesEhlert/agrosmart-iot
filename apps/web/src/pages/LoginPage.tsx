@@ -22,6 +22,8 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { initialLoginTab, loginTabOrder, rememberOperatorLogin } from '../shared/config/loginDefaults';
+import { warmUpFirestoreWhenIdle } from '../shared/config/firestoreOnDemand';
 import {
   Sprout,
   Mail,
@@ -79,9 +81,9 @@ function resolveTargetDeviceIdFromUrl(): { deviceId: string; hasUrlParam: boolea
 
 export function LoginPage() {
   const initialTarget = resolveTargetDeviceIdFromUrl();
-  const [mode, setMode] = useState<AuthTabMode>(
-    initialTarget.hasUrlParam ? 'demo_token' : 'operator',
-  );
+  // web 5.89.0 (WEB-LOGIN-GUEST-01): o login abre em "Convidado" (é o que o visitante usa) e a aba
+  // dele vem primeiro; o titular que já entrou neste navegador cai na aba dele.
+  const [mode, setMode] = useState<AuthTabMode>(() => initialLoginTab(initialTarget.hasUrlParam));
 
   // Estado do Passe Temporário de Uso Único (AGRO-XXXX-XXXX) para Usuário Teste
   const [inviteToken, setInviteToken] = useState('');
@@ -101,6 +103,10 @@ export function LoginPage() {
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   // v5.47.0: título da aba ("Entrar · AgroSmart Precision IoT")
+  // v5.89.0 (WEB-PERF-03): o Firestore não vem com esta tela; é adiantado depois da primeira
+  // pintura, com o navegador ocioso, para o clique em "entrar" não esperar o download.
+  useEffect(() => warmUpFirestoreWhenIdle(), []);
+
   useEffect(() => {
     document.title = pageTitle('/login');
   }, []);
@@ -162,6 +168,7 @@ export function LoginPage() {
     setIsLoading(true);
     try {
       await loginWithGoogle();
+      rememberOperatorLogin();
     } catch (err) {
       setErrorMsg(translateFirebaseAuthError(err));
     } finally {
@@ -299,7 +306,11 @@ export function LoginPage() {
           <div className="bg-surface rounded-3xl border border-line p-6 sm:p-8 shadow-xl">
             {/* v5.80.0 (UX-25): 2 abas (Titular | Convidado); o cadastro simulado virou link no fim do cartão */}
             <div className="grid grid-cols-2 rounded-xl bg-sunken p-1 mb-6 gap-1">
+              {(() => {
+                const operatorTab = (
               <button
+                key="operator"
+                data-testid="login-tab-operator"
                 type="button"
                 onClick={() => {
                   setMode('operator');
@@ -314,7 +325,11 @@ export function LoginPage() {
               >
                 Titular
               </button>
+                );
+                const guestTab = (
               <button
+                key="demo_token"
+                data-testid="login-tab-guest"
                 type="button"
                 onClick={() => {
                   setMode('demo_token');
@@ -329,6 +344,9 @@ export function LoginPage() {
               >
                 Convidado
               </button>
+                );
+                return loginTabOrder().map((tab) => (tab === 'operator' ? operatorTab : guestTab));
+              })()}
             </div>
 
             {errorMsg && (

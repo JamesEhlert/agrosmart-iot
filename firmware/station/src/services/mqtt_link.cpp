@@ -92,6 +92,24 @@ void logTlsLastError() {
   logTlsLastError_impl(net, std::integral_constant<bool, has_lastError<WiFiClientSecure>::value>{});
 }
 
+// v5.35.2 (FW-MQTT-STUCK-01): só o número, para a regra de falta de memória (core/tls_mem_guard.h).
+// Valor positivo é o socket da última conexão que deu certo (FW-14b): vira 0.
+template <typename ClientT>
+static int tlsLastErrorCode_impl(ClientT& c, std::true_type) {
+  char buf[8] = {0};
+  const int err = c.lastError(buf, sizeof(buf));
+  return err < 0 ? err : 0;
+}
+
+template <typename ClientT>
+static int tlsLastErrorCode_impl(ClientT&, std::false_type) {
+  return 0;  // núcleo sem lastError(): a regra rápida não age; valem as de 30 min e 6 h
+}
+
+int tlsLastErrorCode() {
+  return tlsLastErrorCode_impl(net, std::integral_constant<bool, has_lastError<WiFiClientSecure>::value>{});
+}
+
 bool mqttPublish(const char* topic, const uint8_t* payload, uint32_t len, bool retained) {
   if (!g_mqttConnected || !client.connected()) {
     return false;

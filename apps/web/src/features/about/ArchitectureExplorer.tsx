@@ -46,10 +46,10 @@ export const ARCH_GROUPS: ReadonlyArray<{ id: ArchGroup; title: string; where: s
 
 /** Classes literais (o Tailwind e o gerador do tema escuro só enxergam texto inteiro). */
 const GROUP_STYLE: Record<ArchGroup, { head: string; idle: string; active: string; dot: string }> = {
-  campo: { head: 'text-emerald-800', idle: 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100', active: 'border-emerald-600 bg-emerald-600 text-white', dot: 'bg-emerald-600' },
-  aws: { head: 'text-orange-800', idle: 'border-orange-200 bg-orange-50 text-orange-900 hover:bg-orange-100', active: 'border-orange-600 bg-orange-600 text-white', dot: 'bg-orange-600' },
-  firebase: { head: 'text-amber-800', idle: 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100', active: 'border-amber-600 bg-amber-600 text-white', dot: 'bg-amber-600' },
-  web: { head: 'text-sky-800', idle: 'border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100', active: 'border-sky-600 bg-sky-600 text-white', dot: 'bg-sky-600' },
+  campo: { head: 'text-emerald-800', idle: 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100', active: 'border-emerald-700 bg-emerald-700 text-white', dot: 'bg-emerald-600' },
+  aws: { head: 'text-orange-800', idle: 'border-orange-200 bg-orange-50 text-orange-900 hover:bg-orange-100', active: 'border-orange-700 bg-orange-700 text-white', dot: 'bg-orange-600' },
+  firebase: { head: 'text-amber-800', idle: 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100', active: 'border-amber-700 bg-amber-700 text-white', dot: 'bg-amber-600' },
+  web: { head: 'text-sky-800', idle: 'border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100', active: 'border-sky-700 bg-sky-700 text-white', dot: 'bg-sky-600' },
 };
 
 export const ARCH_NODES: ReadonlyArray<ArchNode> = [
@@ -170,7 +170,7 @@ export const ARCH_NODES: ReadonlyArray<ArchNode> = [
     tech: 'React · TypeScript · Vite',
     role: 'Painel em tempo real, comandos com confirmação, agendas, histórico com CSV e esta apresentação.',
     safeguards: ['Política de conteúdo (CSP) e cabeçalhos de segurança', 'Nenhum segredo no código', 'Segundo caminho de confirmação se a rede bloquear o tempo real'],
-    proof: 'Mais de 830 testes automáticos e orçamento de peso conferido a cada versão.',
+    proof: 'Mais de 900 testes automáticos e orçamento de peso conferido a cada versão.',
     doc: { label: 'Arquitetura (arc42)', path: 'docs/arquitetura/README.md' },
     talksTo: ['api', 'firestore', 'auth'],
   },
@@ -343,7 +343,7 @@ export function ArchitectureExplorer() {
                           />
                         </span>
                       </span>
-                      <span className={`block text-[11px] mt-0.5 ${active ? 'text-white/85' : 'opacity-75'}`}>{n.tech}</span>
+                      <span className={`block text-[11px] mt-0.5 ${active ? 'text-white' : 'opacity-90'}`}>{n.tech}</span>
                     </button>
                     {narrow && active && <ArchDetail node={node} onChoose={(id) => choose(id, true)} inline />}
                   </li>

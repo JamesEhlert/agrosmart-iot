@@ -2,8 +2,8 @@
 :where(.dark) .bg-\[\#00E676\]{background-color:rgb(0 212 109)}
 :where(.dark) .bg-\[\#1976D2\]{background-color:rgb(23 109 193)}
 :where(.dark) .bg-\[\#3949AB\]{background-color:rgb(52 67 157)}
+:where(.dark) .bg-\[\#5C6BC0\]{background-color:rgb(76 92 186)}
 :where(.dark) .bg-\[\#78909C\]{background-color:rgb(107 133 146)}
-:where(.dark) .bg-\[\#7986CB\]{background-color:rgb(102 117 196)}
 :where(.dark) .bg-\[\#90A4AE\]{background-color:rgb(74 88 104)}
 :where(.dark) .bg-\[\#9FA8DA\]{background-color:rgb(31 39 81)}
 :where(.dark) .bg-\[\#B0BEC5\]{background-color:rgb(74 88 104)}
@@ -34,10 +34,12 @@
 :where(.dark) .bg-emerald-50\/70{background-color:rgb(19 57 39 / 0.7)}
 :where(.dark) .bg-emerald-500\/15{background-color:rgb(15 170 119 / 0.15)}
 :where(.dark) .bg-emerald-600{background-color:rgb(5 138 97)}
+:where(.dark) .bg-emerald-700{background-color:rgb(4 110 80)}
 :where(.dark) .bg-orange-100{background-color:rgb(57 41 19)}
 :where(.dark) .bg-orange-50{background-color:rgb(57 40 19)}
 :where(.dark) .bg-orange-50\/70{background-color:rgb(57 40 19 / 0.7)}
 :where(.dark) .bg-orange-600{background-color:rgb(215 81 11)}
+:where(.dark) .bg-orange-700{background-color:rgb(178 60 11)}
 :where(.dark) .bg-purple-100{background-color:rgb(37 19 57)}
 :where(.dark) .bg-purple-50\/70{background-color:rgb(38 19 57 / 0.7)}
 :where(.dark) .bg-red-100{background-color:rgb(57 19 19)}
@@ -89,7 +91,6 @@
 :where(.dark) .border-emerald-300{border-color:rgb(43 171 120)}
 :where(.dark) .border-orange-200{border-color:rgb(104 74 39)}
 :where(.dark) .border-orange-200\/60{border-color:rgb(104 74 39 / 0.6)}
-:where(.dark) .border-orange-600{border-color:rgb(171 87 43)}
 :where(.dark) .border-purple-200\/60{border-color:rgb(70 39 104 / 0.6)}
 :where(.dark) .border-red-200{border-color:rgb(104 39 39)}
 :where(.dark) .border-red-200\/60{border-color:rgb(104 39 39 / 0.6)}
@@ -151,6 +152,7 @@
 :where(.dark) .text-\[\#0A66C2\]{color:rgb(126 184 241)}
 :where(.dark) .text-\[\#0B3D0F\]{color:rgb(134 233 142)}
 :where(.dark) .text-\[\#1877F2\]{color:rgb(126 176 241)}
+:where(.dark) .text-\[\#1A237E\]{color:rgb(137 145 231)}
 :where(.dark) .text-\[\#1B5E20\]{color:rgb(144 223 150)}
 :where(.dark) .text-\[\#1C252C\]{color:rgb(230 237 243)}
 :where(.dark) .text-\[\#1E88E5\]{color:rgb(127 187 240)}

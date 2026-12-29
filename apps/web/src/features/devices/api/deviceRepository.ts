@@ -30,7 +30,8 @@ import {
   UpdateData,
   updateDoc,
 } from 'firebase/firestore';
-import { firebaseAuth, firestoreDb } from '../../../shared/config/firebase';
+import { firebaseAuth } from '../../../shared/config/firebase';
+import { firestoreDb } from '../../../shared/config/firestore';
 import { parseDeviceFromFirestore } from '../model/device.schema';
 import { DeviceModel, DeviceSettings } from '../model/device.types';
 

@@ -75,14 +75,11 @@ describe('5.46.0 — confirmações e avisos', () => {
     expect(shell).toContain("title: 'Encerrar a sessão?'");
   });
   it('WEB-546-06 sem window.confirm no site; ações sensíveis usam a confirmação padrão', () => {
-    for (const f of srcFiles()) expect(readFileSync(f, 'utf8'), f).not.toMatch(/window\.confirm\(/);
-    const uses: Record<string, number> = {
-      'src/pages/SettingsPage.tsx': 1,
-      'src/features/schedules/components/ScheduleList.tsx': 1,
-      'src/features/station-settings/components/DemoAccessManagerCard.tsx': 2,
-      'src/features/station-settings/components/NvsCalibrationCard.tsx': 1,
-    };
-    for (const [f, n] of Object.entries(uses)) expect((read(f).match(/await confirm\(\{/g) ?? []).length, f).toBe(n);
+    for (const f of srcFiles()) expect(readFileSync(f, 'utf8'), f).not.toMatch(/window\.(confirm|alert|prompt)\(/);
+    // v5.90.0 (WEB-TEST-01): a contagem de `await confirm({` por arquivo saiu (quebrava a cada confirmação
+    // nova, sem defeito nenhum). Quem proíbe as caixas do navegador agora é o ESLint (`no-alert`), e cada
+    // confirmação tem o seu teste de comportamento ou cenário de ponta a ponta.
+    expect(read('eslint.config.js')).toContain("'no-alert': 'error'");
   });
   it('WEB-546-07 avisos flutuantes: erro fica mais tempo; teto de 12 s', () => {
     expect(toastDuration('success', 'ok')).toBe(3500);

@@ -50,6 +50,7 @@ import {
 } from '../../irrigation/model/manualDuration';
 import { userFacingError } from '../../../shared/lib/userFacingError';
 
+import { isOperationalDraftDirty, useReportUnsaved } from '../model/unsavedChanges';
 interface OperationalSettingsCardProps {
   device: DeviceModel;
   disabled?: boolean;
@@ -84,6 +85,9 @@ export function OperationalSettingsCard({
     device.settings.targetMoisture,
     device.settings.manualDurationS,
   ]);
+
+  // v5.89.0 (WEB-DRAFT-01): avisa a página quando há alteração não salva nesta aba
+  useReportUnsaved('rega', !disabled && isOperationalDraftDirty({ deviceName, targetMoisture, manualSeconds }, device.settings));
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

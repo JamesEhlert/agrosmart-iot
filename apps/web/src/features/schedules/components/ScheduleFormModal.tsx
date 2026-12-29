@@ -51,6 +51,7 @@ import {
   suggestFreeTime,
   type OverlapSchedule,
 } from '../model/scheduleOverlap';
+import { isScheduleChangedElsewhereError } from '../model/scheduleConcurrency';
 import {
   DEMO_MAX_SCHEDULE_DURATION_MIN,
   OWNER_MAX_SCHEDULE_DURATION_MIN,
@@ -110,10 +111,13 @@ export function ScheduleFormModal({
   const [isEnabled, setIsEnabled] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // v5.90.0 (WEB-EDIT-CONC-01): versão da agenda mostrada no aviso "mudou em outro aparelho"
+  const editBase = useRef<ScheduleModel | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
+    editBase.current = null;
     let v: ScheduleFormValues;
     if (scheduleToEdit) {
       v = { label: scheduleToEdit.label, time: scheduleToEdit.time, days: [...scheduleToEdit.days],
@@ -136,6 +140,9 @@ export function ScheduleFormModal({
     setDurationSeconds(v.durationSeconds);
     setIsEnabled(v.isEnabled);
     initialSnap.current = scheduleFormSnapshot(v);
+    // `snap` é recriada a cada desenho; depender dela zeraria o formulário enquanto a pessoa digita.
+    // Ela só usa `maxSeconds` (já na lista) e o tipo de conta, que não muda com a janela aberta.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, scheduleToEdit, prefill, deviceId, maxSeconds]);
 
   // v5.47.0: fechar com alterações não salvas pergunta antes (Esc, clique fora, X, voltar).
@@ -226,12 +233,20 @@ export function ScheduleFormModal({
       };
 
       if (isEditing && scheduleToEdit) {
-        await updateDeviceSchedule(originDeviceId, scheduleToEdit.id, formPayload);
+        // v5.90.0 (WEB-EDIT-CONC-01): a agenda de quando a janela abriu; depois de um aviso de
+        // "mudou em outro aparelho", a base passa a ser a versão vista no aviso (salvar de novo = por cima, sabendo)
+        await updateDeviceSchedule(originDeviceId, scheduleToEdit.id, formPayload, editBase.current ?? scheduleToEdit);
       } else {
         await createDeviceSchedule(originDeviceId, formPayload);
       }
       onClose();
     } catch (err: unknown) {
+      if (isScheduleChangedElsewhereError(err)) {
+        // nada foi gravado; a pessoa lê o aviso e decide: fechar, ou salvar de novo por cima
+        if (err.current) editBase.current = err.current;
+        setErrorMsg(err.message);
+        return;
+      }
       if (isScheduleConflictError(err)) {
         // a lista da tela estava velha (outra aba ou outra pessoa salvou antes): frase do conflito real
         setErrorMsg(`${err.message}${err.suggestion ? ` Próximo horário livre: ${err.suggestion}.` : ''}`);

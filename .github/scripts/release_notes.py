@@ -93,6 +93,35 @@ def parse_changelog(text: str) -> list[Entry]:
     return entries
 
 
+def is_unreleased(e: Entry) -> bool:
+    return "unreleased" in e.date.lower()
+
+
+def lint(entries: list[Entry]) -> list[str]:
+    """Mistakes a reader would notice in the changelog (DOC-CHLOG-02): a version that already shipped but still says
+    "Unreleased", the same version in two sections, and a group title repeated inside one section (the usual trace
+    of a merge that kept both sides). ``repo`` versions may ship without a tag of their own, so they are exempt
+    from the first rule."""
+    problems: list[str] = []
+    shipped: dict[str, tuple[int, ...]] = {}
+    for e in entries:
+        if e.date and not is_unreleased(e):
+            for name, _lo, hi in e.mentions:
+                shipped[name] = max(shipped.get(name, (0,)), vtuple(hi))
+    seen: dict[str, str] = {}
+    for e in entries:
+        if is_unreleased(e):
+            for name, _lo, hi in e.mentions:
+                if name != "repo" and vtuple(hi) < shipped.get(name, (0,)):
+                    problems.append(f'[{e.label}] still says "Unreleased", but a newer {name} has already shipped')
+        if e.label in seen:
+            problems.append(f"[{e.label}] has two sections")
+        seen[e.label] = e.heading
+        groups = re.findall(r"(?m)^### (.+?)\s*$", e.body)
+        problems += [f"[{e.label}] repeats the group '### {g}'" for g in sorted({g for g in groups if groups.count(g) > 1})]
+    return problems
+
+
 def find_entry(entries: list[Entry], comp: str, ver: str) -> Entry | None:
     for e in entries:  # newest first, as in the changelog
         if matches(e.mentions, comp, ver):
@@ -172,6 +201,10 @@ def plan(args: argparse.Namespace) -> int:
         except LookupError:
             missing.append(tag)
             continue
+        entry = find_entry(entries, *TAG_RE.match(tag).groups())
+        if entry is not None and is_unreleased(entry):
+            # A warning and not an error: the tag is already public, and a missing release page would be worse.
+            print(f'::warning::{tag} is published, but its changelog section still says "Unreleased"')
         latest = args.latest == "auto" and tag == newest_repo
         items.append({"tag": tag, "title": title, "latest": latest, "notes": f"{tag}.md"})
         os.makedirs(args.out, exist_ok=True)

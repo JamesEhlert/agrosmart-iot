@@ -1,0 +1,10 @@
+{
+  "limite": 1500,
+  "excecoes": [
+    {"arquivo": "AgroSmart_V5_SendCommand.py", "teto": 3800, "motivo": "raiz de composição: a parte que toca os recursos e a que recebe o pedido ficam num arquivo só; a lógica já saiu para sendcommand/ (ADR 0009)"},
+    {"arquivo": "AgroSmart_Scheduler_Logic.py", "teto": 3300, "motivo": "decisão da rega e transação no Firestore juntas; dividir só com mudança de comportamento na área, começando pelo cálculo puro"},
+    {"arquivo": "AgroSmart_V5_AckToFirestore.py", "teto": 2800, "motivo": "a transação da confirmação não pode ser repartida; extrair primeiro as regras puras"},
+    {"arquivo": "AgroSmart_V5_GetTelemetry.py", "teto": 2100, "motivo": "leitura direta e leitura pelos resumos no mesmo arquivo desde a 5.31.0"},
+    {"arquivo": "sd_telemetry_wal.cpp", "teto": 1750, "motivo": "fila do cartão; divisão planejada para depois da instalação no jardim (FW-REFAT-01)"}
+  ]
+}

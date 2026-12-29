@@ -75,8 +75,8 @@ export function createOtaDiagnosticsTracker() {
         return { level: levelOf(fields), eventName: 'ota.status.snapshot', fields };
       }
       if (key === lastKey) return null;
-      const changed = Object.keys(fields).filter((k) => fields[k] !== last![k]);
       const prev = last;
+      const changed = Object.keys(fields).filter((k) => fields[k] !== prev[k]);
       last = fields;
       lastKey = key;
       const before: Record<string, unknown> = {};

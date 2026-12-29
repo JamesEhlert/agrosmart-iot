@@ -48,6 +48,8 @@ export function Segmented<T extends string>({ options, value, onChange, label, c
     if (n !== idx) { e.preventDefault(); onChange(options[n].value); refs.current[n]?.focus(); }
   };
   return (
+    // O foco fica nas opções (uma por vez, com as setas); o contêiner só agrupa e escuta as teclas.
+    // eslint-disable-next-line jsx-a11y/interactive-supports-focus
     <div role="radiogroup" aria-label={label} className={cn('inline-flex p-1 rounded-xl bg-sunken gap-1 max-w-full overflow-x-auto', className)} onKeyDown={onKey}>
       {options.map((o, i) => {
         const on = o.value === value;

@@ -21,6 +21,7 @@ export function sanitizeReturnTo(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_LENGTH) return null;
   if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return null;
   // Sem caracteres de controle nem espaços: um destino de verdade não tem nenhum dos dois.
+  // eslint-disable-next-line no-control-regex -- barrar caracteres de controle é exatamente o objetivo
   if (/[\u0000-\u0020\u007f]/.test(raw)) return null;
   const pathname = raw.split(/[?#]/, 1)[0];
   return RETURNABLE_PATHS.includes(pathname) ? raw : null;

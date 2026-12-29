@@ -80,6 +80,7 @@ void powerStabilityTick(uint32_t nowMs);
 
 // v5.29.1 (FW-04): modo seguro por reinícios anormais em série (panic/watchdog)
 extern uint8_t g_crashStreak;
+extern std::atomic<uint8_t> g_crashSlow;  // v5.35.2 (FW-CRASH-SLOW-01): nível do travamento lento
 /** Logo no início do setup(): conta o reinício anormal e, na 3ª vez seguida, liga o modo seguro. */
 void initCrashLoopGuard();
 /** true enquanto o modo seguro por travamentos estiver ativo (LIGAR recusado). */

@@ -21,7 +21,7 @@ dado real, nenhum acesso à produção, e o teste falha se algum pedido tentar s
 
 ## Entrar
 
-Tela de entrada: titular entra com a conta Google; recrutadores e convidados usam a aba Convidado.
+Tela de entrada, aba Titular: o titular entra com a conta Google. A tela abre na aba Convidado, que é a que recrutadores e convidados usam.
 
 | Computador | Celular |
 |---|---|
@@ -29,7 +29,7 @@ Tela de entrada: titular entra com a conta Google; recrutadores e convidados usa
 
 ## Entrar como convidado
 
-O convidado digita o código do passe temporário gerado pelo titular (acesso limitado e com prazo).
+É assim que a tela abre: o convidado digita o código do passe temporário gerado pelo titular (acesso limitado e com prazo).
 
 | Computador | Celular |
 |---|---|

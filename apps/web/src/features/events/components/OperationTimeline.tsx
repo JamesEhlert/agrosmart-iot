@@ -83,9 +83,9 @@ export function OperationTimeline({ log, deviceId, timezoneOffset }: Props) {
     { label: `${terminalLabel(log.reason)} · horário da estação`, date: deviceEnd },
     { label: 'Resultado registrado no servidor', date: finishedAt },
   ]
-    .filter((point) => point.date !== null)
+    .filter((point): point is { label: string; date: Date } => point.date !== null)
     // Botão da estação: o aperto acontece antes de chegar ao servidor → ordem cronológica.
-    .sort((a, b) => (isLocal ? a.date!.getTime() - b.date!.getTime() : 0));
+    .sort((a, b) => (isLocal ? a.date.getTime() - b.date.getTime() : 0));
 
   const copyId = async (value: string) => {
     try {
@@ -144,7 +144,7 @@ export function OperationTimeline({ log, deviceId, timezoneOffset }: Props) {
           <div key={label} className="text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-ink-muted inline-flex items-center gap-1">{label} <InfoTip k={tip} align="left" /></span>
-              <button type="button" className="font-semibold text-brand hover:underline" onClick={() => copyId(value!)}>Copiar ID</button>
+              <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { if (value) void copyId(value); }}>Copiar ID</button>
             </div>
             <code className="block break-all select-all text-ink">{value}</code>
           </div>

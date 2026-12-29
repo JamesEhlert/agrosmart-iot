@@ -129,6 +129,8 @@ export function CommandCenter() {
             return (
               <li key={it.id} role="presentation">
                 {header && <p className="px-3 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">{header}</p>}
+                {/* Lista com `aria-activedescendant`: o foco fica no campo de busca, que trata setas e Enter. */}
+                {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus */}
                 <div
                   id={`cmd-${it.id}`}
                   role="option"

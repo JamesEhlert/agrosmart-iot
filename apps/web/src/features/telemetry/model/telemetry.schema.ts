@@ -32,7 +32,17 @@
  */
 
 import { describeSoilFault, parseSoilFaultKind, soilFaultKind } from './soilReading';
-import { isAirHumidityPlausible, isAirTempPlausible, isSoilRawPlausible } from './sensorPlausibility';
+import { CRASH_SLOW_ALERT_LEVEL, describeCrashSlow } from './stationStorage';
+import {
+  isAirHumidityPlausible,
+  isAirTempPlausible,
+  isSoilRawPlausible,
+  PERCENT_SENSOR_SLACK,
+  RAIN_RAW_MAX_ADC,
+  UV_INDEX_MAX,
+  UV_INDEX_SLACK,
+  withinRangeOrNull,
+} from './sensorPlausibility';
 import {
   StationLocalControls,
   StationProtections,
@@ -124,15 +134,21 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
 
   // web 5.87.0 (WEB-NULL-ZERO-01): sem `rain_raw` e sem `rain_pct` não há leitura de chuva (antes o
   // valor ausente virava 4095 = "0 %, sem chuva").
-  const rainRaw = parseOptionalInt(sensors.rain_raw);
+  // web 5.90.0 (WEB-SENSOR-RANGE-01): leitura fora do que o ADC e o firmware conseguem produzir é lixo
+  // e fica sem valor (antes −1E+120 virava "100 %, chuva detectada").
+  const rainRaw = withinRangeOrNull(parseOptionalInt(sensors.rain_raw), 0, RAIN_RAW_MAX_ADC);
   const computedRainPct =
     rainRaw === null
       ? null
       : Math.max(0, Math.min(100, Math.trunc(((4095 - rainRaw) * 100) / (4095 - 1500))));
-  const explicitRainPct = parseOptionalFloat(sensors.rain_pct);
+  const explicitRainPctRaw = parseOptionalFloat(sensors.rain_pct);
+  const explicitRainPct = withinRangeOrNull(explicitRainPctRaw, 0, 100, PERCENT_SENSOR_SLACK);
+  // `rain_pct` presente mas impossível não cai no cálculo pelo `rain_raw`: a leitura inteira é suspeita
   const rainPct =
-    explicitRainPct !== null
-      ? Math.max(0, Math.min(100, Math.round(explicitRainPct)))
+    explicitRainPctRaw !== null
+      ? explicitRainPct === null
+        ? null
+        : Math.round(explicitRainPct)
       : computedRainPct;
 
   const rainDetected =
@@ -227,6 +243,9 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
   if (recovery.safeMode) {
     hardwareAlerts.push(describeSafeMode(recovery.safeMode));
   }
+  if (recovery.crashSlow >= CRASH_SLOW_ALERT_LEVEL) {
+    hardwareAlerts.push(describeCrashSlow(recovery.crashSlow));
+  }
   if (recovery.ahtFrozen) {
     hardwareAlerts.push(
       'Sensor do ar com temperatura e umidade idênticas há 6 h: possivelmente travado (as leituras continuam sendo enviadas).',
@@ -278,8 +297,8 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     soilRaw: soilRawParsed,
     soilFaultKind: soilFaultKindReported,
     soilMv: parseOptionalInt(sensors.soil_mv),
-    uvIndex: clampOrNull(parseOptionalFloat(sensors.uv_index), 0, Number.POSITIVE_INFINITY),
-    lightLevel: clampOrNull(parseOptionalFloat(sensors.light_level), 0, 100),
+    uvIndex: withinRangeOrNull(parseOptionalFloat(sensors.uv_index), 0, UV_INDEX_MAX, UV_INDEX_SLACK),
+    lightLevel: withinRangeOrNull(parseOptionalFloat(sensors.light_level), 0, 100, PERCENT_SENSOR_SLACK),
     rainRaw,
     rainPct,
     rainDetected,
@@ -346,6 +365,7 @@ export function parseStationRecovery(sys: Record<string, unknown>): StationRecov
     i2cRecoveries: nonNeg(sys.i2c_rec),
     ahtFrozen: parseBoolWithDefault(sys.aht_frozen, false),
     telemetryTrimmed: nonNeg(sys.tel_trim),
+    crashSlow: nonNeg(sys.crash_slow),
   };
 }
 

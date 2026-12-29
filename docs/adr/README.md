@@ -21,3 +21,4 @@ Short records of important decisions: the context, what was decided, and the tra
 | [0015](0015-test-image-only-on-ubuntu-lts.md) | The test image follows Ubuntu LTS only |
 | [0016](0016-manual-deploys-with-diagnose-and-confirm.md) | Manual deploys with a diagnose and confirm step |
 | [0017](0017-fifteen-minute-rollups-for-long-charts.md) | Fifteen-minute rollups for long charts, raw readings kept |
+| [0018](0018-docker-verifies-it-does-not-run-the-system.md) | Docker verifies the system, it does not run it |

@@ -2,7 +2,7 @@
 
 Uma **camada** (*Lambda layer*) é um pacote de bibliotecas que a AWS monta junto com o código da
 função. As cinco Lambdas Python do AgroSmart usam a mesma camada, então o código de cada função fica
-pequeno (só o arquivo `lambda_function.py`) e as bibliotecas são atualizadas num lugar só.
+pequeno (só o código do projeto: um arquivo na maioria, dez na SendCommand) e as bibliotecas são atualizadas num lugar só.
 
 | Item | Valor |
 |---|---|

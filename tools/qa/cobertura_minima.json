@@ -1,0 +1,19 @@
+{
+  "piso_de_arquivo_novo": 80,
+  "arquivos": {
+    "AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py": 77,
+    "AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFirestore.py": 66,
+    "AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetry.py": 75,
+    "AgroSmart_V5_PresenceToFirestore/AgroSmart_V5_PresenceToFirestore.py": 19,
+    "AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py": 64,
+    "AgroSmart_V5_SendCommand/sendcommand/ambiente.py": 93,
+    "AgroSmart_V5_SendCommand/sendcommand/comandos.py": 62,
+    "AgroSmart_V5_SendCommand/sendcommand/demo_view.py": 81,
+    "AgroSmart_V5_SendCommand/sendcommand/limites.py": 82,
+    "AgroSmart_V5_SendCommand/sendcommand/ota.py": 79,
+    "AgroSmart_V5_SendCommand/sendcommand/regras.py": 81,
+    "AgroSmart_V5_SendCommand/sendcommand/requisicao.py": 54,
+    "AgroSmart_V5_SendCommand/sendcommand/respostas.py": 71,
+    "AgroSmart_V5_TelemetryRollup/AgroSmart_V5_TelemetryRollup.py": 93
+  }
+}

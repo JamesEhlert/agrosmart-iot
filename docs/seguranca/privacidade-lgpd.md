@@ -96,7 +96,7 @@ Resumo do art. 46 aplicado ao projeto. O detalhe está no [modelo de ameaças](m
 |---|---|
 | Criptografia em trânsito | HTTPS no site e na API; MQTT com TLS mútuo; buckets recusam acesso sem TLS |
 | Criptografia em repouso | Padrão da AWS e do Google em tabelas, buckets e parâmetros (SecureString) |
-| Controle de acesso | Regras do Firestore testadas (60 testes); posse da estação conferida no servidor; um papel IAM mínimo por função |
+| Controle de acesso | Regras do Firestore testadas (67 testes); posse da estação conferida no servidor; um papel IAM mínimo por função |
 | Pseudonimização | IP como HMAC com chave secreta; sessão do convidado como *hash*; convidado sem dado de identificação |
 | Minimização na visão do convidado | Coordenadas arredondadas; nenhum dado do dono |
 | Registro e alerta | CloudTrail; 9 alarmes com aviso por e-mail (inclusive falha das regras do IoT, estação sem telemetria e proteção em modo de emergência); retenção de logs de 30 dias |
@@ -120,7 +120,7 @@ Pedidos: pelo canal do [SECURITY.md](../../SECURITY.md). Prazo de resposta adota
 |---|---|---|---|
 | P-04 | Trocar o *hash* simples do IP por HMAC com chave secreta | IPv4 tem poucas combinações; um SHA-256 simples pode ser revertido por tentativa | ✅ Comandos 5.43.0 (2026-12-09) |
 | LGPD-01 | Expiração automática (TTL) dos comandos e do histórico no Firestore | Hoje não expiram; manter só o necessário para a auditoria | 🔲 planejado (FS-02) |
-| LGPD-02 | Expiração da telemetria bruta depois dos resumos diários | Não é dado pessoal, mas reduz custo e volume | 🔲 planejado (DATA-01) |
+| LGPD-02 | ~~Expiração da telemetria bruta depois dos resumos~~ | Não é dado pessoal. Decidido em 2026-12-18 **não apagar**: os gráficos longos leem resumos de 15 minutos e a leitura bruta fica guardada para conferência e para estudos futuros ([ADR 0017](../adr/0017-fifteen-minute-rollups-for-long-charts.md), RN-083) | ✅ decidido: sem expiração |
 | LGPD-03 | Página de privacidade no site (este conteúdo, resumido) | Transparência para o convidado antes de resgatar o passe | 🔲 |
 | LGPD-04 | Conferir os campos exatos do log de acesso da API | Confirmar se há algo além do IP e dos dados da requisição | 🔲 próximo inventário |
 | LGPD-05 | Conferir se o perfil da conta técnica de demonstração ainda guarda um e-mail de antes da 5.31.0 e, se sim, remover o campo | Minimização: o campo não é usado | 🔲 (leitura no Google Cloud Shell; remoção só com confirmação) |

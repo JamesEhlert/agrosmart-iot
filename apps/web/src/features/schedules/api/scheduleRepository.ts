@@ -11,6 +11,9 @@
  *            - Demo: criação via `runTransaction` nas vagas `demo-<sid>-0..4`, duração
  *              até 5 min e edição/pausa/exclusão restritas às agendas da sessão atual.
  * CHANGELOG:
+ * - v5.90.0 (WEB-EDIT-CONC-01): a edição confere, numa transação, se a agenda ainda é a mesma de
+ *   quando a janela abriu (`base`). Se outro aparelho mudou ou excluiu, nada é gravado e sai um
+ *   `ScheduleChangedElsewhereError`. Sem `base` (chamada antiga) grava como antes.
  * - v5.84.0 (SCH-OVERLAP-01): criar, editar, ativar e "Ativar todas" RELEEM as agendas da estação
  *   no Firestore (não confiam na lista da tela, que pode estar velha em outra aba) e recusam com
  *   `ScheduleConflictError` quando a agenda ATIVA ficaria sobreposta ou a menos de 5 min de outra
@@ -38,15 +41,20 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  type DocumentData,
+  type DocumentReference,
   getDocs,
   getDoc,
   onSnapshot,
   runTransaction,
   Unsubscribe,
+  type UpdateData,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { firebaseAuth, firestoreDb } from '../../../shared/config/firebase';
+import { firebaseAuth } from '../../../shared/config/firebase';
+import { firestoreDb } from '../../../shared/config/firestore';
+import { ScheduleChangedElsewhereError, scheduleDrift } from '../model/scheduleConcurrency';
 import {
   parseScheduleFromFirestore,
   toFirestoreSchedulePayload,
@@ -240,6 +248,8 @@ export async function updateDeviceSchedule(
   deviceId: string,
   scheduleId: string,
   input: ScheduleFormInput,
+  /** v5.90.0 (WEB-EDIT-CONC-01): a agenda como estava quando a janela de edição abriu. */
+  base?: ScheduleModel,
 ): Promise<void> {
   if (!scheduleId.trim()) {
     throw new Error('Identificador do agendamento inválido.');
@@ -267,7 +277,7 @@ export async function updateDeviceSchedule(
       demoSessionId: demoSid,
     });
     assertNoScheduleClash(payload, scheduleId, await readStationSchedules(deviceId), true);
-    await updateDoc(docRef, { ...payload, ...dropStaleSeconds(payload) });
+    await writeScheduleUpdate(docRef, scheduleId, { ...payload, ...dropStaleSeconds(payload) }, base);
     return;
   }
 
@@ -277,11 +287,36 @@ export async function updateDeviceSchedule(
     demoSessionId: null,
   });
   assertNoScheduleClash(payload, scheduleId, await readStationSchedules(deviceId), false);
-  await updateDoc(docRef, {
-    ...payload,
-    ...dropStaleSeconds(payload),
-    created_by_demo: false,
-    demo_session_id: '',
+  await writeScheduleUpdate(
+    docRef,
+    scheduleId,
+    { ...payload, ...dropStaleSeconds(payload), created_by_demo: false, demo_session_id: '' },
+    base,
+  );
+}
+
+/**
+ * v5.90.0 (WEB-EDIT-CONC-01): grava a edição. Com `base`, lê o documento DENTRO de uma transação e
+ * só grava se ele ainda for igual ao que a pessoa abriu; o Firestore repete a função se o documento
+ * mudar no meio, então a comparação sempre vale para o que será sobrescrito. Sem `base`, grava direto.
+ */
+async function writeScheduleUpdate(
+  docRef: DocumentReference,
+  scheduleId: string,
+  data: UpdateData<DocumentData>,
+  base: ScheduleModel | undefined,
+): Promise<void> {
+  if (!base) {
+    await updateDoc(docRef, data);
+    return;
+  }
+  await runTransaction(firestoreDb, async (tx) => {
+    const snap = await tx.get(docRef);
+    if (!snap.exists()) throw new ScheduleChangedElsewhereError('deleted');
+    const current = parseScheduleFromFirestore(snap.data() as Record<string, unknown>, scheduleId);
+    const changed = scheduleDrift(base, current);
+    if (changed.length > 0) throw new ScheduleChangedElsewhereError('changed', changed, current);
+    tx.update(docRef, data);
   });
 }
 

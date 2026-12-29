@@ -114,7 +114,8 @@ export function DesignSystemPage() {
         </div>
       </Section>
 
-      <div className="grid lg:grid-cols-2 gap-5">
+      {/* v5.89.0 (WEB-A11Y-04): `grid-cols-1` deixa a coluna encolher; sem ela o conteúdo largo empurrava a página 18 px a 320 px */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Section title="Selos de status">
           <div className="flex flex-wrap gap-2">
             <Badge tone="success" dot pulse>Online</Badge>
@@ -146,7 +147,7 @@ export function DesignSystemPage() {
         </div>
       </Section>
 
-      <div className="grid lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Section title="Estado vazio">
           <EmptyState icon={<Inbox className="w-6 h-6" />} title="Nenhum registro neste período"
             action={<Button size="sm" variant="secondary">Ver 7 dias</Button>}>

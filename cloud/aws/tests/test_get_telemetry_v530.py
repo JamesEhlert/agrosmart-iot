@@ -38,6 +38,12 @@ SITE_ARQUIVOS = (
     "features/telemetry/model/telemetry.schema.ts",
     "features/telemetry/api/telemetryApi.ts",
 )
+# TEL-PROJ-02 (29/12): campo de `sys` que o site já lê e a função NO AR ainda não entrega ao convidado. A decisão
+# está tomada (entregar: é um nível de saúde como `crash_streak`, sem dado pessoal) e o campo entra em
+# GUEST_SYS_FIELDS na GetTelemetry 5.34.0. Até lá o convidado só não vê o aviso de travamentos repetidos do
+# site 5.90.0 (WEB-CRASH-SLOW-01); o titular vê. Lista vazia é o estado normal: o teste abaixo não deixa um
+# nome ficar aqui depois de entregue, nem depois que o site deixar de ler.
+SYS_DECIDIDO_E_AINDA_FORA_DA_PROJECAO = frozenset({"crash_slow"})
 
 # UIDs e sessão sintéticos (formato parecido com o do Firebase; nenhum é real).
 UID_DONO = "TesteDonoAbcdefghijklmnopqr12"
@@ -419,7 +425,9 @@ class TestProjecaoDoConvidado(_Base):
         raiz, sensores, sistema = _campos_lidos_pelo_site()
         m = self.mod
         self.assertEqual(sensores, set(m.GUEST_SENSOR_FIELDS), "sensors: site x GUEST_SENSOR_FIELDS")
-        self.assertEqual(sistema, set(m.GUEST_SYS_FIELDS), "sys: site x GUEST_SYS_FIELDS")
+        pendentes = set(SYS_DECIDIDO_E_AINDA_FORA_DA_PROJECAO)
+        self.assertEqual(sistema - pendentes, set(m.GUEST_SYS_FIELDS), "sys: site x GUEST_SYS_FIELDS")
+        self.assertEqual(pendentes - sistema, set(), "pendente que o site não lê mais: tirar da lista")
         # device_id não é lido pelo site, mas o convidado já sabe qual é a estação dele.
         self.assertEqual(raiz | {"device_id"}, set(m.GUEST_TOP_FIELDS), "raiz: site x GUEST_TOP_FIELDS")
 

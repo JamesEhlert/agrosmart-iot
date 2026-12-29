@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "37 9 * * 1"   # weekly (CI-02): dependencies and runners change even when the code does not
   workflow_dispatch:
 
 permissions:
@@ -26,6 +28,8 @@ jobs:
         working-directory: apps/web
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -35,6 +39,9 @@ jobs:
 
       - name: Install exact dependencies (package-lock.json)
         run: npm ci --no-audit --no-fund
+
+      - name: Lint (ESLint with TypeScript, React hooks and accessibility rules; zero warnings)
+        run: npm run lint
 
       - name: Unit and component tests (Vitest)
         run: npx vitest run 2>&1 | tee "$RUNNER_TEMP/vitest.txt"

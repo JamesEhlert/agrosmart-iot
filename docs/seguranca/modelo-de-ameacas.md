@@ -1,6 +1,6 @@
 # Modelo de ameaças
 
-**Versão:** 1.5 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1; 1.2: P-01 decidido no ADR 0006, ligações com os [modos de falha e runbooks](../operacao/README.md); 1.3: P-04 resolvido; 1.4: P-05 em andamento; 1.5: alarme de estação offline, D-05) · **Método:** STRIDE por elemento do diagrama de
+**Versão:** 1.5 · **Data da análise:** 2026-12-09 (1.1: resultados do pacote infra 1; 1.2: P-01 decidido no ADR 0006, ligações com os [modos de falha e runbooks](../operacao/README.md); 1.3: P-04 resolvido; 1.4: P-05 em andamento; 1.5: alarme de estação offline, D-05; **1.6, revisão de 2026-12-25:** função de resumos da telemetria, o *stream* e a tabela de resumos entram no diagrama (F13) e ganham as ameaças T-10, T-11, D-10 e E-07; contagens de testes e prazo do link do OTA corrigidos) · **Método:** STRIDE por elemento do diagrama de
 fluxo de dados (DFD), seguindo as quatro perguntas do
 [OWASP Threat Modeling](https://owasp.org/www-community/Threat_Modeling):
 
@@ -56,7 +56,7 @@ O que o sistema precisa proteger, do mais grave para o menos grave.
 ## 3. Diagrama de fluxo de dados
 
 As caixas tracejadas são **fronteiras de confiança**: todo dado que cruza uma delas é validado do lado
-de dentro. Os números (F1…F12) são usados na seção 5.
+de dentro. Os números (F1…F13) são usados na seção 5.
 
 ```mermaid
 flowchart LR
@@ -72,9 +72,9 @@ flowchart LR
   subgraph TB3["TB3 · AWS (us-east-2)"]
     GW["API Gateway<br/>limites + validação"]
     AZ["Autorizador<br/>(Lambda Node.js)"]
-    L["Lambdas<br/>comando · leituras · agenda ·<br/>confirmação · presença"]
+    L["Lambdas<br/>comando · leituras · agenda ·<br/>confirmação · presença · resumos"]
     IOT["IoT Core<br/>mTLS + políticas"]
-    DDB[("DynamoDB<br/>telemetria · limites")]
+    DDB[("DynamoDB<br/>telemetria · resumos · limites")]
     S3[("S3<br/>firmware assinado")]
     SSM[("Parameter Store<br/>SecureString")]
   end
@@ -98,8 +98,10 @@ flowchart LR
   IOT <-- "F10 MQTT/TLS mútuo" --> E
   IOT -- "F11 regras: leituras, ACK, presença" --> DDB
   IOT -- "F11" --> L
+  DDB -- "F13 stream: só as chaves" --> L
+  L -- "F13 resumo do dia" --> DDB
   L -- "lê segredos" --> SSM
-  L -- "link de 10 min" --> S3
+  L -- "link de 15 min" --> S3
   E -- "F12 baixa firmware" --> S3
   K -. "assina offline" .-> S3
   L -- "previsão" --> OM
@@ -109,7 +111,7 @@ flowchart LR
 
 | Fronteira | O que cruza | Controle na entrada |
 |---|---|---|
-| TB1 → TB2 | Login, leituras do Firestore | Firebase Auth; **regras do Firestore** por papel (titular, convidado, intruso, anônimo), 60 testes no emulador |
+| TB1 → TB2 | Login, leituras do Firestore | Firebase Auth; **regras do Firestore** por papel (titular, convidado, intruso, anônimo), 67 testes no emulador |
 | TB1 → TB3 | Chamadas à API (`/command`, `/telemetry`, `/demo/claim`) | API Gateway regional com limites por rota, validador de pedido, autorizador (token do Firebase verificado por assinatura), CORS só para o domínio oficial; a Lambda confere **de novo** a posse da estação e o papel |
 | TB3 → TB4 | Comandos MQTT | Um certificado X.509 por estação (TLS mútuo); cada função só pode publicar no tópico de comando da estação ([ADR 0001](../adr/0001-mqtt-mutual-tls-per-station.md)) |
 | TB4 → TB3 | Leituras, confirmações, presença | Regras do IoT encaminham por tópico; as Lambdas validam o formato e descartam o que não reconhecem |
@@ -137,12 +139,14 @@ flowchart LR
 |---|---|---|---|---|---|
 | T-01 | Comando repetido abre a válvula duas vezes | F9, F10 | `command_id` único reservado numa transação; a estação guarda os IDs recentes; confirmação durável com recibo | RN-003; ADR 0002; teste do firmware [`durable_ack_host_test.cpp`](../../firmware/station/test_host/durable_ack_host_test.cpp) | ✅ |
 | T-02 | Comando atrasado (rede lenta, fila) liga a válvula fora de hora | F10 | Prazo conferido pelo relógio da estação (45 s no LIGAR, 120 s nos outros); sem relógio confiável, recusa. O servidor não envia LIGAR com a estação offline | RN-004 | ✅ |
-| T-03 | Firmware adulterado instalado pela atualização remota | F12 | Assinatura ECDSA P-256 conferida no servidor e na estação; SHA-256 e tamanho; link de 10 min; sem *downgrade*; o cliente não escolhe o arquivo | RN-080 a RN-082; [testes](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_32_0.py); bancada: 3 de 3 imagens adulteradas recusadas | ✅ |
+| T-03 | Firmware adulterado instalado pela atualização remota | F12 | Assinatura ECDSA P-256 conferida no servidor e na estação; SHA-256 e tamanho; link de 15 min; sem *downgrade*; o cliente não escolhe o arquivo | RN-080 a RN-082; [testes](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_32_0.py); bancada: 3 de 3 imagens adulteradas recusadas | ✅ |
 | T-04 | Alguém edita configurações ou agendas fora das faixas | F3 | Regras do Firestore validam campo a campo; o firmware valida de novo | RN-020, seção 7 das regras; testes R06–R09, R32, R33 | ✅ |
 | T-05 | Cliente grava no histórico ou altera um comando | F3 | Só o backend escreve histórico e comandos | R22, R26, R44 | ✅ |
 | T-06 | Bucket do firmware alterado ou exposto | F12 | Bloqueio total de acesso público, versionamento ligado, criptografia, recusa de acesso sem TLS; a função de comando só **lê** a pasta de firmware | Inventário (S3 e papel IAM) | ✅ |
 | T-08 | Leitura de uma estação gravada como se fosse de outra | F11 | A regra de telemetria só grava se o `device_id` da mensagem for igual ao do tópico (`WHERE device_id = topic(3)`); as regras de ACK e presença tiram o ID do tópico | Inventário (SQL das 3 regras) | ✅ |
 | T-09 | Conexão com TLS antigo ou cifra fraca | F10 | Endpoint de dados com a política `IoTSecurityPolicy_TLS13_1_2_2022_10` (só TLS 1.2 e 1.3) | Inventário (domínio `iot:Data-ATS`) | ✅ |
+| T-10 | Leitura repetida, atrasada ou fora de ordem distorce os resumos dos gráficos (o *stream* entrega pelo menos uma vez e a estação reenvia o que não foi confirmado) | F13 | A função de resumos **recalcula** o intervalo de 15 min a partir da leitura bruta, em vez de somar; grava o dia com trava otimista (`rev`); a leitura bruta nunca é alterada | RN-083; [ADR 0017](../adr/0017-fifteen-minute-rollups-for-long-charts.md); [`test_telemetry_rollup_v500.py`](../../cloud/aws/tests/test_telemetry_rollup_v500.py) | ✅ |
+| T-11 | Leitura fisicamente impossível (sensor com defeito, quadro corrompido) ou de um período de teste entra nas médias e engana quem decide pela tela | F11, F13 | Faixa física conferida do mesmo jeito no site e nas duas funções (um teste compara os números); períodos de teste ficam em quarentena por lista versionada, sem apagar a leitura bruta; o firmware confere o CRC do sensor do ar desde a 5.35.3 | RN-083; [`test_telemetry_rollup_v510.py`](../../cloud/aws/tests/test_telemetry_rollup_v510.py) | 🟡 (o horário informado pela estação ainda não tem teto na gravação; pendência no backlog) |
 | T-07 | Código malicioso entra por uma dependência ou Action do CI | Repositório | Actions fixadas por SHA; Dependabot com espera de 7 dias; varredura de segredos; SBOM; Scorecard | [security.md](../security.md#secrets-and-supply-chain) | ✅ |
 
 ### R — Repúdio
@@ -157,7 +161,7 @@ flowchart LR
 
 | ID | Ameaça | Onde | Mitigação | Evidência | Status |
 |---|---|---|---|---|---|
-| I-01 | Convidado ou intruso lê dados de outra estação (IDOR) | F3, F4 | Posse conferida no servidor em toda rota e nas regras | R01–R10, R13–R22, R39 (caminho não previsto é negado); 51 testes das regras | ✅ |
+| I-01 | Convidado ou intruso lê dados de outra estação (IDOR) | F3, F4 | Posse conferida no servidor em toda rota e nas regras | R01–R10, R13–R22, R39 (caminho não previsto é negado); 67 testes das regras | ✅ |
 | I-02 | Convidado descobre onde a estação fica | F3 | Visão reduzida com coordenadas de 1 casa decimal (~11 km) | RN-054; [teste](../../cloud/aws/tests/caracterizacao/test_sendcommand_v5_31_0.py) | ✅ |
 | I-03 | Segredo no repositório público | Repositório | Exportador por lista de permissão + valores proibidos + varredura de segredos + gitleaks + proteção de push | [ADR 0005](../adr/0005-public-repo-generated-by-exporter.md) | ✅ |
 | I-04 | Erro da API revela detalhes internos | F4 | Respostas de erro genéricas; nenhum tópico interno ou rastro de pilha | RN-010; teste de caracterização | ✅ |
@@ -177,6 +181,7 @@ flowchart LR
 | D-07 | Falha numa regra do IoT apaga leituras em silêncio | F11 | As 3 regras têm ação de erro que grava a mensagem original num log (30 dias), de onde ela pode ser reprocessada; um filtro de métrica conta cada falha e um alarme avisa por e-mail na primeira; reprocessamento no [RB-09](../operacao/runbooks/rb-09-reprocessar-regra-iot.md) | Inventário; pacote infra 1 (2026-12-09) | ✅ |
 | D-08 | Desconhecido trava o passe do convidado de propósito (30 códigos errados com o `device_id`, que é público) | F5 | Desde a função de comandos 5.46.0 o bloqueio só recusa códigos errados: o código certo sempre entra; o bloqueio vira sinal no log | RN-051; [`test_demo_passe_v546.py`](../../cloud/aws/tests/caracterizacao/test_demo_passe_v546.py) | ✅ no código (implantação pendente) |
 | D-09 | Convidado apaga a conta Demo compartilhada com o próprio token | F5 | Desde a função de comandos 5.46.0 o resgate recria a conta com o mesmo UID (no máximo 1 vez a cada 10 min) e registra um erro que vira alarme; desligar a exclusão pelo cliente no Firebase Auth fecha a porta de vez | [`test_demo_passe_v546.py`](../../cloud/aws/tests/caracterizacao/test_demo_passe_v546.py) | 🟡 recriação no código (implantação pendente); configuração do Firebase a conferir |
+| D-10 | Gráfico de período longo lê a tabela inteira (custo e lentidão) ou para de funcionar se a tabela de resumos falhar | F4, F13 | Períodos longos saem dos resumos (cerca de 365 itens por ano, no máximo 400 pontos e 400 dias por pedido); limite por minuto em `/telemetry` (120 do titular, 60 por sessão de convidado); sem a tabela de resumos a função volta ao caminho antigo e registra um aviso | RN-056, RN-083; [`test_get_telemetry_v531.py`](../../cloud/aws/tests/test_get_telemetry_v531.py) | ✅ |
 | D-06 | Internet cai e dados se perdem | F10 | Fila no cartão SD com confirmação; sem nuvem por 3 min com a válvula aberta, ela fecha | RN-041, RN-044; prova de 12,3 h | ✅ |
 
 ### E — Elevação de privilégio
@@ -189,6 +194,7 @@ flowchart LR
 | E-04 | Ferramentas antigas que apagam dados são acionadas | TB3 | As duas funções de manutenção antigas estão neutralizadas: concorrência reservada **0** (não executam) e papel sem permissão além de escrever log | Inventário | ✅ |
 | E-05 | Conta administrativa invadida | Conta | MFA na raiz e no usuário administrador; nenhuma chave de acesso de longo prazo; política de senha forte; IAM Access Analyzer ligado | Inventário | ✅ |
 | E-06 | Certificado de estação vazado ou compartilhado passa despercebido | IoT | Auditoria diária do AWS IoT Device Defender (16 verificações, entre elas certificado compartilhado, IDs de cliente em conflito, qualidade da chave e validade) | Inventário | ✅ |
+| E-07 | A função de resumos, acionada por todo dado que a estação grava, é usada para alterar leituras ou comandar a estação | F13 | Papel IAM próprio: só consulta a tabela de leituras e o *stream* dela (que leva só as chaves) e só grava na tabela de resumos; sem permissão de IoT, de Firestore ou de segredos | Política do papel declarada em código na ferramenta de infraestrutura (repositório privado) e conferida na criação, em 18/12/2026 | ✅ |
 
 ## 6. Riscos aceitos e pendências
 

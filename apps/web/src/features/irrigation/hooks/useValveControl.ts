@@ -28,7 +28,7 @@
  * =====================================================================================
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiException,
   ConflictException,
@@ -260,6 +260,52 @@ export function valveExceptionLogLevel(outcome: ValveCommandErrorOutcome): 'WARN
   return outcome.feedback.type === 'error' ? 'ERROR' : 'WARN';
 }
 
+/** Quem ou o quê fez o servidor recusar o comando com 409. */
+export type CommandConflictKind = 'schedule' | 'manual' | 'busy' | 'ota' | 'command_id' | 'other';
+
+/**
+ * web 5.90.0 (WEB-CMD-MSG-01): motivo do 409 do comando. Decide pelo `reason`, o código estável
+ * que a SendCommand 5.49.0 passou a mandar. A leitura do TEXTO fica só como plano B: para a função
+ * mais antiga, que não manda o código na recusa por estação ocupada, e para um código que este
+ * site ainda não conhece. O plano B existe por segurança física: é ele que mantém o atalho
+ * "Enviar parada de segurança" quando o servidor guarda uma rega manual. Código conhecido sempre
+ * vence o texto.
+ */
+export function classifyCommandConflict(reason: string | undefined, message: string | undefined): CommandConflictKind {
+  switch ((reason ?? '').trim()) {
+    case 'valve_busy_schedule':
+      return 'schedule';
+    case 'valve_busy_manual':
+      return 'manual';
+    case 'valve_busy':
+      return 'busy';
+    case 'ota_in_progress':
+    case 'ota_valve_busy':
+      return 'ota';
+    case 'command_id_conflict':
+    case 'command_id_params_conflict':
+      return 'command_id';
+    default:
+      break;
+  }
+  const text = message ?? '';
+  if (/irrigação ou reserva \(schedule\)/i.test(text)) return 'schedule';
+  if (/irrigação ou reserva \(manual\)/i.test(text)) return 'manual';
+  return 'other';
+}
+
+/** Frase de cada recusa: diz o que ocupa a estação e o que a pessoa pode fazer. */
+export const COMMAND_CONFLICT_MESSAGES: Record<CommandConflictKind, string> = {
+  schedule: 'Uma irrigação agendada reservou a estação. O pedido manual foi recusado.',
+  manual:
+    'O servidor ainda registra uma irrigação manual nesta estação. Use "Enviar parada de segurança" antes de iniciar outra.',
+  busy: 'A estação está ocupada com outra irrigação. O pedido foi recusado; espere ela terminar e tente de novo.',
+  ota: 'A estação está atualizando o firmware. O pedido foi recusado; tente de novo quando a atualização terminar.',
+  command_id:
+    'O servidor já tinha recebido um pedido com esta mesma identificação e recusou o repetido. Nada novo foi enviado à estação; confira o estado atual e tente de novo.',
+  other: 'A estação recusou este pedido por conflito de estado. Confira o estado atual e tente novamente.',
+};
+
 export function classifyValveCommandError(
   err: unknown,
   uncertaintyBeforeRequest: boolean,
@@ -267,20 +313,12 @@ export function classifyValveCommandError(
 ): ValveCommandErrorOutcome {
   if (!httpAccepted) {
     if (err instanceof ConflictException) {
-      const scheduleOwnsReservation = /irrigação ou reserva \(schedule\)/i.test(err.message);
-      // web 5.81.1 (WEB-ACK-FALSO-03): o servidor ainda guarda uma rega MANUAL (em 12/12 a tela
-      // achava a válvula fechada e só oferecia "Irrigar"). Vira "Enviar parada de segurança".
-      const manualOwnsReservation = /irrigação ou reserva \(manual\)/i.test(err.message);
+      const kind = classifyCommandConflict(err.reason, err.message);
       return {
-        shouldMarkUncertain: uncertaintyBeforeRequest || manualOwnsReservation,
-        feedback: {
-          type: 'warning',
-          message: scheduleOwnsReservation
-            ? 'Uma irrigação agendada reservou a estação. O pedido manual foi recusado.'
-            : manualOwnsReservation
-              ? 'O servidor ainda registra uma irrigação manual nesta estação. Use "Enviar parada de segurança" antes de iniciar outra.'
-              : 'A estação recusou este pedido por conflito de estado. Confira o estado atual e tente novamente.',
-        },
+        // web 5.81.1 (WEB-ACK-FALSO-03): o servidor ainda guarda uma rega MANUAL (em 12/12 a tela
+        // achava a válvula fechada e só oferecia "Irrigar"). Vira "Enviar parada de segurança".
+        shouldMarkUncertain: uncertaintyBeforeRequest || kind === 'manual',
+        feedback: { type: 'warning', message: COMMAND_CONFLICT_MESSAGES[kind] },
         cooldownSec: POST_CONFIRM_GUARD_SECONDS,
       };
     }
@@ -474,9 +512,12 @@ export function useValveControl(
         (!device.state.reservationExpiresEpoch ||
           Math.floor(Date.now() / 1000) <= device.state.reservationExpiresEpoch),
     );
-  const valveEndsAt =
-    device.state.valveEndsAt ??
-    (overrideActive && ackOverride?.open && ackOverride.endsAtMs ? new Date(ackOverride.endsAtMs) : null);
+  // v5.89.0 (CI-04): o mesmo instante vira o mesmo objeto entre desenhos (antes, um `Date` novo a
+  // cada desenho reiniciava o relógio da contagem). O valor mostrado não muda.
+  const valveEndsAtMs =
+    device.state.valveEndsAt?.getTime() ??
+    (overrideActive && ackOverride?.open && ackOverride.endsAtMs ? ackOverride.endsAtMs : null);
+  const valveEndsAt = useMemo(() => (valveEndsAtMs === null ? null : new Date(valveEndsAtMs)), [valveEndsAtMs]);
 
   // O Firestore alcancou o resultado do ACK: registra o atraso e encerra a sobreposicao.
   useEffect(() => {

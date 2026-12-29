@@ -7,6 +7,16 @@
  * REVISÃO: 2026-11-22 UTC
  * PROPÓSITO: Flags de compilação, constantes simbólicas operacionais, tempos de
  *            segurança, limites de sanidade ADC, parâmetros WAL/OTA e chaves NVS.
+ * CHANGELOG 2026-12-21 (v5.35.3, FW-AHT-ZERO-01):
+ * - Fallback FW_VERSION "5.35.3". AHT_CRC_CHECK (confere o CRC-8 do 7º byte do AHT20; 0 só para um AHT10,
+ *   que não manda CRC) e AHT_CRC_REREADS (releituras do mesmo resultado quando o CRC não confere).
+ * CHANGELOG 2026-12-19 (v5.35.2, FW-MQTT-STUCK-01 / FW-TLS-FRAG-01):
+ * - Fallback FW_VERSION "5.35.2". TLS_MEM_* (reinício controlado rápido quando o handshake TLS do MQTT
+ *   falha por falta de memória) e TLS_MEM_RB_MAX_PER_24H, com static_assert das relações.
+ * - FW-SD-REMOUNT-FRAG-01: SD_APPEND_RETRY_MAX e pausas (gravação teimosa antes de remontar o cartão),
+ *   SD_REMOUNT_FRAG_* e SD_FRAG_RB_MAX_PER_24H (reinício "sd_frag" quando a remontagem fragmenta a RAM).
+ * - FW-CRASH-SLOW-01: CRASH_SLOW_ALERT_LEVEL, CRASH_SLOW_MAX_LEVEL, CRASH_SLOW_LEAK_MS e as chaves NVS
+ *   K_CRASH_SLOW / K_CRASH_SLOW_V (conta de longo prazo dos reinícios anormais; só avisa, não bloqueia).
  * CHANGELOG 2026-12-17 (v5.35.1, revisão de robustez):
  * - Fallback FW_VERSION "5.35.1". VALVE_GUARD_PIN_MISMATCH_TICKS (FW-VALVE-PINCHK-01) e CRASH_STREAK_CLEAR_MS
  *   3 -> 10 min, com static_assert da relação com o watchdog (FW-CRASH-WINDOW-01).
@@ -143,7 +153,7 @@
 // BUILD FLAGS / DEFAULTS
 // ===================================================================================
 #ifndef FW_VERSION
-  #define FW_VERSION "5.35.1"
+  #define FW_VERSION "5.35.3"
 #endif
 
 // Polaridade do driver da válvula (v5.25.0 (Fase 3B)).
@@ -274,6 +284,13 @@ static constexpr uint8_t  CRASH_LOOP_THRESHOLD        = 3;
 // (nem o modo de sobrevivência sem cartão). A relação com o watchdog é conferida no fim do arquivo.
 static constexpr uint32_t CRASH_STREAK_CLEAR_MS       = 10UL * 60UL * 1000UL;  // 10 min de uso zera a série
 static constexpr uint32_t CRASH_SAFE_MODE_DURATION_MS = 30UL * 60UL * 1000UL;  // 30 min
+// v5.35.2 (FW-CRASH-SLOW-01): travamento "lento" (regra em core/health_rules.h, crashslow). Cada reinício
+// anormal soma 1 ao nível guardado na NVS; cada 12 h de uso seguido sem travar tira 1. Com nível 5 ou mais a
+// telemetria leva health=alert e sys.crash_slow. Só avisa: NÃO bloqueia LIGAR (a estação que trava de vez em
+// quando ainda rega entre um travamento e outro; quem bloqueia é a série rápida acima).
+static constexpr uint8_t  CRASH_SLOW_ALERT_LEVEL = 5;
+static constexpr uint8_t  CRASH_SLOW_MAX_LEVEL   = 8;                           // teto: o alerta some em até 48 h estáveis
+static constexpr uint32_t CRASH_SLOW_LEAK_MS     = 12UL * 60UL * 60UL * 1000UL;  // 12 h de uso sem travar tira 1
 
 // ===================================================================================
 // RATE LIMITING E CACHE DE IDEMPOTÊNCIA DE COMANDOS MQTT
@@ -350,6 +367,13 @@ static constexpr uint32_t I2C_RECOVER_MIN_GAP_MS    = 60000UL;   // se não reso
 static constexpr uint32_t I2C_RECOVER_MAX_GAP_MS    = 600000UL;  // ...até 10 min entre tentativas
 // v5.29.1 (FW-I2C-2): o AHT mede em ~80 ms; prazo para "ocupado" sair (antes: sem prazo).
 static constexpr uint32_t AHT_WAIT_TIMEOUT_MS       = 250UL;
+// v5.35.3 (FW-AHT-ZERO-01): o AHT20 manda um 7º byte com CRC-8 da medida (core/aht_frame.h). Sem conferir,
+// um bit trocado no fio virava 149,8 °C no gráfico. 0 = não confere (só para um AHT10, que não tem CRC).
+#ifndef AHT_CRC_CHECK
+#define AHT_CRC_CHECK 1
+#endif
+// Releituras do MESMO resultado (sem medir de novo, ~1 ms cada) quando o CRC não confere: ruído passageiro no fio.
+static constexpr uint8_t  AHT_CRC_REREADS           = 1;
 // v5.30.0 (FW-07): temperatura E umidade idênticas por 6 h = sensor de ar provavelmente travado
 static constexpr uint32_t AHT_FROZEN_HOLD_MS        = 6UL * 3600UL * 1000UL;
 // v5.31.0 (SENS-02): falha por canal (core/health_rules.h, sensorwatch::updateHum/updateDrift)
@@ -469,6 +493,20 @@ static constexpr uint32_t SD_WAL_VERIFY_RING           = 3;       // últimas li
 // para 15,4 KB numa remontagem com o MQTT ativo). Antes de remontar, uma 3a tentativa depois de
 // uma pausa curta (a queda de tensão que perde a gravação dura milissegundos).
 static constexpr uint32_t SD_APPEND_RETRY_DELAY_MS     = 60UL;
+// v5.35.2 (FW-SD-REMOUNT-FRAG-01): mais 2 regravações, com pausas maiores, antes de remontar o cartão. A
+// remontagem não cura a falha (a gravação seguinte falha de novo e passa na 2ª ou 3ª) e custa ~18 KB de
+// memória contígua. Pior caso: ~1,1 s a mais na tarefa de rede, só quando o cartão está falhando.
+static constexpr uint32_t SD_APPEND_RETRY_MAX          = 4UL;     // regravações além da gravação original (era 2)
+static constexpr uint32_t SD_APPEND_RETRY_DELAY2_MS    = 250UL;
+static constexpr uint32_t SD_APPEND_RETRY_DELAY3_MS    = 750UL;
+// Remontagem que derrubou o maior bloco livre: reinício controlado "sd_frag" (válvula fechada, sem OTA) na
+// hora, em vez de esperar a próxima queda do Wi-Fi mostrar o problema. Só se nenhum outro reinício
+// controlado aconteceu em 24 h (1 das 3 vagas). Números da caixa-preta: saudável com MQTT 30.708 a 38.900 B;
+// depois da remontagem 18.420 a 20.468 B; sem MQTT o handshake falhou com 32.756 B e passou com 45.044 B.
+static constexpr uint32_t SD_REMOUNT_FRAG_MIN_DROP      = 8192UL;
+static constexpr uint32_t SD_REMOUNT_FRAG_FLOOR_ONLINE  = 32768UL;
+static constexpr uint32_t SD_REMOUNT_FRAG_FLOOR_OFFLINE = 49152UL;
+static constexpr uint32_t SD_FRAG_RETRY_MS              = 900000UL;  // pedido recusado: tenta de novo em 15 min
 static constexpr uint32_t SD_SPI_FREQ_PRIMARY          = 4000000UL;
 static constexpr uint32_t SD_SPI_FREQ_FALLBACK         = 1000000UL;
 // v5.32.2 (FW-SD-RAM-01): arquivos abertos ao mesmo tempo no cartão. O padrão do núcleo é 5, e cada
@@ -503,6 +541,22 @@ static constexpr uint32_t MEM_GUARD_HOLD_MS            = 300000UL;   // ...abaix
 static constexpr uint32_t MEM_GUARD_CHECK_EVERY_MS     = 10000UL;
 static constexpr uint32_t NET_MQTT_STUCK_REBOOT_MS     = 1800000UL;  // Wi-Fi bom e MQTT caído por 30 min
 static constexpr uint32_t RB_GUARD_MAX_PER_24H         = 3;
+static constexpr uint32_t SD_FRAG_RB_MAX_PER_24H       = 1;  // v5.35.2 (FW-SD-REMOUNT-FRAG-01): só se for o 1º do dia
+// v5.35.2 (FW-MQTT-STUCK-01 / FW-TLS-FRAG-01): em 18/12 a memória ficou fragmentada depois de uma
+// remontagem do cartão e 90 handshakes TLS seguidos falharam com -32512 (sem memória) até a regra de
+// 30 min acima. Só reinício desfragmenta: 3 falhas seguidas por memória durando 1 min pedem o reinício
+// controlado "tls_mem" (válvula fechada, sem OTA). Ele usa no máximo 2 das 3 vagas de 24 h: sobra uma
+// para as regras lentas (mqtt_stuck, mem_frag). Regra pura e testes: core/tls_mem_guard.h.
+static constexpr uint16_t TLS_MEM_STREAK_MIN           = 3;
+static constexpr uint32_t TLS_MEM_HOLD_MS              = 60000UL;
+static constexpr uint32_t TLS_MEM_MAX_GAP_MS           = 300000UL;   // pausa maior entre 2 falhas = série nova
+static constexpr uint32_t TLS_MEM_RB_MAX_PER_24H       = RB_GUARD_MAX_PER_24H - 1;
+static_assert(TLS_MEM_STREAK_MIN >= 3 && TLS_MEM_HOLD_MS >= 60000UL,
+              "FW-MQTT-STUCK-01: um pico passageiro de memoria nao pode reiniciar a estacao");
+static_assert(TLS_MEM_HOLD_MS * 10UL <= NET_MQTT_STUCK_REBOOT_MS,
+              "FW-MQTT-STUCK-01: a regra rapida tem de agir bem antes da regra de 30 min");
+static_assert(TLS_MEM_RB_MAX_PER_24H >= 1 && TLS_MEM_RB_MAX_PER_24H < RB_GUARD_MAX_PER_24H,
+              "FW-MQTT-STUCK-01: tls_mem nao pode gastar todas as vagas de reinicio controlado");
 // v5.31.0 (FW-LOG-5): logo que o Wi-Fi conecta o DNS ainda não responde; o supervisor só testa
 // "a internet voltou?" depois deste tempo (antes escrevia "internet fora" 2 ms antes de conectar).
 static constexpr uint32_t NET_DNS_PROBE_GRACE_MS       = 15000UL;
@@ -576,6 +630,20 @@ static constexpr uint32_t WDT_TIMEOUT_SEC     = 120UL;
 // o watchdog leva para agir; senão um travamento "lento" escapa da contagem.
 static_assert(CRASH_STREAK_CLEAR_MS >= 4UL * WDT_TIMEOUT_SEC * 1000UL,
               "CRASH_STREAK_CLEAR_MS precisa ser pelo menos 4x o watchdog das tarefas");
+// v5.35.2 (FW-CRASH-SLOW-01): a conta lenta precisa enxergar o que a rápida deixa passar.
+static_assert(CRASH_SLOW_ALERT_LEVEL > CRASH_LOOP_THRESHOLD && CRASH_SLOW_MAX_LEVEL >= CRASH_SLOW_ALERT_LEVEL,
+              "CRASH_SLOW: o alerta lento fica acima da serie rapida e abaixo do teto");
+static_assert(CRASH_SLOW_LEAK_MS >= 6UL * CRASH_STREAK_CLEAR_MS,
+              "CRASH_SLOW_LEAK_MS precisa ser bem maior que a janela da serie rapida");
+// v5.35.2 (FW-SD-REMOUNT-FRAG-01)
+static_assert(SD_FRAG_RB_MAX_PER_24H >= 1 && SD_FRAG_RB_MAX_PER_24H < RB_GUARD_MAX_PER_24H,
+              "sd_frag nao pode gastar todas as vagas de reinicio controlado");
+static_assert(SD_APPEND_RETRY_DELAY_MS + SD_APPEND_RETRY_DELAY2_MS +
+              (SD_APPEND_RETRY_MAX - 3UL) * SD_APPEND_RETRY_DELAY3_MS <= 2000UL && SD_APPEND_RETRY_MAX >= 3UL,
+              "as regravacoes do cartao nao podem segurar a tarefa de rede por mais de 2 s");
+static_assert(SD_REMOUNT_FRAG_FLOOR_ONLINE > MEM_GUARD_BLOCK_MIN &&
+              SD_REMOUNT_FRAG_FLOOR_OFFLINE > SD_REMOUNT_FRAG_FLOOR_ONLINE,
+              "pisos do sd_frag: acima do mem_frag, e maior sem o TLS alocado");
 static constexpr uint32_t SENSOR_WAKE_POLL_MS = 250UL;  // Verifica gatilho imediato a cada 250ms durante o sleep
 static constexpr uint32_t SENSOR_WDT_FEED_MS  = 5000UL; // Alimenta o Watchdog a cada 5s durante períodos longos (10m/30m)
 static constexpr size_t   SENSOR_QUEUE_LEN    = 20;
@@ -606,6 +674,8 @@ static constexpr const char* K_RB_WHY       = "rb_why";       // v5.29.0: motivo
 static constexpr const char* K_RB_HIST      = "rb_hist";      // v5.29.0: horários (epoch) dos últimos reinícios controlados
 static constexpr const char* K_BO_STREAK    = "bo_streak";
 static constexpr const char* K_CRASH_STREAK = "crash_streak";  // v5.29.1 (FW-04)
+static constexpr const char* K_CRASH_SLOW   = "crash_slow";    // v5.35.2 (FW-CRASH-SLOW-01): nível do travamento lento
+static constexpr const char* K_CRASH_SLOW_V = "crash_slow_v";  // v5.35.2: versão do firmware que contou o nível
 // v5.33.0 (FW-OTA-PROB-01): período de experiência depois do OTA aprovado
 static constexpr const char* K_OTA_PROB_VER = "ota_prob_ver";  // versão em experiência
 static constexpr const char* K_OTA_PROB_CMD = "ota_prob_cmd";  // command_id do OTA (para o recibo da volta)

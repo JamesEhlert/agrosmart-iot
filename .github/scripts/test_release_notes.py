@@ -1,4 +1,6 @@
 """Tests for release_notes.py (run: python -m unittest discover -s .github/scripts)."""
+import contextlib
+import io
 import json
 import os
 import sys
@@ -163,6 +165,37 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertGreater(len(entries), 40)
         for e in entries:
             self.assertTrue(e.mentions, f"section without component/version: {e.heading}")
+
+    def test_real_changelog_has_no_stale_or_repeated_section(self):
+        """DOC-CHLOG-02: runs on every pull request, before the tag exists."""
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "CHANGELOG.md")
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(rn.lint(rn.parse_changelog(fh.read())), [])
+
+    def test_lint_finds_each_mistake(self):
+        text = ("## [web 5.2.0] \u2014 2026-12-10\n\n### Added\n- a\n\n### Added\n- b\n\n"
+                "## [web 5.1.0] \u2014 Unreleased\n\n### Fixed\n- c\n\n"
+                "## [fw 5.9.0] \u2014 Unreleased\n\n- next one, fine\n\n"
+                "## [repo 1.0.1] \u2014 Unreleased\n\n- ships with the others, fine\n\n"
+                "## [repo 1.1.0] \u2014 2026-12-09\n\n- x\n\n## [repo 1.1.0] \u2014 2026-12-09\n\n- y\n")
+        problems = rn.lint(rn.parse_changelog(text))
+        self.assertEqual(len(problems), 3, problems)
+        self.assertIn("web 5.2.0", problems[0])
+        self.assertIn("web 5.1.0", problems[1])
+        self.assertIn("two sections", problems[2])
+
+    def test_plan_warns_when_the_tag_section_is_unreleased(self):
+        with tempfile.TemporaryDirectory() as d:
+            cl, tl, out = (os.path.join(d, n) for n in ("c.md", "t.txt", "o"))
+            with open(cl, "w", encoding="utf-8") as fh:
+                fh.write("# C\n\n## [web 5.1.0] \u2014 Unreleased\n\n- a\n")
+            with open(tl, "w", encoding="utf-8") as fh:
+                fh.write("web-v5.1.0\n")
+            saida = io.StringIO()
+            with contextlib.redirect_stdout(saida):
+                rc = rn.main(["plan", "--changelog", cl, "--repo", REPO, "--all-tags", tl, "--out", out, "web-v5.1.0"])
+            self.assertEqual(rc, 0)
+            self.assertIn("::warning::web-v5.1.0", saida.getvalue())
 
 
 if __name__ == "__main__":

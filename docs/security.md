@@ -3,7 +3,7 @@
 The station controls a physical valve, so security here means **data protection and physical safety**. The design assumes the network, the browser and any guest can be hostile (zero trust).
 
 ## Threat model (STRIDE, summarized)
-The full model (data-flow diagram with trust boundaries, 37 threats with evidence, accepted risks) and the personal-data inventory (LGPD) are in Portuguese: [threat model](seguranca/modelo-de-ameacas.md) · [privacy and LGPD](seguranca/privacidade-lgpd.md).
+The full model (data-flow diagram with trust boundaries, 43 threats with evidence, accepted risks) and the personal-data inventory (LGPD) are in Portuguese: [threat model](seguranca/modelo-de-ameacas.md) · [privacy and LGPD](seguranca/privacidade-lgpd.md).
 
 | Threat | Example | Mitigation |
 |---|---|---|
@@ -62,7 +62,7 @@ The first Scorecard run (2026-12-09, repo 1.4.0) gave **4.7/10**. What moved sin
 | OTA tampering (bad signature, modified image, old version) | 3/3 rejected |
 | 12.3-hour network outage (audited by sequence number in DynamoDB) | 1,528/1,528 readings delivered, 0 lost, 0 duplicated |
 | 7-minute outage with a command sent meanwhile | stale command not executed |
-| Web app automated tests | 881 unit tests passing (web 5.88.0) plus the end-to-end guest demo; current numbers in [testing.md](testing.md) |
+| Web app automated tests | 1039 unit tests passing (web 5.90.0) plus the end-to-end guest demo; current numbers in [testing.md](testing.md) |
 | Rate limits (SendCommand 5.40.0) | 7th display change in the same minute refused with HTTP 429, nothing published to the station |
 
 Found a problem? See [SECURITY.md](../SECURITY.md).
