@@ -194,9 +194,10 @@ describe('WEB-5670 telas e contratos', () => {
     expect(CHART_SERIES_COLORS.pressure).toBe('#D81B60');
   });
 
-  it('WEB-5670-17 bateria continua fora da tela (só preparada no firmware)', () => {
-    for (const f of ['features/telemetry/components/SensorSummaryGrid.tsx', 'features/telemetry/components/StationHealthCard.tsx', 'pages/MonitorPage.tsx']) {
-      expect(src(f)).not.toMatch(/battery(Voltage|Pct)/);
+  // web 5.91.0 (WEB-BAT-01): a bateria entrou no card de saúde; os quadros de sensores continuam sem ela.
+  it('WEB-5670-17 bateria não vira quadro de sensor', () => {
+    for (const f of ['features/telemetry/components/SensorSummaryGrid.tsx', 'pages/MonitorPage.tsx']) {
+      expect(src(f)).not.toMatch(/battery(V|Pct|Voltage)/);
     }
   });
 });

@@ -43,7 +43,12 @@ SITE_ARQUIVOS = (
 # GUEST_SYS_FIELDS na GetTelemetry 5.34.0. Até lá o convidado só não vê o aviso de travamentos repetidos do
 # site 5.90.0 (WEB-CRASH-SLOW-01); o titular vê. Lista vazia é o estado normal: o teste abaixo não deixa um
 # nome ficar aqui depois de entregue, nem depois que o site deixar de ler.
-SYS_DECIDIDO_E_AINDA_FORA_DA_PROJECAO = frozenset({"crash_slow"})
+# web 5.91.0 (WEB-BAT-01, WEB-WDX-01): tomada, bateria e supervisor externo, pela mesma regra (estado e tensão,
+# sem dado pessoal). Até a função entregar, o convidado só não vê os blocos "Energia" e "Supervisor externo".
+SYS_DECIDIDO_E_AINDA_FORA_DA_PROJECAO = frozenset({
+    "crash_slow",
+    "pwr_armed", "pwr_src", "pwr_sense_fault", "mains_v", "battery_low", "wdx", "wdx_n",
+})
 
 # UIDs e sessão sintéticos (formato parecido com o do Firebase; nenhum é real).
 UID_DONO = "TesteDonoAbcdefghijklmnopqr12"

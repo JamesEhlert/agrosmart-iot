@@ -88,7 +88,7 @@ export interface TelemetryModel {
   soilDry: number | null;
   soilWet: number | null;
 
-  // Campos opcionais preparados para futura Bateria de Backup (Roadmap Seção 4.5)
+  // Bateria de reserva (firmware 5.36.0+); a tela usa o bloco `power`
   batteryVoltage: number | null;
   batteryPct: number | null;
 
@@ -115,6 +115,37 @@ export interface TelemetryModel {
   storage: StationStorage | null;
   /** v5.62.0 (WEB-51): modo seguro e autorrecuperação do firmware 5.29.1+. */
   recovery: StationRecovery;
+  /** v5.91.0 (WEB-BAT-01): tomada e bateria do firmware 5.36.0+ (ausente ou null quando a versão não envia). */
+  power?: StationPower | null;
+  /** v5.91.0 (WEB-WDX-01): supervisor externo do firmware 5.35.0+ (ausente ou null quando não envia). */
+  supervisor?: StationSupervisor | null;
+}
+
+/** v5.91.0 (WEB-BAT-01): energia da estação (`sys.pwr_*`, `sys.mains_v`, `sys.battery_*`, firmware 5.36.0+). */
+export interface StationPower {
+  /** A estação já viu tomada e bateria juntas por 60 s e passou a vigiar a energia. */
+  armed: boolean;
+  /** De onde vem a energia agora; só com `armed` (null também para um valor que o site não conhece). */
+  source: 'mains' | 'battery' | null;
+  /** O sensor da tomada e a bateria se contradizem: LIGAR recusado. */
+  senseFault: boolean;
+  /** Tensão medida na fonte da estação, em volts (pode ser cortada da leitura: null). */
+  mainsV: number | null;
+  /** Tensão da bateria de reserva, em volts; null sem leitura válida. */
+  batteryV: number | null;
+  /** Carga estimada pela tensão (0 a 100). */
+  batteryPct: number | null;
+  batteryLow: boolean;
+}
+
+/** Como a estação enxerga o supervisor externo ESP32-C3 (`sys.wdx`). */
+export type SupervisorState = 'ok' | 'absent' | 'irregular' | 'reset';
+
+/** v5.91.0 (WEB-WDX-01): supervisor externo (firmware 5.35.0+). */
+export interface StationSupervisor {
+  state: SupervisorState;
+  /** Reinícios da estação feitos por ele, contados na memória da estação (`sys.wdx_n`; ausente = 0). */
+  resets: number;
 }
 
 /**

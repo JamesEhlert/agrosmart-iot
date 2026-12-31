@@ -22,6 +22,9 @@
  * web 5.87.0 (auditoria do front de 21/12, TA-59): WEB-NAV-ACK-01 (sair do Monitor durante a espera e
  * voltar com a rega confirmada, 1 comando só), WEB-ERR-STATUS-01 (sessão vencida não culpa a estação) e
  * WEB-NULL-ZERO-01 (leitura sem a umidade do solo mostra "Sem leitura", nunca 0 %).
+ *
+ * web 5.91.0: WEB-BAT-01, WEB-PWR-TXT-01 e WEB-WDX-01 (estação na bateria com o firmware 5.36.0: o Monitor
+ * avisa, a recusa aparece em português e o card não estoura no celular).
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { DEVICE, FAKE_API, buildStore, telemetry } from './fixtures';
@@ -46,7 +49,7 @@ interface Station {
   telemetryGets: number;
   /** web 5.87.0: código HTTP do GET /telemetry (padrão 200) e ajuste da leitura mais nova antes de responder. */
   telemetryStatus: number;
-  telemetryPatch: ((sensors: Record<string, unknown>) => void) | null;
+  telemetryPatch: ((sensors: Record<string, unknown>, sys: Record<string, unknown>) => void) | null;
 }
 
 const json = (status: number, body: unknown) => ({
@@ -109,7 +112,7 @@ async function setup(context: BrowserContext, role: Role, mutate?: (store: Retur
       if (st.telemetryDelayMs > 0) await new Promise((r) => setTimeout(r, st.telemetryDelayMs));
       if (st.telemetryStatus !== 200) return route.fulfill(json(st.telemetryStatus, { message: 'Recusado no teste.' }));
       const reply = st.telemetryFrozen ? telemetry(req.url(), false, 1000, nowS) : telemetry(req.url(), st.valveOpen, st.seq, nowS);
-      if (st.telemetryPatch) for (const item of reply.data) st.telemetryPatch(item.sensors as Record<string, unknown>);
+      if (st.telemetryPatch) for (const item of reply.data) st.telemetryPatch(item.sensors, item.sys);
       return route.fulfill(json(200, reply));
     }
     if (url.pathname.endsWith('/demo/claim')) {
@@ -362,6 +365,48 @@ test('WEB-NULL-ZERO-01: leitura sem a umidade do solo mostra "Sem leitura", nunc
   await expect(top).not.toContainText('Tudo certo');
   await expect(top).not.toContainText(/\b0\s?%/);
   await expect(top).not.toContainText('abaixo da meta');
+  expect(st.external).toEqual([]);
+});
+
+test('WEB-BAT-01: na bateria o Monitor avisa que a válvula não abre, e a recusa da estação aparece em português', async ({ page, context }) => {
+  const st = await setup(context, 'owner');
+  st.telemetryPatch = (_sensors, sys) => {
+    Object.assign(sys, {
+      fw: '5.36.0', pwr_armed: 1, mains_v: 0.03, pwr_src: 'battery', battery_present: true, battery_v: 3.81, battery_pct: 56,
+      wdx: 'ok', wdx_n: 2,
+    });
+  };
+  await page.goto('/monitor');
+  await skipTour(page);
+
+  await expect(page.getByTestId('station-now-card')).toContainText('Estação na bateria');
+  await expect(page.getByTestId('health-tiles')).toContainText('cerca de 56% (3,81 V)');
+  await page.getByTestId('health-toggle').click();
+  await expect(page.getByTestId('health-power')).toContainText('Energia: na bateria');
+  await expect(page.getByTestId('health-supervisor')).toContainText('Já reiniciou a estação 2 vezes');
+  const valve = page.locator('#controle-irrigacao');
+  await expect(valve.getByRole('status')).toContainText('Estação na bateria');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  expect(await seriousAxeProblems(page, '/monitor (na bateria)')).toEqual([]);
+
+  // o botão continua livre (a leitura pode ser velha); quem recusa é a estação
+  await valve.getByRole('button', { name: /Iniciar irrigação/ }).click();
+  const cmd = await waitForCommand(st, 'on');
+  await page.evaluate(
+    ([dev, id]) => {
+      const e2e = (window as unknown as { __E2E__: { write: (p: string, d: unknown, m?: boolean) => void } }).__E2E__;
+      e2e.write(`devices/${dev}/commands/${id}`, {
+        command_id: id, device_id: dev, requested_action: 'on', action: 'on', status: 'failed', last_status: 'failed',
+        result: 'failed', reason: 'mains_power_lost', error: 'valve_failed_to_start',
+        last_status_at: { __ts: new Date().toISOString() }, ack_protocol: 2,
+      });
+    },
+    [DEVICE, cmd.command_id] as const,
+  );
+  await expect(valve.getByRole('status')).toContainText('A estação está sem tomada, na bateria');
+  await expect(valve.getByRole('button', { name: /Iniciar irrigação/ })).toBeVisible();
   expect(st.external).toEqual([]);
 });
 

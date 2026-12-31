@@ -4,7 +4,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-11-25T06:30:00Z (UTC)
- * VERSÃO: v5.83.0 (dispensar e limpar avisos, grupos novas/lidas); v5.67.0 (chuva provável: pressão da estação x previsão); v5.57.0 (âncoras); v5.42.0
+ * VERSÃO: v5.91.0 (bateria, supervisor e rega sem tomada: WEB-BAT-01, WEB-WDX-01, WEB-PWR-TXT-01); v5.83.0 (dispensar e limpar avisos, grupos novas/lidas); v5.67.0 (chuva provável: pressão da estação x previsão); v5.57.0 (âncoras); v5.42.0
  * PROPÓSITO: Central de notificações (regras puras, testáveis). Junta o que o site JÁ lê,
  *            sem consulta nova cara: estado da estação (presença), última leitura (sensores,
  *            cartão SD, botão travado, memória de confirmações), firmware disponível,
@@ -19,11 +19,12 @@ import type { DeviceModel } from '../../devices/model/device.types';
 import type { TelemetryModel } from '../../telemetry/model/telemetry.types';
 import { type ScheduleModel, scheduleDurationSeconds } from '../../schedules/model/schedule.types';
 import type { WeatherForecastData } from '../../weather/model/weather.types';
-import type { ActivityLogModel } from '../../events/model/event.types';
+import { formatLogMessage, type ActivityLogModel } from '../../events/model/event.types';
 import { findConflicts } from '../../schedules/model/scheduleInsights';
 import { isFailedLog, isSecurityLog, isSkippedWateringLog, isUnconfirmedLog } from '../../events/model/logFilters';
 import { isOtaEffectivelyActive, isOtaStale } from '../../firmware-update/model/otaLiveness';
 import { isOtaSupersededByInstalledFw } from '../../devices/model/device.schema';
+import { describePower, describeSupervisor, offlinePowerHint } from '../../telemetry/model/stationPower';
 import { assessRainRisk, formatPressureDelta } from '../../telemetry/model/pressureTrend';
 import { settingsHref } from '../../station-settings/model/settingsTabs';
 
@@ -76,13 +77,16 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
   if (!device) return out;
   const nowMs = input.nowMs ?? Date.now();  // v5.60.0: prazo do OTA
 
+  const powerHint = offlinePowerHint(telemetry);
   if (!device.isOnline) {
     out.push({
       id: 'state:offline',
       severity: 'critical',
       kind: 'state',
       title: 'Estação offline',
-      body: 'A estação parou de dar sinal de vida. Comandos e agendas esperam até ela voltar; a válvula fecha sozinha no prazo.',
+      body:
+        'A estação parou de dar sinal de vida. Comandos e agendas esperam até ela voltar; a válvula fecha sozinha no prazo.' +
+        (powerHint ? ` ${powerHint}` : ''),
       at: null,
       link: { to: '/monitor', label: 'Ver monitor', anchors: ['agora-na-estacao'] },
     });
@@ -96,6 +100,33 @@ function stateNotifications(input: NotificationInput): AppNotification[] {
         kind: 'state',
         title: 'Atenção no hardware da estação',
         body: alert,
+        at: telemetry.timestamp ?? null,
+        link: { to: '/monitor', label: 'Ver saúde da estação', anchors: ['saude-estacao'] },
+      });
+    }
+    // v5.91.0 (WEB-BAT-01): o defeito do sensor da tomada já saiu como aviso de hardware. O id não leva
+    // a tensão, para o aviso dispensado não voltar a cada leitura; passar a "fraca" avisa de novo.
+    const power = describePower(telemetry.power);
+    if (device.isOnline && power?.alert && !telemetry.power?.senseFault) {
+      const onBattery = telemetry.power?.source === 'battery';
+      out.push({
+        id: `state:pwr:${onBattery ? 'battery' : 'reserve'}:${telemetry.power?.batteryLow ? 'low' : 'ok'}`,
+        severity: 'warning',
+        kind: 'state',
+        title: onBattery ? 'Estação na bateria' : 'Bateria de reserva pede atenção',
+        body: power.alert,
+        at: telemetry.timestamp ?? null,
+        link: { to: '/monitor', label: 'Ver saúde da estação', anchors: ['saude-estacao'] },
+      });
+    }
+    const supervisor = describeSupervisor(telemetry.supervisor);
+    if (supervisor?.alert) {
+      out.push({
+        id: `state:wdx:${telemetry.supervisor?.state}:${telemetry.supervisor?.resets}`,
+        severity: 'warning',
+        kind: 'state',
+        title: 'Supervisor externo',
+        body: supervisor.alert,
         at: telemetry.timestamp ?? null,
         link: { to: '/monitor', label: 'Ver saúde da estação', anchors: ['saude-estacao'] },
       });
@@ -277,11 +308,15 @@ function eventNotifications(logs: ActivityLogModel[], nowMs: number): AppNotific
   for (const log of logs) {
     const ts = log.timestamp?.getTime();
     if (typeof ts !== 'number' || nowMs - ts > DAY_MS) continue;
-    const base = { kind: 'event' as const, at: log.timestamp, body: log.message, link: { to: '/logs', label: 'Ver nos logs', anchors: [`evento-${log.id}`, 'registro-eventos'] } };
+    const base = { kind: 'event' as const, at: log.timestamp, body: formatLogMessage(log.message), link: { to: '/logs', label: 'Ver nos logs', anchors: [`evento-${log.id}`, 'registro-eventos'] } };
     if (isSecurityLog(log)) {
       out.push({ ...base, id: `log:${log.id}`, severity: 'critical', title: 'Alerta de segurança' });
     } else if ((log.reason ?? '').toLowerCase() === 'button_stuck') {
       out.push({ ...base, id: `log:${log.id}`, severity: 'warning', title: 'Botão da estação travado' });
+    } else if (['mains_power_lost', 'power_lost'].includes((log.reason ?? '').toLowerCase())) {
+      // v5.91.0 (WEB-PWR-TXT-01): a rega não aconteceu, ou parou no meio, por falta de tomada
+      const stopped = (log.reason ?? '').toLowerCase() === 'power_lost';
+      out.push({ ...base, id: `log:${log.id}`, severity: 'warning', title: stopped ? 'Rega interrompida: faltou a tomada' : 'Rega recusada: estação sem tomada' });
     } else if (isFailedLog(log)) {
       out.push({ ...base, id: `log:${log.id}`, severity: 'warning', title: 'Falha na estação' });
     } else if (isUnconfirmedLog(log)) {

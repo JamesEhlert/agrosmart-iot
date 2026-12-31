@@ -4,10 +4,12 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-07T21:30:00Z (UTC)
- * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: valor ausente fica null; solo fora de 0 a 100 % fica sem valor); v5.62.0
+ * VERSÃO: v5.91.0 (WEB-BAT-01, WEB-WDX-01: tomada, bateria e supervisor); v5.87.0 (WEB-NULL-ZERO-01: valor ausente fica null; solo fora de 0 a 100 % fica sem valor); v5.62.0
  * PROPÓSITO: Desserialização defensiva e geração automática de alertas de integridade
  *            física dos periféricos do ESP32 (SPI MicroSD, I2C RTC, I2C AHT e ADC Solo).
  * CHANGELOG:
+ * - v5.91.0: (WEB-BAT-01, WEB-WDX-01) `parseStationPower` (firmware 5.36.0+) e `parseStationSupervisor`
+ *            (5.35.0+). Firmware sem os campos = null, e a tela fica como era.
  * - v5.87.0: (WEB-NULL-ZERO-01, auditoria do front de 21/12) campo de sensor ausente ou `null` vira `null`
  *            (antes virava 0 e a tela mostrava "0 %" com "Tudo certo"); `soil_moisture` fora de 0..100 %
  *            vira "sem leitura" com aviso (antes era cortado para 0 ou 100); chuva sem `rain_raw` nem
@@ -33,6 +35,7 @@
 
 import { describeSoilFault, parseSoilFaultKind, soilFaultKind } from './soilReading';
 import { CRASH_SLOW_ALERT_LEVEL, describeCrashSlow } from './stationStorage';
+import { describePower, parseSupervisorState } from './stationPower';
 import {
   isAirHumidityPlausible,
   isAirTempPlausible,
@@ -45,9 +48,11 @@ import {
 } from './sensorPlausibility';
 import {
   StationLocalControls,
+  StationPower,
   StationProtections,
   StationRecovery,
   StationStorage,
+  StationSupervisor,
   TelemetryAgg,
   TelemetryAggMeta,
   TelemetryHistoryResponse,
@@ -267,6 +272,10 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
       'As temperaturas do AHT20 e do BMP280 discordam há mais de 30 min: um dos sensores pode estar com defeito ou aquecido.',
     );
   }
+  // v5.91.0 (WEB-BAT-01): só o defeito do sensor é "hardware"; "na bateria" é estado e tem aviso próprio.
+  const power = parseStationPower(sys);
+  const powerFault = power?.senseFault ? (describePower(power)?.alert ?? null) : null;
+  if (powerFault) hardwareAlerts.push(powerFault);
   const storage = parseStationStorage(sys);
   if (storage && storage.lost > 0) {
     hardwareAlerts.push(
@@ -339,7 +348,39 @@ export function parseTelemetryItem(raw: Record<string, unknown>): TelemetryModel
     localControls: parseStationLocalControls(sys),
     storage,
     recovery,
+    power,
+    supervisor: parseStationSupervisor(sys),
   };
+}
+
+/** v5.91.0: tensões que os divisores da estação conseguem medir; fora disso é lixo. */
+const MAINS_V_MAX = 7;
+const BATTERY_V_MAX = 5;
+
+/**
+ * v5.91.0 (WEB-BAT-01): energia (firmware 5.36.0+). `pwr_armed` vai em toda leitura dessa versão; sem
+ * ele não há bloco (firmware antigo, ou convidado antes da GetTelemetry que entrega os campos).
+ */
+export function parseStationPower(sys: Record<string, unknown>): StationPower | null {
+  if (sys.pwr_armed === undefined || sys.pwr_armed === null) return null;
+  const armed = parseBoolWithDefault(sys.pwr_armed, false);
+  const src = typeof sys.pwr_src === 'string' ? sys.pwr_src.trim().toLowerCase() : '';
+  const batteryV = withinRangeOrNull(parseOptionalFloat(sys.battery_v), 0, BATTERY_V_MAX);
+  return {
+    armed,
+    source: armed && (src === 'mains' || src === 'battery') ? src : null,
+    senseFault: armed && parseBoolWithDefault(sys.pwr_sense_fault, false),
+    mainsV: withinRangeOrNull(parseOptionalFloat(sys.mains_v), 0, MAINS_V_MAX),
+    batteryV,
+    batteryPct: batteryV === null ? null : withinRangeOrNull(parseOptionalInt(sys.battery_pct), 0, 100),
+    batteryLow: parseBoolWithDefault(sys.battery_low, false),
+  };
+}
+
+/** v5.91.0 (WEB-WDX-01): supervisor externo (firmware 5.35.0+). "off" = recurso desligado = null. */
+export function parseStationSupervisor(sys: Record<string, unknown>): StationSupervisor | null {
+  const state = parseSupervisorState(sys.wdx);
+  return state ? { state, resets: Math.max(0, parseOptionalInt(sys.wdx_n) ?? 0) } : null;
 }
 
 /** v5.62.0 (WEB-51): texto do modo seguro (firmware 5.29.1+). */

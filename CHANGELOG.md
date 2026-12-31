@@ -281,6 +281,29 @@ The 15-minute summaries now repair themselves. The summary format is unchanged.
   tells the real 40.7-hour outage of December 27: all 4,862 stored readings arrived, none twice, and 2 readings were lost
   before being stored.
 
+## [web 5.91.0] — 2026-12-31
+
+Power and external supervisor on screen, for station firmware 5.36.0. Read-only; with older firmware the only
+difference is a neutral "external supervisor: not detected" line in the health details.
+
+### Added
+- **Station power.** The health card shows whether the station runs on mains or on its backup battery, with the cell
+  voltage; the estimated percentage appears only on battery, because the voltage rises while charging. On battery, the
+  top card, the line under the valve button and the notification bell say that the valve will not open until power
+  returns. The button stays enabled on purpose: the reading may be old, and the station is the one that refuses.
+- **Low battery and offline.** If the last reading was on a weak battery, the "offline" notice explains that the
+  station is probably asleep and wakes up when power returns.
+- **Mains sensor fault** has its own alert instead of the generic one.
+- **External supervisor (ESP32-C3)** line: watching, irregular signal, just restarted the station, or stopped
+  answering, plus how many times it restarted the station. "Absent" is a warning only if it has acted before.
+- Plain-language text for the reasons `mains_power_lost`, `power_lost` and `ota_on_battery`.
+
+### Known limits
+- Guests do not see the new blocks until the telemetry reading function delivers those fields to them.
+
+### Tests
+- 1059 unit tests (87 files) and 33 end-to-end scenarios.
+
 ## [web 5.90.0] — 2026-12-29
 
 Structural batch of the front-end audit. No screen changes its layout.

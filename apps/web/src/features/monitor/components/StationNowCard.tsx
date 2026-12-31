@@ -23,6 +23,7 @@ import { subscribeToDeviceSchedules } from '../../schedules/api/scheduleReposito
 import { formatNextRunDay, formatRelative, nextRunOf } from '../../schedules/model/scheduleInsights';
 import type { TelemetryFreshnessInfo } from '../../../shared/lib/formatters';
 import { assessStationNow, NowLevel } from '../model/stationNow';
+import { offlinePowerHint, valvePowerBlock } from '../../telemetry/model/stationPower';
 import { isOtaEffectivelyActive } from '../../firmware-update/model/otaLiveness';
 import { useValveCommandStatus } from '../../irrigation/model/valveCommandStatus';
 
@@ -130,6 +131,8 @@ export function StationNowCard({
     telemetryCheckFailed,
     telemetryError,
     clockAhead,
+    powerBlock: valvePowerBlock(telemetry?.power),
+    offlineHint: offlinePowerHint(telemetry),
     // web 5.87.0: só cobra o sensor que a estação tem (`settings.capabilities`).
     soilMissing: Boolean(
       telemetry && caps.includes('soil') && !telemetry.soilFault && telemetry.soilMoisture === null,

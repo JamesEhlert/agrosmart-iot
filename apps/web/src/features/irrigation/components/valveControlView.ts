@@ -208,6 +208,11 @@ export interface ValveStatusInput {
   isValveOpen?: boolean;
   valveEndsAtMs?: number | null;
   isLockedBySchedule?: boolean;
+  /**
+   * v5.91.0 (WEB-BAT-01): a última leitura diz que a estação recusa LIGAR por energia. Só avisa: o
+   * botão continua livre, porque a leitura pode ser velha e quem recusa é a estação.
+   */
+  powerBlock?: 'battery' | 'sensor' | null;
   /** Formata o horário local (injetável para teste). */
   formatTime?: (ms: number) => string;
 }
@@ -248,6 +253,15 @@ export function resolveValveStatusLine(i: ValveStatusInput): ValveStatusLine {
     return {
       tone: 'success',
       text: `Regando até ${fmt(i.valveEndsAtMs)}${i.isLockedBySchedule ? ' (agenda)' : ''}.`,
+    };
+  }
+  if (i.powerBlock && !i.isValveOpen && !i.isBusy) {
+    return {
+      tone: 'warning',
+      text:
+        i.powerBlock === 'battery'
+          ? 'Estação na bateria: sem tomada, ela recusa ligar a válvula. As regas voltam quando a energia voltar.'
+          : 'Sensor da tomada com defeito: por segurança, a estação recusa ligar a válvula.',
     };
   }
   if (i.lastConfirmation) {

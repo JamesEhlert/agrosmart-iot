@@ -64,6 +64,7 @@ export const PROTECTIVE_REJECTION_REASONS: ReadonlySet<string> = new Set([
   'device_rate_limited',
   'ack_outbox_busy',
   'valve_guard_pending',
+  'mains_power_lost',  // v5.91.0 (WEB-PWR-TXT-01): sem tomada (firmware 5.36.0+)
 ]);
 
 /** Motivo de proteção (anti-rajada, pausa do relé, caixa de confirmações cheia). */
@@ -108,6 +109,11 @@ export function translateValveRejectionReason(reason?: string | null, retryAfter
     case 'power_unstable':
     case 'brownout_safe_mode':
       return 'A estação está em modo seguro por energia instável. Ligar fica bloqueado até a energia estabilizar; desligar continua liberado.';
+    // v5.91.0 (WEB-PWR-TXT-01): firmware 5.36.0+
+    case 'mains_power_lost':
+      return 'A estação está sem tomada, na bateria: a válvula não abre até a energia voltar. Desligar continua liberado.';
+    case 'power_lost':
+      return 'Faltou a tomada durante a rega: a estação fechou a válvula. A rega não é retomada sozinha.';
     case 'rate_limited':
     case 'device_rate_limited':
       return `Muitos acionamentos seguidos. Para proteger a válvula e o relé, ${waitText(retryAfterSec)} para ligar de novo. Desligar continua liberado.`;

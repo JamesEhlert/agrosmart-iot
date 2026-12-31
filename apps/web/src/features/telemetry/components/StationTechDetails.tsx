@@ -2,17 +2,19 @@
  * =====================================================================================
  * ARQUIVO: src/features/telemetry/components/StationTechDetails.tsx
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01: chuva sem leitura mostra "--"); v5.73.0 (UX-09)
+ * VERSÃO: v5.91.0 (WEB-BAT-01: tensões da tomada e da bateria); v5.87.0 (WEB-NULL-ZERO-01: chuva sem leitura mostra "--"); v5.73.0 (UX-09)
  * PROPÓSITO: Detalhes técnicos da estação DENTRO do card "Saúde da estação" (antes era a janela
  *            "Inspeção de telemetria e FreeRTOS", aberta por um segundo clique). Pedido do titular
  *            (11/12/2026): um card só; expandir já mostra tudo.
- *            Mesmos dados da janela antiga, em lista compacta. A tensão da bateria continua fora da
- *            tela (decisão do titular: o firmware já manda, o site não mostra por enquanto).
+ *            Mesmos dados da janela antiga, em lista compacta. As tensões da tomada e da
+ *            bateria aparecem com o firmware 5.36.0+ (antes ficavam fora da tela), inclusive antes de
+ *            a estação armar: servem para comparar com o multímetro na montagem.
  * =====================================================================================
  */
 
 import { CheckCircle2, AlertOctagon } from 'lucide-react';
 import type { TelemetryModel } from '../model/telemetry.types';
+import { formatVolts } from '../model/stationPower';
 import {
   classifyRssiQuality,
   formatFreeHeap,
@@ -71,6 +73,16 @@ export function StationTechDetails({ telemetry, timezoneOffset }: StationTechDet
           : []),
       ],
     },
+    ...(telemetry.power
+      ? [{
+          title: 'Energia',
+          rows: [
+            { k: 'Tensão da tomada (fonte da estação)', v: formatVolts(telemetry.power.mainsV) ?? '--' },
+            { k: 'Tensão da bateria de reserva', v: formatVolts(telemetry.power.batteryV) ?? 'sem leitura' },
+            { k: 'Vigia da tomada', v: telemetry.power.armed ? 'ativo' : 'ainda não ativado' },
+          ],
+        }]
+      : []),
   ];
 
   const buses = [

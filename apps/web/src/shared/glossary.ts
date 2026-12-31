@@ -40,6 +40,8 @@ export const GLOSSARY = {
   alertaSeguranca: { term: 'Alerta de segurança', text: 'Ação que chegou à estação sem ter sido registrada pelo servidor (possível tentativa de invasão). Fica protegido por 30 dias.' },
   cartaoMemoria: { term: 'Cartão de memória', text: 'Cartão microSD da estação. Guarda a fila de leituras quando a internet cai e um histórico de 180 dias, que se limpa sozinho para nunca encher.' },
   autodiagnostico: { term: 'Autodiagnóstico', text: 'Problemas que a própria estação detectou e corrigiu sozinha, como reiniciar a comunicação com os sensores sem desligar a placa.' },
+  energia: { term: 'Energia da estação', text: 'Mostra se a estação está na tomada ou na bateria de reserva. A bateria mantém só as leituras: sem tomada a válvula não abre.' },
+  supervisor: { term: 'Supervisor externo', text: 'Uma segunda plaquinha (ESP32-C3) que só vigia a estação: se ela travar e não voltar sozinha, o supervisor a reinicia.' },
   displayEstacao: { term: 'Display da estação', text: 'Pequena tela OLED na placa. Pode ficar sempre ligada (bancada) ou apagada, acendendo por 5 minutos quando alguém toca no botão.' },
   botaoFisico: { term: 'Botões da estação', text: 'Dois botões na caixa: um acende ou apaga o display; o outro liga a irrigação (segurar 1 segundo) ou desliga (um toque).' },
   eventoLocal: { term: 'Evento da estação', text: 'Registro criado quando alguém aperta um botão na placa. Fica guardado nela até a nuvem confirmar, mesmo sem internet. No display, vários apertos seguidos viram um registro só.' },

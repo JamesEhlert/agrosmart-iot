@@ -4,10 +4,13 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * AUTOR: James Rafael Ehlert Reinard
  * DATA DE ATUALIZAÇÃO: 2026-12-07T21:30:00Z (UTC)
- * VERSÃO: v5.62.0
+ * VERSÃO: v5.91.0 (WEB-BAT-01, WEB-WDX-01)
  * PROPÓSITO: Card "Saúde da Estação (Diagnóstico)" com Banner de Integridade de Hardware,
  *            métricas do bloco `sys` e abertura do Modal de Inspeção FreeRTOS.
  * CHANGELOG:
+ * - v5.91.0: (WEB-BAT-01) quadro "Energia" (tomada, bateria de reserva) com o firmware 5.36.0+ já
+ *            vigiando a tomada, e bloco com os detalhes; (WEB-WDX-01) bloco "Supervisor externo"
+ *            (ESP32-C3, firmware 5.35.0+). Firmware que não manda os campos: card igual ao de antes.
  * - v5.72.0 (UX-03): card compacto. Fechado mostra só "está tudo bem?" e três sinais (Wi-Fi,
  *            cartão e fila); um clique abre o resto (firmware, tempo ativo, reinícios, proteções,
  *            cartão, autodiagnóstico, display) e a inspeção técnica. Alerta nunca fica escondido:
@@ -39,10 +42,14 @@ import {
   Activity,
   ChevronDown,
   UploadCloud,
+  PlugZap,
+  BatteryMedium,
+  Eye,
 } from 'lucide-react';
 import { StationProtections, TelemetryModel } from '../model/telemetry.types';
 import { describeLocalControlsSummary, readingAgeS } from '../model/localControls';
 import { describeRecovery, describeStorage, HealthTone } from '../model/stationStorage';
+import { describePower, describeSupervisor, PowerTone } from '../model/stationPower';
 import { classifyRssiQuality, formatPendingBytes } from '../../../shared/lib/formatters';
 import { StationTechDetails } from './StationTechDetails';
 import { InfoTip } from '../../../shared/ui/InfoTip';
@@ -104,13 +111,22 @@ export function describeProtections(p: StationProtections): { tone: 'ok' | 'warn
 }
 
 /** v5.62.0: classes por tom (verde / âmbar / vermelho), iguais às das proteções. */
-function toneClass(tone: HealthTone): string {
+function toneClass(tone: HealthTone | PowerTone): string {
+  if (tone === 'neutral') return 'bg-subtle border-line text-ink-soft';
   return tone === 'alert'
     ? 'bg-red-50 border-red-200 text-danger'
     : tone === 'warn'
       ? 'bg-amber-50 border-amber-200 text-warning'
       : 'bg-emerald-50 border-emerald-200 text-brand';
 }
+
+/** v5.91.0: selo do ícone no quadro "Energia". */
+const TILE_TONE_CLASS: Record<PowerTone, string> = {
+  ok: 'bg-emerald-100 text-brand',
+  warn: 'bg-amber-100 text-warning',
+  alert: 'bg-red-100 text-danger',
+  neutral: 'bg-slate-200 text-ink-muted',
+};
 
 export function StationHealthCard({
   telemetry,
@@ -165,6 +181,11 @@ export function StationHealthCard({
   else if (storageInfo && storageInfo.tone !== 'ok') attention.push(storageInfo.headline);
   if (protectionInfo && protectionInfo.tone !== 'ok') attention.push(protectionInfo.items[0]);
   if (recoveryInfo && recoveryInfo.tone !== 'ok') attention.push(recoveryInfo.items[0]);
+  // v5.91.0: o defeito do sensor da tomada já está em `hardwareAlerts`
+  const powerInfo = describePower(telemetry.power);
+  const supervisorInfo = describeSupervisor(telemetry.supervisor);
+  if (powerInfo?.alert && !telemetry.power?.senseFault) attention.push(powerInfo.alert);
+  if (supervisorInfo?.alert) attention.push(supervisorInfo.alert);
   if (rssiInfo.tone === 'error') attention.push(`Wi-Fi ${rssiInfo.label.toLowerCase()}`);
   const allGood = attention.length === 0;
   const queueText = sdPaused
@@ -210,8 +231,16 @@ export function StationHealthCard({
               { icon: <HardDrive className="w-4 h-4" />, k: 'Cartão', v: sdText, sub: telemetry.sdOk ? 'gravando leituras' : sdPaused ? 'modo seguro: direto para a nuvem' : 'sem gravação local', cls: walBadgeClass, tip: 'cartaoMemoria' as const },
               { icon: <UploadCloud className="w-4 h-4" />, k: 'Fila de envio', v: queueText, sub: sdPaused ? 'volta quando o modo seguro acabar' : 'à espera da nuvem', cls: walBadgeClass, tip: 'wal' as const },
               { icon: <Cpu className="w-4 h-4" />, k: 'Firmware', ...firmwareTileText(telemetry.fw, connectionFw, telemetry.part), cls: 'bg-brand/10 text-brand', tip: 'firmware' as const },
+              // v5.91.0 (WEB-BAT-01): só depois que a estação passa a vigiar a tomada
+              ...(powerInfo && telemetry.power?.armed
+                ? [{
+                    icon: telemetry.power.source === 'battery' ? <BatteryMedium className="w-4 h-4" /> : <PlugZap className="w-4 h-4" />,
+                    k: 'Energia', v: powerInfo.title, sub: powerInfo.detail,
+                    cls: TILE_TONE_CLASS[powerInfo.tone], tip: 'energia' as const, wide: true,
+                  }]
+                : []),
             ].map((t) => (
-              <div key={t.k} className="p-2.5 rounded-xl bg-sunken/60 border border-line flex items-center gap-2.5 min-w-0">
+              <div key={t.k} className={`p-2.5 rounded-xl bg-sunken/60 border border-line flex items-center gap-2.5 min-w-0 ${'wide' in t && t.wide ? 'col-span-2' : ''}`}>
                 <div className={`p-1.5 rounded-lg shrink-0 ${t.cls}`} aria-hidden="true">{t.icon}</div>
                 <div className="min-w-0">
                   <span className="text-[11px] font-medium text-ink-muted flex items-center gap-1">
@@ -314,6 +343,25 @@ export function StationHealthCard({
             </div>
           );
         })()}
+
+        {/* v5.91.0: energia (firmware 5.36.0+) e supervisor externo (firmware 5.35.0+) */}
+        {[
+          powerInfo && { id: 'health-power', name: 'Energia', tip: 'energia' as const, icon: <PlugZap className="w-4 h-4 shrink-0" />, info: powerInfo },
+          supervisorInfo && { id: 'health-supervisor', name: 'Supervisor externo', tip: 'supervisor' as const, icon: <Eye className="w-4 h-4 shrink-0" />, info: supervisorInfo },
+        ].map((b) => b && (
+          <div key={b.id} data-testid={b.id} data-tone={b.info.tone} className={`mt-3 p-3 rounded-xl border text-xs ${toneClass(b.info.tone)}`}>
+            <div className="flex items-center gap-2 font-bold mb-1">
+              {b.icon}
+              <span>{b.name}: {b.info.title.toLowerCase()}</span>
+              <InfoTip k={b.tip} align="left" />
+            </div>
+            <ul className="space-y-0.5 text-ink">
+              {b.info.items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
 
         {/* v5.62.0 (WEB-51): autodiagnóstico (firmware 5.29.1+), só quando há o que contar */}
         {(() => {

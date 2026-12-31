@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import {
   ActivityLogModel,
-  formatLogMessageDuration,
+  formatLogMessage,
   translateEventReason,
 } from '../model/event.types';
 import { auditEventResult, auditEventSource, describeLocalBurst } from '../model/auditPresentation';
@@ -94,7 +94,7 @@ export function EventAuditModal({
       <div>
         <div className="p-3.5 rounded-xl bg-sunken/70 border border-line mb-4">
           <p className="text-sm font-bold text-ink">
-            {formatLogMessageDuration(log.message)}
+            {formatLogMessage(log.message)}
           </p>
         </div>
 

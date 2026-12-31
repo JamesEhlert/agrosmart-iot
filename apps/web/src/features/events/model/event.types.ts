@@ -122,6 +122,10 @@ const ALERT_REASONS = new Set([
   'ota_signature_missing',
   // v5.62.0 (WEB-51): modo seguro por reinícios anormais em série (firmware 5.29.1+)
   'station_unstable',
+  // v5.91.0 (WEB-PWR-TXT-01): sem tomada (firmware 5.36.0+)
+  'mains_power_lost',
+  'power_lost',
+  'ota_on_battery',
 ]);
 
 /**
@@ -211,6 +215,25 @@ export function formatLogMessageDuration(message: string): string {
   });
 }
 
+/** v5.91.0 (WEB-PWR-TXT-01): motivos de energia do firmware 5.36.0+. */
+const POWER_REASON_TEXT = {
+  mains_power_lost: 'Estação sem tomada: na bateria a válvula não abre',
+  power_lost: 'Faltou a tomada durante a rega: a válvula foi fechada',
+  ota_on_battery: 'Atualização recusada: estação na bateria, com carga baixa para gravar com segurança',
+} as const;
+
+/**
+ * v5.91.0 (WEB-PWR-TXT-01): mensagem do evento como a tela mostra. O servidor escreve o motivo que não
+ * conhece como código ("Comando interrompido (mains_power_lost)"); aqui os de energia viram texto. Quando
+ * a função de confirmações passar a traduzi-los, isto deixa de achar o código e não muda nada.
+ */
+export function formatLogMessage(message: string): string {
+  return formatLogMessageDuration(message).replace(
+    /\((mains_power_lost|power_lost|ota_on_battery)\)/g,
+    (_match, code: keyof typeof POWER_REASON_TEXT) => `(${POWER_REASON_TEXT[code].charAt(0).toLowerCase()}${POWER_REASON_TEXT[code].slice(1)})`,
+  );
+}
+
 /**
  * Traduz a origem técnica (`source`) do evento para português claro.
  */
@@ -244,6 +267,8 @@ export const PROTECTIVE_EVENT_REASONS: ReadonlySet<string> = new Set([
   'device_rate_limited',
   'ack_outbox_busy',
   'valve_guard_pending',
+  'mains_power_lost',  // v5.91.0: LIGAR recusado sem tomada
+  'ota_on_battery',  // v5.91.0: OTA recusado na bateria
 ]);
 
 /** AGRO_E1: evento de atualização de firmware (OTA), para não aparecer como "manual". */
@@ -267,6 +292,7 @@ export function translateEventResult(log: ActivityLogModel): string {
   if (r === 'power_loss_reset' || r === 'ota_power_loss') {
     return 'Recuperação de Queda de Energia (Crash Recovery)';
   }
+  if (r === 'power_lost') return 'Rega interrompida: faltou a tomada';
   if (r === 'ota_rollback') return 'Revertido Automaticamente (Auto-Rollback)';
   if (r === 'ota_updated') {
     return 'Firmware Atualizado e Validado no Boot';
@@ -313,6 +339,13 @@ export function translateEventReason(reason?: string | null): string {
       return 'Interlock na borda: sensor físico detectou chuva';
     case 'power_loss_reset':
       return 'Crash Recovery: queda de energia durante a rega';
+    // v5.91.0 (WEB-PWR-TXT-01): firmware 5.36.0+
+    case 'mains_power_lost':
+      return POWER_REASON_TEXT.mains_power_lost;
+    case 'power_lost':
+      return POWER_REASON_TEXT.power_lost;
+    case 'ota_on_battery':
+      return POWER_REASON_TEXT.ota_on_battery;
     case 'duplicate_ignored':
       return 'Idempotência: comando repetido ignorado com segurança';
     case 'command_expired':

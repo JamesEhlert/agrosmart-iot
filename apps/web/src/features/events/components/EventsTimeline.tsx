@@ -72,7 +72,7 @@ import {
 } from '../api/eventRepository';
 import {
   ActivityLogModel,
-  formatLogMessageDuration,
+  formatLogMessage,
   PROTECTIVE_EVENT_REASONS,
   eventTimezone,
 } from '../model/event.types';
@@ -801,7 +801,7 @@ export function EventsTimeline({ device, canManage = false }: EventsTimelineProp
                           Alerta de segurança
                         </span>
                       )}
-                      <p className="text-sm font-bold text-ink line-clamp-2">{formatLogMessageDuration(log.message)}</p>
+                      <p className="text-sm font-bold text-ink line-clamp-2">{formatLogMessage(log.message)}</p>
                       <p
                         className="text-xs text-ink-muted mt-0.5"
                         title={`${log.deviceEventAt ? 'Horário da estação' : 'Horário do registro no servidor'}: ${formatWithDeviceTimezone(when, tzInfo.offset)}`}

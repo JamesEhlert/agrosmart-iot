@@ -140,7 +140,7 @@ as a desktop (1440 × 900) and once as a phone (Pixel 7). **No station, cloud ac
   production.
 - Data is fictitious (`apps/web/e2e/fixtures.ts`): example station, example coordinates, example names.
 
-What it proves (32 scenarios; 27 run on both screen sizes and 5 on one only = 59 runs):
+What it proves (33 scenarios; 28 run on both screen sizes and 5 on one only = 61 runs):
 
 | Scenario | What must happen |
 |---|---|
@@ -170,6 +170,7 @@ What it proves (32 scenarios; 27 run on both screen sizes and 5 on one only = 59
 | Login opens on the Guest tab (web 5.89.0) | A first-time visitor lands on the Guest tab, which is the left one; nothing is requested from any other host |
 | Unsaved settings | Switching tabs in Settings with an unsaved change asks first; "keep editing" keeps what was typed, "discard" switches, and nothing is written |
 | Leaving Settings by a menu link (web 5.90.0) | With an unsaved change, a menu link asks first; "keep editing" stays on the page with what was typed, "discard and leave" goes to the other page, and nothing is written |
+| Station on battery (web 5.91.0) | With firmware 5.36.0 fields saying "no mains", the top card, the health card and the line under the valve button say so; pressing start still sends the command and the station's refusal appears in plain language; no sideways scroll and no serious axe violation with the details open |
 | Schedule changed on another device | The edit form is open, another device changes the same schedule, and saving writes nothing and names what changed; saving again overwrites knowingly |
 | 320 px wide: owner screens | No screen of the signed-in area scrolls sideways at 320 px |
 | 320 px wide and axe: public screens | Login and About do not scroll sideways at 320 px and axe finds no serious or critical violation (WCAG 2.1 A and AA) |

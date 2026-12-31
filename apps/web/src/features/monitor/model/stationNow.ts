@@ -2,7 +2,7 @@
  * =====================================================================================
  * ARQUIVO: src/features/monitor/model/stationNow.ts
  * PROJETO: AgroSmart Precision IoT V5 — Web
- * VERSÃO: v5.87.0 (WEB-NULL-ZERO-01 + WEB-NOW-SENSOR-01 + WEB-TS-FUTURE-01 + WEB-ERR-STATUS-01, auditoria do
+ * VERSÃO: v5.91.0 (WEB-BAT-01: na bateria o topo diz que a válvula não abre); v5.87.0 (WEB-NULL-ZERO-01 + WEB-NOW-SENSOR-01 + WEB-TS-FUTURE-01 + WEB-ERR-STATUS-01, auditoria do
  *         front de 21/12: sensor sem leitura, relógio da estação adiantado e falha ao buscar as leituras têm
  *         frase própria; o topo nunca diz "Tudo certo" nesses casos); v5.82.1 (WEB-STALE-FOCUS-01: sem conseguir conferir as leituras, o topo diz isso e não
  *         culpa a estação); v5.81.3 (WEB-NOW-UNCERT-01: com o comando a caminho ou sem confirmação, o topo diz isso
@@ -59,6 +59,10 @@ export interface StationNowInput {
   airSensorFault?: boolean;
   /** web 5.87.0 (WEB-TS-FUTURE-01): a última leitura veio com horário à frente do relógio deste aparelho. */
   clockAhead?: boolean;
+  /** v5.91.0 (WEB-BAT-01): a última leitura diz que a estação recusa LIGAR por energia (`valvePowerBlock`). */
+  powerBlock?: 'battery' | 'sensor' | null;
+  /** v5.91.0: explicação provável para o "offline" quando a última leitura era na bateria. */
+  offlineHint?: string | null;
 }
 
 export interface NowTile {
@@ -157,7 +161,7 @@ export function assessStationNow(i: StationNowInput): StationNowView {
       'Estação offline',
       uncertain || busy
         ? 'Sem conexão com a nuvem, e o último comando não foi confirmado: a válvula pode estar aberta. Confira no local.'
-        : 'Sem conexão com a nuvem: as regas agendadas não chegam até ela.',
+        : `Sem conexão com a nuvem: as regas agendadas não chegam até ela.${i.offlineHint ? ` ${i.offlineHint}` : ''}`,
     );
   }
   if (uncertain) {
@@ -202,6 +206,13 @@ export function assessStationNow(i: StationNowInput): StationNowView {
   }
   if (i.otaInProgress) {
     return out('attention', 'Atualização em andamento', 'A estação está instalando um firmware novo; as regas voltam ao terminar.');
+  }
+  // v5.91.0 (WEB-BAT-01): vem antes dos sensores porque barra toda rega, manual e agendada.
+  if (i.hasTelemetry && i.powerBlock === 'battery') {
+    return out('attention', 'Estação na bateria', 'Sem tomada, a válvula não abre: as regas ficam paradas até a energia voltar. As leituras continuam.');
+  }
+  if (i.hasTelemetry && i.powerBlock === 'sensor') {
+    return out('attention', 'Sensor da tomada com defeito', 'Por segurança, a estação recusa ligar a válvula. Veja os detalhes em Saúde da estação.');
   }
   if (i.hasTelemetry && i.soilFault) {
     return out('attention', 'Sensor de solo com falha', 'Por segurança, as regas agendadas são puladas até o sensor voltar.');

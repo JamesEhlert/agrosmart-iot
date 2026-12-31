@@ -5,7 +5,7 @@
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5 — Web)
  * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca / UX
  * DATA DE ATUALIZAÇÃO: 2026-12-11T03:10:00Z (UTC)
- * VERSÃO: v5.87.0 (WEB-TOGGLE-FLIP-01 — "Parar" que vira "Iniciar" não aceita toque por 2 s); v5.70.0 (WEB-VALVE-01 — confirmação ao regar com solo úmido ou chuva)
+ * VERSÃO: v5.91.0 (WEB-BAT-01 — a linha de status avisa quando a estação está na bateria); v5.87.0 (WEB-TOGGLE-FLIP-01 — "Parar" que vira "Iniciar" não aceita toque por 2 s); v5.70.0 (WEB-VALVE-01 — confirmação ao regar com solo úmido ou chuva)
  * PROPÓSITO: Card de controle manual e parada da válvula solenoide.
  * CHANGELOG:
  * - v5.73.0 (UX-06): duração em SEGUNDOS com o seletor da escala (10–60 s de 1 em 1, depois de 30
@@ -73,6 +73,7 @@ import { logWebDiagnostic } from '../../../shared/lib/diagnostics';
 import { formatClockWithDeviceTimezone } from '../../../shared/lib/formatters';
 import { isOtaEffectivelyActive } from '../../firmware-update/model/otaLiveness';
 import type { TelemetryModel } from '../../telemetry/model/telemetry.types';
+import { valvePowerBlock } from '../../telemetry/model/stationPower';
 import { manualStartAdvice } from '../model/manualStartAdvice';
 
 interface ValveControlCardProps {
@@ -248,6 +249,7 @@ export function ValveControlCard({
     isValveOpen,
     valveEndsAtMs: device.state.valveEndsAt ? device.state.valveEndsAt.getTime() : null,
     isLockedBySchedule,
+    powerBlock: valvePowerBlock(telemetry?.power),
     // web 5.88.0 (WEB-TZ-MIX-01): horário no fuso da estação, como o resto da tela
     formatTime: (ms) => formatClockWithDeviceTimezone(ms, device.settings.timezoneOffset),
   });

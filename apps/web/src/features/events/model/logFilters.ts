@@ -89,6 +89,7 @@ const PROTECTION_REASONS: ReadonlySet<string> = new Set([
   'valve_task_stall',
   'command_expired',
   'ota_valve_busy',
+  'power_lost',  // v5.91.0 (WEB-PWR-TXT-01)
 ]);
 
 /** Comando feito por convidado (o servidor carimba `demo-` no command_id). */

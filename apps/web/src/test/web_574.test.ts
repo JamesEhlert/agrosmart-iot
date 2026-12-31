@@ -97,10 +97,10 @@ describe('WEB-574 UX-09: saúde da estação num card só', () => {
     expect(existsSync(resolve(__dirname, '../features/telemetry/components/FreeRtosInspectModal.tsx'))).toBe(false);
   });
 
-  it('WEB-574-19 detalhes técnicos sem jargão e sem a tensão da bateria', () => {
+  // web 5.91.0 (WEB-BAT-01): a tensão da bateria passou a aparecer (fw 5.36.0+), ver estacao_energia_e_supervisor.test.ts
+  it('WEB-574-19 detalhes técnicos sem jargão', () => {
     const full = src('features/telemetry/components/StationTechDetails.tsx');
     const t = full.slice(full.indexOf('*/') + 2); // só o código (o cabeçalho conta a história)
-    expect(t).not.toMatch(/battery(Voltage|Pct)/);
     expect(t).not.toMatch(/FreeRTOS|mTLS|Write-Ahead/);
   });
 });
