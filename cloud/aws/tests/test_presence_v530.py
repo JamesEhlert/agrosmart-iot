@@ -484,8 +484,8 @@ class VariaveisDeAmbiente(unittest.TestCase):
     def test_versao_no_log_e_no_cabecalho(self):
         with open(H.spec.origin, encoding="utf-8") as fh:
             src = fh.read()
-        self.assertIn('"fw_backend": "v5.30.0"', src)
-        self.assertIn("VERSAO: v5.30.0", src)
+        self.assertIn('"fw_backend": "v5.31.0"', src)  # sobe a cada release
+        self.assertIn("VERSAO: v5.31.0", src)
         self.assertNotRegex(src, r"=\s*int\(os\.getenv\(")
 
 
@@ -631,7 +631,7 @@ class OrdemEGravacao(Base):
 class Aquecimento(Base):
     def test_aquecimento_responde_sem_ler_nem_gravar(self):
         r = PR.lambda_handler({"agrosmart_warmup": True}, H._Ctx())
-        self.assertEqual((r["warmup"], r["firestore"], r["version"]), ("ok", "ok", "5.30.0"))
+        self.assertEqual((r["warmup"], r["firestore"], r["version"]), ("ok", "ok", "5.31.0"))
         self.assertEqual((self.db.leituras, self.db.gravacoes, self.logs), ([], [], []))
 
     def test_aquecimento_nunca_falha_mesmo_sem_firestore(self):

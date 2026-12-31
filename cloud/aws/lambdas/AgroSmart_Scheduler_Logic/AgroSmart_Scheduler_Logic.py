@@ -4,11 +4,33 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logi
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1B — Limites das Agendas Demo)
 DATA DE CRIACAO: 2026-02-18 07:00
-ULTIMA ATUALIZACAO: 2026-12-24T05:10:00Z (UTC)
-VERSAO: v5.35.0 — Leitura com horário do futuro não suspende as agendas, clima em formato estranho
-        não cancela a rega, erro na agenda fica no histórico, reserva solta quando a publicação
-        é recusada, reenvio só dentro da validade, variáveis de ambiente lidas com segurança
+ULTIMA ATUALIZACAO: 2026-12-26T12:00:00Z (UTC)
+VERSAO: v5.36.0 — O histórico diz qual agenda ocupava a válvula quando duas se cruzam, registra a
+        agenda que não rodou porque o agendador ficou sem executar, e a trava do OTA vale 15 min
+        com o download em andamento
 =====================================================================================
+CHANGELOG v5.36.0 (2026-12-25; fila da auditoria das Lambdas de 23/12):
+- SCH-OVERLAP-RUN-01: agenda pulada porque OUTRA AGENDA ocupava a válvula ganha
+  `skip_code="schedule_overlap"` (antes o genérico `valve_busy`), os campos `blocking_schedule_id`,
+  `blocking_schedule_label` e `blocking_command_id` e a mensagem "a válvula estava em uso pela agenda
+  "<nome>"". O nome vem do comando que tem a reserva (`commands/{current_command_id}.schedule`); se a
+  leitura falhar, o registro sai sem o nome (WARN `overlap_holder_read_failed`). Válvula ocupada por
+  comando manual, botão ou emergência continua como antes (`valve_busy`, mesmo texto).
+- SCH-ITEM-NOHIST-01 (parte b): varredura de ocorrência perdida. A cada 5 minutos, depois das agendas
+  do minuto, procura ocorrências de 3 a 60 minutos atrás sem comando e sem registro no histórico e
+  grava `skipped` com `skip_code="missed_tick"` ("Não executada: o agendador ficou sem rodar no
+  horário desta agenda"), mais WARN `schedule_occurrence_missed`. NÃO rega atrasado. Fica de fora a
+  agenda criada ou alterada depois do próprio horário (`update_time` do documento), de estação sem
+  dono ou de outro fuso. Mesmo `command_id` da ocorrência: repetir não duplica. No máximo 20 registros
+  por varredura. Contagem sem gravar por invocação manual com IAM: `{"agrosmart_missed_dryrun": true}`.
+- OTA-LOCK-TTL-01 (parte do agendador; revisão de 26/12): com o download do OTA confirmado pela estação
+  (`ota_status.status == "started"`), a trava vale até `started_epoch + OTA_DOWNLOAD_LOCK_SECONDS`
+  (900 s), como na SendCommand 5.47.0. Antes soltava em 300 s: a rega agendada entre 5 e 15 min do
+  download era enviada, a estação recusava e a agenda ficava com o motivo errado. Agora é pulada com
+  "OTA em andamento" (`skip_code="ota_in_progress"`). Variável nova `OTA_DOWNLOAD_LOCK_SECONDS`
+  (300 a 1800; sem ela vale 900).
+- Nada muda em: o que rega e quando fora de um OTA, a reserva da válvula, fuso, convidado, previsão, as
+  outras varreduras e os nomes dos eventos de log que já existiam.
 CHANGELOG v5.35.0 (2026-12-24; auditoria das Lambdas de 23/12, docs/auditorias/2026-12-23-auditoria-lambdas.md):
 - SCH-FUTURE-TS-01: a "última leitura" é buscada com `timestamp <= agora + MAX_FUTURE_CLOCK_SKEW_SEC`.
   Antes vinha a de MAIOR horário; uma única leitura com o relógio adiantado escondia as boas e toda
@@ -276,6 +298,8 @@ RAIN_PROB_THRESHOLD_PCT = _env_int("RAIN_PROB_THRESHOLD_PCT", 70, min_val=0, max
 COMMAND_TTL_SECONDS = _env_int("COMMAND_TTL_SECONDS", 120, min_val=30, max_val=600)
 STALE_LOCK_GRACE_SEC = _env_int("STALE_LOCK_GRACE_SEC", 15, min_val=0, max_val=300)
 OTA_LOCK_TTL_SECONDS = _env_int("OTA_LOCK_TTL_SECONDS", 300, min_val=60, max_val=3600)
+# v5.36.0 (OTA-LOCK-TTL-01): mesma variável, padrão e faixa da SendCommand 5.47.0 (teste de contrato)
+OTA_DOWNLOAD_LOCK_SECONDS = _env_int("OTA_DOWNLOAD_LOCK_SECONDS", 900, min_val=300, max_val=1800)
 SAFE_REMAINING_TIME_MS = _env_int("SAFE_REMAINING_TIME_MS", 2500, min_val=0, max_val=60000)
 
 # v5.27.0 (E4): comandos manuais sem confirmação
@@ -362,7 +386,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SchedulerLogic",
-        "fw_backend": "v5.35.0",
+        "fw_backend": "v5.36.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -1137,7 +1161,13 @@ def _is_valve_lock_still_active(
 
 
 def _is_ota_lock_still_active(ota_status: Dict[str, Any], now_epoch: int) -> bool:
-    """Verifica se há uma atualização OTA em andamento (`in_progress` ou `awaiting_reboot`)."""
+    """Verifica se há uma atualização OTA em andamento (`in_progress` ou `awaiting_reboot`).
+
+    v5.36.0 (OTA-LOCK-TTL-01): com o download confirmado pela estação (`status == "started"`), a trava
+    vale até `started_epoch + OTA_DOWNLOAD_LOCK_SECONDS` (900 s), igual à SendCommand desde a 5.47.0.
+    Antes o agendador soltava em 300 s e mandava a rega agendada no meio do download (a estação
+    recusava, e a agenda se perdia com o motivo errado). Pedido de OTA sem resposta continua em 300 s.
+    """
     if not isinstance(ota_status, dict) or not (
         ota_status.get("in_progress") is True or ota_status.get("awaiting_reboot") is True
     ):
@@ -1154,6 +1184,9 @@ def _is_ota_lock_still_active(ota_status: Dict[str, Any], now_epoch: int) -> boo
         if expires_epoch > 0
         else (started_epoch + OTA_LOCK_TTL_SECONDS)
     )
+    status = str(ota_status.get("status") or "").strip().lower()
+    if status == "started" and started_epoch > 0:
+        effective_deadline = max(effective_deadline, started_epoch + OTA_DOWNLOAD_LOCK_SECONDS)
     return now_epoch <= effective_deadline
 
 
@@ -1207,6 +1240,56 @@ def _water_avoided(device_data: Dict[str, Any], duration_s: Any) -> Optional[Dic
     if isinstance(duration_s, bool) or not isinstance(duration_s, int) or not (0 < duration_s <= MAX_VALVE_DURATION_S):
         return None
     return {"liters": round(float(flow) * duration_s / 60.0, 1), "calibration_id": cal_id}
+
+
+# v5.36.0 (SCH-OVERLAP-RUN-01): quando quem ocupa a válvula é OUTRA AGENDA, o histórico diz qual.
+OVERLAP_SKIP_CODE = "schedule_overlap"
+
+
+def _valve_holder_schedule(device_ref: Any, state: Any, transaction: Any = None) -> Optional[Dict[str, Any]]:
+    """Quem ocupa a válvula, quando é uma agenda: `blocking_command_id`, `blocking_schedule_id` e
+    `blocking_schedule_label` (lidos do comando que tem a reserva). None quando a ocupação não é de
+    agenda. A leitura serve só ao texto do histórico: se falhar, o registro sai sem o nome e a
+    decisão (pular) não muda. Dentro de transação, é chamada ANTES de qualquer escrita."""
+    if not isinstance(state, dict) or str(state.get("valve_origin") or "") != "schedule":
+        return None
+    holder_id = str(state.get("current_command_id") or "").strip()
+    info: Dict[str, Any] = {
+        "blocking_command_id": holder_id[:64] or None,
+        "blocking_schedule_id": None,
+        "blocking_schedule_label": None,
+    }
+    if not holder_id:
+        return info
+    try:
+        holder_ref = device_ref.collection("commands").document(holder_id)
+        snap = holder_ref.get(transaction=transaction) if transaction is not None else holder_ref.get()
+        holder = (snap.to_dict() or {}) if snap.exists else {}
+        sched_info = holder.get("schedule")
+        if isinstance(sched_info, dict):
+            sid = sched_info.get("id")
+            if isinstance(sid, str) and sid.strip():
+                info["blocking_schedule_id"] = sid.strip()[:128]
+            info["blocking_schedule_label"] = _normalize_schedule_label(sched_info.get("label"))
+    except Exception as exc:
+        _log("WARN", "overlap_holder_read_failed", error_code=_safe_error_code(exc))
+    return info
+
+
+def _valve_busy_message_and_extra(
+    locked_origin: str, holder: Optional[Dict[str, Any]], fallback_message: str,
+) -> Tuple[str, Dict[str, Any]]:
+    """Texto e campos do pulo por válvula ocupada. Sem agenda na reserva, nada muda (texto antigo e
+    `skip_code` inferido = `valve_busy`). Com agenda: `skip_code="schedule_overlap"` e o nome dela."""
+    extra: Dict[str, Any] = {"locked_origin": locked_origin}
+    if holder is None:
+        return fallback_message, extra
+    extra["skip_code"] = OVERLAP_SKIP_CODE
+    extra.update({k: v for k, v in holder.items() if v is not None})
+    label = holder.get("blocking_schedule_label")
+    if label:
+        return f'Ignorado: a válvula estava em uso pela agenda "{label}".', extra
+    return "Ignorado: a válvula estava em uso por outra agenda.", extra
 
 
 def _schedule_skip_record(
@@ -1412,11 +1495,15 @@ def _atomic_reserve_and_create_scheduled_command(
             locked_origin = str(state.get("valve_origin") or "manual")
             if cmd_snap.exists:
                 return ("locked", locked_origin, effective_duration_s, effective_issued_at, effective_expires_at)
-            transaction.set(history_ref, _schedule_skip_record(
-                device_id, "skipped", "schedule",
+            # v5.36.0 (SCH-OVERLAP-RUN-01): leitura do comando que ocupa, antes da única escrita deste ramo
+            busy_msg, busy_extra = _valve_busy_message_and_extra(
+                locked_origin, _valve_holder_schedule(device_ref, state, transaction),
                 f"Ignorado (transação): Recurso ocupado por ({locked_origin}).",
-                command_id, schedule_ref.id, fresh_label, history,
-                {"locked_origin": locked_origin, "schedule_id": schedule_ref.id},
+            )
+            busy_extra["schedule_id"] = schedule_ref.id
+            transaction.set(history_ref, _schedule_skip_record(
+                device_id, "skipped", "schedule", busy_msg,
+                command_id, schedule_ref.id, fresh_label, history, busy_extra,
                 final_valve_conflict=True,
             ))
             return ("blocked_valve", locked_origin, effective_duration_s, effective_issued_at, effective_expires_at)
@@ -1724,8 +1811,12 @@ def save_history_log(
             ):
                 return False
             locked_origin = str(dev_state.get("valve_origin") or "manual")
-            actual_extra["locked_origin"] = locked_origin
-            actual_message = f"Ignorado: Válvula já se encontra aberta noutra operação ({locked_origin})."
+            # v5.36.0 (SCH-OVERLAP-RUN-01): se a reserva é de outra agenda, o registro diz qual
+            actual_message, busy_extra = _valve_busy_message_and_extra(
+                locked_origin, _valve_holder_schedule(device_ref, dev_state, transaction),
+                f"Ignorado: Válvula já se encontra aberta noutra operação ({locked_origin}).",
+            )
+            actual_extra.update(busy_extra)
 
         record = _schedule_skip_record(
             device_id, log_type, source, actual_message, command_id, schedule_id,
@@ -2119,6 +2210,124 @@ def _expire_unacked_manual_commands(
     return marked, failures
 
 
+# =====================================================================================
+# v5.36.0 (SCH-ITEM-NOHIST-01, parte b): ocorrência que o agendador não chegou a processar.
+# O ciclo normal só olha o minuto atual e o anterior: se ele ficar 2 minutos ou mais sem rodar
+# (função fora do ar, EventBridge sem disparar, Firestore indisponível), a ocorrência sumia sem
+# registro. A varredura NÃO rega atrasado: só grava "não executada" no histórico.
+# =====================================================================================
+MISSED_SKIP_CODE = "missed_tick"
+MISSED_SWEEP_EVERY_MIN = 5       # a cada quantos minutos a varredura roda
+MISSED_SWEEP_MIN_AGE_MIN = 3     # T+0 e T+1 são do ciclo normal; T+2 é folga para um ciclo lento
+MISSED_SWEEP_WINDOW_MIN = 60     # até onde olha para trás (parada mais longa que isso não é coberta)
+MISSED_SWEEP_QUERY_LIMIT = 200   # agendas lidas por consulta
+MISSED_SWEEP_MAX_RECORDS = 20    # registros gravados por varredura
+_FIRESTORE_IN_MAX = 30           # limite do operador `in` do Firestore
+
+
+def _missed_sweep_groups(now_local: datetime.datetime) -> List[Tuple[datetime.date, int, List[str]]]:
+    """Minutos locais da janela da varredura, por dia local: (data, dia 1=Seg..7=Dom, ["HH:MM", ...]).
+    Perto da meia-noite a janela pega dois dias (a ocorrência das 23:59 é de ontem)."""
+    base = now_local.replace(second=0, microsecond=0)
+    por_dia: Dict[datetime.date, List[str]] = {}
+    for age in range(MISSED_SWEEP_MIN_AGE_MIN, MISSED_SWEEP_WINDOW_MIN + 1):
+        dt = base - datetime.timedelta(minutes=age)
+        por_dia.setdefault(dt.date(), []).append(dt.strftime("%H:%M"))
+    return [(dia, dia.weekday() + 1, horas) for dia, horas in por_dia.items()]
+
+
+def _sweep_missed_occurrences(
+    db: Any, slots: List[Dict[str, Any]], default_offset: int, context: Any = None, dry_run: bool = False,
+) -> Tuple[int, int, List[str]]:
+    """Procura ocorrências de agenda entre `MISSED_SWEEP_MIN_AGE_MIN` e `MISSED_SWEEP_WINDOW_MIN`
+    minutos atrás que não deixaram NENHUM rastro (nem comando, nem registro no histórico) e grava
+    `skipped` com `skip_code="missed_tick"`. Devolve (achadas, gravadas, command_ids).
+
+    Não é contada como perdida a agenda: criada ou alterada depois do próprio horário (não dá para
+    saber como ela estava), de estação em outro fuso, sem dono ou sem documento. O registro usa o
+    mesmo `command_id` determinístico da ocorrência: repetir a varredura não duplica nada.
+    """
+    found = 0
+    recorded = 0
+    command_ids: List[str] = []
+    devices: Dict[str, Optional[Dict[str, Any]]] = {}
+    utc = datetime.timezone.utc
+    for sl in slots:
+        base = sl["now_local"].replace(second=0, microsecond=0)
+        for dia, day_flutter, horas in _missed_sweep_groups(base):
+            for i in range(0, len(horas), _FIRESTORE_IN_MAX):
+                chunk = horas[i:i + _FIRESTORE_IN_MAX]
+                docs = list(
+                    db.collection_group("schedules")
+                    .where("enabled", "==", True)
+                    .where("days", "array_contains", day_flutter)
+                    .where("time", "in", chunk)
+                    .limit(MISSED_SWEEP_QUERY_LIMIT)
+                    .stream()
+                )
+                for doc in docs:
+                    if not _has_enough_lambda_time(context):
+                        return found, recorded, command_ids
+                    schedule = doc.to_dict() or {}
+                    device_ref = doc.reference.parent.parent
+                    hhmm = str(schedule.get("time") or "").strip()
+                    if device_ref is None or hhmm not in chunk:
+                        continue
+                    occ_local = datetime.datetime(
+                        dia.year, dia.month, dia.day, int(hhmm[:2]), int(hhmm[3:5]), tzinfo=base.tzinfo,
+                    )
+                    # agenda criada ou alterada depois do horário: não dá para afirmar que era dela
+                    upd = getattr(doc, "update_time", None)
+                    if isinstance(upd, datetime.datetime):
+                        if upd.tzinfo is None:
+                            upd = upd.replace(tzinfo=utc)
+                        if upd >= occ_local:
+                            continue
+                    schedule_id = doc.reference.id
+                    command_id = build_command_id(schedule_id, occ_local, hhmm)
+                    if device_ref.collection("history").document(f"cmd-{command_id}").get().exists:
+                        continue
+                    if device_ref.collection("commands").document(command_id).get().exists:
+                        continue
+                    device_id = device_ref.id
+                    if device_id not in devices:
+                        dev_snap = device_ref.get()
+                        devices[device_id] = (dev_snap.to_dict() or {}) if dev_snap.exists else None
+                    device_data = devices[device_id]
+                    if device_data is None or not _owner_of(device_data):
+                        continue
+                    if _device_tz_offset(device_data, default_offset) != sl["tz_offset"]:
+                        continue
+                    found += 1
+                    command_ids.append(command_id)
+                    if dry_run or recorded >= MISSED_SWEEP_MAX_RECORDS:
+                        continue
+                    age_min = int((base - occ_local).total_seconds() // 60)
+                    _current_device_id.set(device_id)
+                    _current_schedule_id.set(schedule_id)
+                    _current_tz_offset.set(sl["tz_offset"])
+                    try:
+                        wrote = save_history_log(
+                            db, device_id, "skipped", "schedule",
+                            f"Não executada: o agendador ficou sem rodar no horário desta agenda ({hhmm}).",
+                            schedule_id=schedule_id,
+                            schedule_label=_normalize_schedule_label(schedule.get("label")),
+                            command_id=command_id,
+                            extra={"schedule_id": schedule_id, "scheduled_time": hhmm,
+                                   "scheduled_date": dia.isoformat(), "detected_after_min": age_min},
+                            skip_code=MISSED_SKIP_CODE,
+                        )
+                    except Exception as exc:  # um registro que falha não trava os outros
+                        wrote = False
+                        _log("WARN", "missed_occurrence_record_failed", command_id=command_id,
+                             error_code=_safe_error_code(exc))
+                    if wrote:
+                        recorded += 1
+                        _log("WARN", "schedule_occurrence_missed", command_id=command_id,
+                             scheduled_time=hhmm, detected_after_min=age_min)
+    return found, recorded, command_ids
+
+
 def publish_iot_command(device_id: str, payload: dict) -> str:
     """Publica o comando agendado no tópico MQTT com QoS 1 e retentativa anti-throttling."""
     topic = build_device_command_topic(device_id)
@@ -2202,6 +2411,19 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         return {"backfill": modo, "unacked_candidates" if seco else "marked": found, "failures": falhas,
                 "command_ids": list(_LAST_DRYRUN_IDS) if seco else None,
                 "lookback_days": UNACKED_BACKFILL_LOOKBACK_SEC // 86400}
+
+    # v5.36.0 (SCH-ITEM-NOHIST-01, parte b): contagem sem gravar das ocorrências que a varredura
+    # registraria agora. Só por invocação manual com IAM (o EventBridge nunca manda esta chave).
+    if isinstance(event, dict) and event.get("agrosmart_missed_dryrun") is True:
+        dry_db = get_firestore_client()
+        dry_default = _default_tz_offset_hours(now_utc)
+        dry_offsets, _, _ = _discover_tz_offsets(dry_db, dry_default)
+        found, _, ids = _sweep_missed_occurrences(
+            dry_db, [_local_slot(now_utc, off) for off in dry_offsets], dry_default, context, dry_run=True,
+        )
+        _log("INFO", "missed_occurrence_dryrun", candidates=found)
+        return {"dry_run": True, "missed_candidates": found, "command_ids": ids[:50],
+                "min_age_min": MISSED_SWEEP_MIN_AGE_MIN, "window_min": MISSED_SWEEP_WINDOW_MIN}
 
     default_offset = _default_tz_offset_hours(now_utc)
 
@@ -2821,6 +3043,16 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                         _log("WARN", "schedule_item_error_history_failed",
                              error_code=_safe_error_code(hist_err))
 
+        # v5.36.0 (SCH-ITEM-NOHIST-01, parte b): depois das agendas do minuto, para nunca atrasar uma
+        # rega. Falha aqui é só aviso: não muda o resultado do ciclo.
+        if now_ref.minute % MISSED_SWEEP_EVERY_MIN == 0 and _has_enough_lambda_time(context):
+            try:
+                missed_found, missed_recorded, _ = _sweep_missed_occurrences(db, slots, default_offset, context)
+                if missed_found:
+                    _log("WARN", "missed_occurrence_sweep", found=missed_found, recorded=missed_recorded)
+            except Exception as exc:
+                _log("WARN", "missed_occurrence_sweep_failed", error_code=_safe_error_code(exc))
+
         _current_device_id.set(None)
         _current_schedule_id.set(None)
         _current_tz_offset.set(None)
@@ -2872,6 +3104,6 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:  # noqa: F811
             estado = "ok" if get_firestore_client() is not None else "sem_cliente"
         except Exception as e:  # nunca falha o aquecimento
             estado = "erro:" + type(e).__name__
-        return {"warmup": "ok", "firestore": estado, "version": "5.35.0",
+        return {"warmup": "ok", "firestore": estado, "version": "5.36.0",
                 "ms": int((time.perf_counter() - t0) * 1000)}
     return _agrosmart_handler_original(event, context)

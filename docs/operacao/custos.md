@@ -57,6 +57,8 @@ tem isso. A comparação é com o total: a fatura não foi conferida serviço po
 | Site aberto | 1 h por dia por estação | O Monitor consulta a leitura mais nova a cada 30 s |
 | Comandos | 6 por dia por estação | Agendas e botão |
 | Duração das funções | 0,1 a 0,5 s | **Estimada, não medida.** Só pesa acima da parte gratuita |
+| Preço do Firestore | o da primeira região da página do Google | O banco fica na multirregião `nam5`, que pode custar mais; **não conferido**. Só pesa acima da parte gratuita, na coluna de 100 estações |
+| Cópias do Firestore | fora das tabelas | A volta por ponto no tempo e o backup diário não têm parte gratuita, mas o banco é pequeno: o backup custa US$ 0,03 por GiB por mês |
 | IoT Core | sem parte gratuita | A do IoT só vale no primeiro ano da conta |
 
 Preços: lista pública da AWS para a região `us-east-2` e página do Firestore, lidas em 28/12/2026. Ficam fora o domínio, a

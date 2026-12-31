@@ -22,7 +22,67 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
+## [presence 5.31.0] — 2026-12-31
+
+### Fixed
+- **The end of a firmware update no longer depends on the order in which two messages arrive.** When the station
+  finishes writing a new firmware it sends an acknowledgement ("written, rebooting") and, once running the new
+  firmware, its presence. If the acknowledgement only left after the reboot, the first presence of the new
+  firmware was ignored, the late acknowledgement moved the state to "rebooting", and the state stayed there until
+  it expired; the web app then reported the version as "installed by other means". The presence function now
+  accepts positive evidence: a station that is online **on the requested version** while the request is still open
+  closes the update ("observing" while the station is still watching the new firmware, "verified" once it
+  approves it), whatever the order. This evidence can only confirm. It never declares a rollback and never
+  reopens a finished update.
+- **A presence message without the `ota_pending_verify` flag now counts as "observing"**, not "verified". Only an
+  explicit `false` confirms the update.
+- **A late "offline" from the previous boot no longer marks the station offline after its memory is erased.**
+  Erasing the station memory (bench only) restarts the boot counter, so a late last-will message from the
+  previous boot, with a higher counter, passed the ordering rule. The previous boot is now retired for 6 hours
+  and its events are dropped. The retired identifiers are not copied to the guest view.
+
+### Added
+- `OTA_RESULT_WINDOW_SEC` (default 7200) and `RETIRED_BOOT_TTL_SEC` (default 21600). An invalid value falls back
+  to the default with a `config_env_invalid` warning that carries only the variable name.
+- 49 tests (`cloud/aws/tests/test_presence_v531.py`), including the real message order that exposed the problem.
+
+## [sched 5.36.0] — 2026-12-31
+
+### Fixed
+- **A schedule skipped because another schedule held the valve now says which one.** The history entry used to
+  read "resource busy (schedule)". It now names the schedule that held the valve and carries
+  `skip_code = "schedule_overlap"` plus `blocking_schedule_id`, `blocking_schedule_label` and
+  `blocking_command_id`. The name is read from the command that owns the reservation, inside the same
+  transaction; if that read fails the entry is still written, without the name. A valve held by a manual command,
+  the physical button or the emergency rule keeps the previous text and code (`valve_busy`).
+- **An occurrence the scheduler never processed is no longer lost in silence.** The normal cycle only looks at the
+  current minute and the previous one, so if the function stopped running for two minutes or more the irrigation
+  of that time simply did not happen and left no trace. Every 5 minutes a sweep now looks for occurrences from 3
+  to 60 minutes ago that left neither a command nor a history entry and records "not executed"
+  (`skip_code = "missed_tick"`). It never irrigates late. Schedules created or changed at or after their own
+  time, and stations without an owner or in another time zone, are left out so nothing is flagged by mistake.
+
+- **The scheduler now holds the valve for 15 minutes during a confirmed OTA download, like the command function.**
+  The command function has done so since cmd 5.47.0, but the scheduler's copy of the rule still released the lock
+  after 5 minutes. A schedule falling between minute 5 and 15 of a download was sent, refused by the station and
+  recorded with the wrong reason. It is now skipped with `skip_code = "ota_in_progress"`. A contract test compares
+  the decision of both functions (`OTA_DOWNLOAD_LOCK_SECONDS`, default 900, range 300 to 1800).
+
+### Added
+- Read-only count of what the sweep would record, by manual invocation (`{"agrosmart_missed_dryrun": true}`).
+- 60 tests (`cloud/aws/tests/caracterizacao/test_scheduler_v5_36_0.py`).
+- 180 characterization tests of the scheduler cycle (`cloud/aws/tests/caracterizacao/test_scheduler_rede_v5_36_0.py`),
+  with no change to the function code: confirmation deadline, unconfirmed manual commands, MQTT publish and its
+  single retry, guest schedules, every reservation outcome, and a schedule or station that changes between the
+  decision and the reservation. File coverage (lines and branches) goes from 82 % to 95 %. They are the safety net for the planned
+  refactoring of `lambda_handler`.
+
 ## [repo 1.16.35] — Unreleased
+
+### Changed
+- **Firestore backups are now documented as they are.** Point-in-time recovery and delete protection were confirmed on, and a
+  daily backup kept for 7 days was turned on (2026-12-29); its first copy was ready by 2026-12-31. The restore runbook, the privacy record (a deleted document can
+  live in a copy for up to 7 days) and the cost page say so.
 
 ### Fixed
 - **Supervisor build check in CI.** The first run of the ESP32-C3 build job rejected the field image because it could not
@@ -47,6 +107,12 @@ history contains release snapshots rather than every working commit.
 
 ### Added
 - 24 tests (`cloud/aws/tests/test_ack_sessao_v539.py`).
+- 106 characterization tests of the acknowledgement transaction (`cloud/aws/tests/test_ack_transacao_v539.py`
+  and `cloud/aws/tests/test_ack_textos_v539.py`).
+  They change no behaviour: they pin what this version does in the paths that had no test (alert for a command the
+  server never registered, releasing a pending valve reservation, the valve lock, schedule confirmation,
+  configuration reported by the station, entry checks, history texts), as a safety net for a later refactor. Line
+  coverage of the function went from 68 % to 92 %.
 
 ## [auth 5.34.0] — 2026-12-29
 
@@ -107,6 +173,13 @@ Hardening of the command function, from the full audit of the Lambda functions (
 - 35 new tests ([`test_sendcommand_v5_48_0.py`](cloud/aws/tests/caracterizacao/test_sendcommand_v5_48_0.py)); 23 of
   them fail against the previous version. The API contract ([`openapi.yaml`](docs/contratos/openapi.yaml)) documents
   the 503 response and the contract checker enforces it.
+- 247 characterization tests
+  ([`test_sendcommand_rede_v5_48_0.py`](cloud/aws/tests/caracterizacao/test_sendcommand_rede_v5_48_0.py)) with no
+  change to the function code. They cover what had no test at all: a guest command with a valid session (expired
+  pass, replaced session, duration, cooldown and quota limits), a signed-in user who is not the station owner, a
+  `command_id` reused by another author, generating and revoking the guest pass, every `config` field, the MQTT
+  publish retry and the firmware update refusals. Coverage of the main file (lines and branches) goes from 69 % to
+  90 %; 56 deliberate changes to the code were all caught. No defect was found.
 
 ## [tel 5.33.0] — 2026-12-29
 
@@ -122,6 +195,12 @@ Hardening of the command function, from the full audit of the Lambda functions (
 ### Tests
 - 22 new tests ([`test_get_telemetry_v533.py`](cloud/aws/tests/test_get_telemetry_v533.py)); 17 fail against the
   previous version.
+- 51 characterization tests ([`test_get_telemetry_rede_v533.py`](cloud/aws/tests/test_get_telemetry_rede_v533.py))
+  with no change to the function code. They cover the signed pagination cursor (`next_token`): the second page with
+  a valid cursor, and every refusal (altered signature or content, expired, issued in the future, from another
+  station, another time window or another person), plus the signing key, the Firebase credential loading at start-up
+  and the request validation. Coverage of the file (lines and branches) goes from 79 % to 95 %; 32 deliberate
+  changes to the code were all caught. No defect was found.
 
 ## [presence 5.30.0] — 2026-12-29
 

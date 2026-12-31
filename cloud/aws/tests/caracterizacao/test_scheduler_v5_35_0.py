@@ -389,6 +389,6 @@ def test_fuso_de_referencia_invalido_nao_derruba_o_ciclo(monkeypatch: pytest.Mon
 # ================================ versão ================================
 def test_versao_no_aquecimento_e_no_log(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sched, "get_firestore_client", lambda: object())
-    assert sched.lambda_handler({"agrosmart_warmup": True}, None)["version"] == "5.35.0"
+    assert sched.lambda_handler({"agrosmart_warmup": True}, None)["version"] == "5.36.0"  # sobe a cada release do agendador
     amb, _ = _ciclo(monkeypatch)
-    assert {linha.get("fw_backend") for linha in amb.logs} == {"v5.35.0"}
+    assert {linha.get("fw_backend") for linha in amb.logs} == {"v5.36.0"}

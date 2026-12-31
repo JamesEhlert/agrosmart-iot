@@ -66,6 +66,11 @@ etc.) é coletado.
 | O9 | Registro das ações na conta AWS | Usuário administrador, IP de quem administra | Auditoria da conta | Legítimo interesse (IX) | CloudTrail + bucket próprio | 365 dias (regra de expiração do bucket) | Só o autor |
 | O10 | Alertas por e-mail | E-mail do autor | Avisar sobre erros, custo e abuso | Execução do serviço (V) | Assinatura de tópicos SNS (AWS) | Enquanto a assinatura existir | AWS (entrega) |
 
+**Cópias de segurança do Firestore (O2, O4 e O6).** Apagar um documento tira o dado do sistema na hora, mas não das cópias.
+A volta por ponto no tempo guarda versões por 7 dias, e desde 2026-12-29 há também um backup diário guardado por 7 dias. Um
+dado apagado ainda pode existir numa cópia por até uma semana, e depois some sozinho. As cópias ficam no mesmo provedor e só o
+autor as acessa. Se uma cópia for restaurada, as exclusões pedidas nesse intervalo têm de ser refeitas.
+
 ## 4. O que o sistema não coleta
 
 Por decisão de projeto (**minimização**, art. 6º, III):
@@ -109,7 +114,7 @@ Resumo do art. 46 aplicado ao projeto. O detalhe está no [modelo de ameaças](m
 |---|---|---|
 | Confirmação e acesso | O próprio dono vê tudo pelo site | Não há dado que identifique o convidado; o histórico mostra as ações da sessão |
 | Correção | Configurações e agendas editáveis pelo site | — |
-| Eliminação | Excluir registros comuns do histórico pelo site (os alertas de segurança ficam 30 dias, RN-061); estação e conta: pelo console, com backup antes | Sem dado identificável a eliminar; IP em log expira em 30 dias e o *hash* em ~2 min |
+| Eliminação | Excluir registros comuns do histórico pelo site (os alertas de segurança ficam 30 dias, RN-061); estação e conta: pelo console, com backup antes. A cópia de segurança some em até 7 dias | Sem dado identificável a eliminar; IP em log expira em 30 dias e o *hash* em ~2 min |
 | Revogação do consentimento / oposição | — | O passe expira sozinho; o dono pode revogar a sessão na hora |
 
 Pedidos: pelo canal do [SECURITY.md](../../SECURITY.md). Prazo de resposta adotado: 15 dias (art. 19, II).

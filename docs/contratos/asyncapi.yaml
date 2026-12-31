@@ -252,5 +252,7 @@ components:
         boot_count: { type: integer }
         session_seq: { type: integer, description: Conta as sessões MQTT do boot; a nuvem descarta presença antiga fora de ordem. }
         reset_reason: { type: string }
-        ota_pending_verify: { type: boolean }
+        ota_pending_verify:
+          type: boolean
+          description: "true enquanto a estação ainda observa o firmware novo; false depois que ela o aprova. Desde a presence 5.31.0, campo ausente conta como ainda em observação."
         epoch: { type: integer }

@@ -131,10 +131,10 @@ class PresenceRetryTests(unittest.TestCase):
 
     def test_versao_no_log(self):
         # v5.29.1 (FW-09): textos com acento no historico do OTA. A versao do log acompanha a funcao
-        # (5.30.0 desde 25/12/2026; os testes da 5.30.0 estao em test_presence_v530.py).
+        # (5.31.0 desde 28/12/2026; os testes proprios estao em test_presence_v530.py e test_presence_v531.py).
         with open(spec.origin, encoding="utf-8") as fh:
             src = fh.read()
-        self.assertIn('"fw_backend": "v5.30.0"', src)
+        self.assertIn('"fw_backend": "v5.31.0"', src)
         self.assertIn("Self-Test aprovado após observação de estabilidade", src)
         self.assertIn("iniciou; observação de estabilidade em andamento", src)
         self.assertNotIn("observacao de estabilidade", src.split('"""', 2)[2])  # fora do cabecalho

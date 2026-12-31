@@ -281,6 +281,8 @@ class _Ambiente:
         monkeypatch.setattr(sched, "get_firestore_client", lambda: db)
         monkeypatch.setattr(sched, "_expire_scheduled_confirmations", lambda d, e: 0)
         monkeypatch.setattr(sched, "_expire_unacked_manual_commands", lambda d, e, dry_run=False: (0, 0))
+        # v5.36.0: a varredura de ocorrência perdida tem testes próprios (test_scheduler_v5_36_0.py)
+        monkeypatch.setattr(sched, "_sweep_missed_occurrences", lambda *a, **k: (0, 0, []))
         monkeypatch.setattr(
             sched,
             "get_latest_telemetry_snapshot",

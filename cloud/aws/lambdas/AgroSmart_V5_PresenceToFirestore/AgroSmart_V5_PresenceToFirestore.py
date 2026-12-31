@@ -4,12 +4,36 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_PresenceToFirestore/AgroSmart_V5_Pres
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 & 3 — F1.2, F3.1, F3.3)
 DATA DE CRIACAO: 2026-02-18 06:30
-ULTIMA ATT: 2026-12-25T04:02:00Z (UTC)
-VERSAO: v5.30.0 (auditoria das Lambdas de 23/12: estacao nao cadastrada, birth perdido, entrada e variaveis)
+ULTIMA ATT: 2026-12-28T04:10:00Z (UTC)
+VERSAO: v5.31.0 (fim do OTA que ficava preso em "reiniciando"; offline atrasado depois de apagar a memoria)
 =====================================================================================
 PROPÓSITO ARQUITETURAL:
 Função AWS Lambda acionada pela IoT Rule `AgroSmart_V5_PresenceToFirestore` sempre que
 uma estação ESP32 publica no tópico MQTT `agrosmart/v5/+/presence`.
+
+CHANGELOG v5.31.0 (2026-12-28) - OTA-STATUS-01 e PRES-NVS-01:
+- OTA-STATUS-01: o resultado do OTA nao depende mais da ORDEM em que o ACK `done` e a presenca chegam.
+  Caso real (OTA de 11/12): a estacao nao conseguiu mandar o `done` antes de reiniciar; o `birth` do
+  firmware novo chegou com `ota_status.status="received"` e foi ignorado; o `done` chegou depois e
+  virou `rebooting`; o `heartbeat` da aprovacao so aceitava `verifying`. O estado ficava em
+  "reiniciando" ate vencer e o site dizia "instalada por outro meio". Agora vale a PROVA POSITIVA:
+  presenca `online` (birth ou heartbeat) com `fw` igual a `target_version` enquanto o pedido esta
+  aberto (`rebooting`/`awaiting_reboot`, ou `pending`/`received`/`started` com `in_progress` e ate
+  `OTA_RESULT_WINDOW_SEC` = 2 h do pedido) grava `verifying` (em observacao) ou `verified_online`
+  (aprovado). Log INFO `ota_result_recovered_from_presence`. Essa prova so CONFIRMA: nunca gera
+  `rolled_back` (o rollback continua so pelo `birth` de outro boot, nas condicoes de antes). Pedido
+  de reinstalar a mesma versao (`previous_version == target_version`) fica de fora.
+- OTA-STATUS-01 (nota L12 da auditoria de 13/12): presenca com a versao alvo e SEM o campo
+  `ota_pending_verify` passa a valer como "em observacao" (`verifying`), nao como "aprovado". So o
+  `ota_pending_verify=false` explicito confirma. O firmware manda o campo desde a 5.25.1.
+- PRES-NVS-01: depois de aceitar um boot com contador MENOR (memoria da estacao apagada na bancada,
+  log `boot_count_reset_accepted`), o boot anterior fica "aposentado" por `RETIRED_BOOT_TTL_SEC`
+  (6 h): `connection.retired_boot_id`, `retired_boot_count`, `retired_boot_epoch`. Evento atrasado
+  dele (ex.: o `offline` do boot velho, que tem contador MAIOR que o novo) e descartado com o aviso
+  `stale_presence_ignored` (motivo `retired_boot...`), em vez de marcar a estacao offline ate o
+  proximo heartbeat. Os tres campos nao vao para a visao do convidado.
+- `OTA_RESULT_WINDOW_SEC` e `RETIRED_BOOT_TTL_SEC` seguem a regra da 5.30.0 (valor invalido = padrao
+  + aviso `config_env_invalid`). Nada muda no OTA que chega na ordem normal nem na presenca comum.
 
 CHANGELOG v5.30.0 (2026-12-25) - auditoria das Lambdas de 23/12:
 - DEV-GHOST-01 (metade da Presence): presenca de uma estacao AINDA NAO CADASTRADA (documento
@@ -180,7 +204,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "PresenceToFirestore",
-        "fw_backend": "v5.30.0",
+        "fw_backend": "v5.31.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -212,6 +236,10 @@ def _env_int_range(name: str, default: int, min_value: int, max_value: int) -> i
 OTA_LOCK_TTL_SECONDS = _env_int_range("OTA_LOCK_TTL_SECONDS", 300, 60, 3600)
 COMMAND_TTL_SECONDS = _env_int_range("COMMAND_TTL_SECONDS", 120, 30, 600)
 MAX_CLOCK_SKEW_SEC = _env_int_range("MAX_CLOCK_SKEW_SEC", 120, 0, 3600)
+# v5.31.0 (OTA-STATUS-01): por quanto tempo depois do pedido a estacao na versao alvo ainda prova o OTA
+OTA_RESULT_WINDOW_SEC = _env_int_range("OTA_RESULT_WINDOW_SEC", 7200, 900, 86400)
+# v5.31.0 (PRES-NVS-01): por quanto tempo o boot anterior a um reset da NVS fica "aposentado"
+RETIRED_BOOT_TTL_SEC = _env_int_range("RETIRED_BOOT_TTL_SEC", 21600, 600, 86400)
 
 
 def _device_int(value: Any) -> Optional[int]:
@@ -378,6 +406,60 @@ def _sanitize_connection_for_demo_view(conn: Dict[str, Any], now_server: Any) ->
     return safe
 
 
+def _retired_boot_reason(
+    prev_conn: Dict[str, Any], incoming_conn: Dict[str, Any], now_epoch: int
+) -> str:
+    """
+    v5.31.0 (PRES-NVS-01): o evento recebido e do boot "aposentado" por um reset da NVS?
+
+    Depois que a memoria da estacao e apagada (bancada), o contador de boots recomeca em 1 e o boot
+    anterior (contador alto) passa na regra "contador maior = mais novo". Por `RETIRED_BOOT_TTL_SEC`
+    o `boot_id` dele fica guardado em `connection.retired_boot_id`: qualquer evento dele e velho.
+    Sem `boot_id` no evento (firmware muito antigo), vale o contador exatamente igual ao aposentado.
+    Devolve o motivo (texto) ou "" se o evento nao e do boot aposentado.
+    """
+    retired_epoch = _stored_int(prev_conn.get("retired_boot_epoch"))
+    if retired_epoch <= 0 or now_epoch - retired_epoch > RETIRED_BOOT_TTL_SEC:
+        return ""
+    retired_id = str(prev_conn.get("retired_boot_id") or "").strip()
+    retired_cnt = _stored_int(prev_conn.get("retired_boot_count"))
+    inc_boot_id = str(incoming_conn.get("boot_id") or "").strip()
+    inc_boot_cnt = _stored_int(incoming_conn.get("boot_count"))
+    if inc_boot_id:
+        return "retired_boot_id" if retired_id and inc_boot_id == retired_id else ""
+    if retired_cnt > 0 and inc_boot_cnt == retired_cnt:
+        return f"retired_boot_count_without_id({inc_boot_cnt})"
+    return ""
+
+
+def _ota_result_proven_by_fw(ota_status: Any, reported_fw: str, now_epoch: int) -> bool:
+    """
+    v5.31.0 (OTA-STATUS-01): a estacao esta `online` na versao alvo de um OTA ainda aberto?
+
+    E prova positiva de que o firmware novo subiu, qualquer que seja a ordem em que o ACK `done` e a
+    presenca chegaram. Vale com o pedido em `rebooting`/`awaiting_reboot` (a estacao avisou que gravou)
+    ou em `pending`/`received`/`started` com `in_progress` e ate `OTA_RESULT_WINDOW_SEC` do pedido
+    (o `done` se perdeu ou ainda nao chegou). Nunca vale para estado final, para `verifying` (ja em
+    observacao) nem para pedido de reinstalar a mesma versao. So serve para CONFIRMAR, nunca para
+    declarar rollback.
+    """
+    if not isinstance(ota_status, dict) or not reported_fw:
+        return False
+    target_ver = str(ota_status.get("target_version") or "").strip().lstrip("vV")
+    prev_ver = str(ota_status.get("previous_version") or "").strip().lstrip("vV")
+    if not target_ver or reported_fw != target_ver or prev_ver == target_ver:
+        return False
+    status_cur = str(ota_status.get("status") or "").lower()
+    if status_cur in ("verified_online", "rolled_back", "failed", "verifying"):
+        return False
+    if ota_status.get("awaiting_reboot") is True or status_cur == "rebooting":
+        return True
+    if ota_status.get("in_progress") is True and status_cur in ("pending", "received", "started"):
+        started_ep = _stored_int(ota_status.get("started_epoch"))
+        return started_ep > 0 and now_epoch - started_ep <= OTA_RESULT_WINDOW_SEC
+    return False
+
+
 def _is_incoming_presence_stale(
     prev_online: bool,
     prev_conn: Dict[str, Any],
@@ -409,6 +491,13 @@ def _is_incoming_presence_stale(
 
     prev_sess_seq = _stored_int(prev_conn.get("session_seq"))
     inc_sess_seq = _stored_int(incoming_conn.get("session_seq"))
+
+    # v5.31.0 (PRES-NVS-01): evento do boot aposentado por um reset da NVS e sempre velho
+    retired_reason = _retired_boot_reason(
+        prev_conn, incoming_conn, now_epoch if now_epoch is not None else int(time.time())
+    )
+    if retired_reason:
+        return True, retired_reason
 
     if inc_boot_cnt > 0 and prev_boot_cnt > 0 and inc_boot_cnt < prev_boot_cnt:
         now_ep = now_epoch if now_epoch is not None else int(time.time())
@@ -569,6 +658,13 @@ def _apply_presence_and_ota_audit_transactional(
         if is_same_online_session_heartbeat and prev_conn.get("lastConnectAt") is not None:
             conn_to_write["lastConnectAt"] = prev_conn["lastConnectAt"]
 
+        # v5.31.0 (PRES-NVS-01): contador MENOR que passou pela regra de ordem = reset da NVS aceito.
+        # O boot anterior fica aposentado: o `offline` atrasado dele nao derruba o boot novo.
+        if prev_boot_id and new_boot_id != prev_boot_id and 0 < new_boot_cnt < prev_boot_cnt:
+            conn_to_write["retired_boot_id"] = prev_boot_id
+            conn_to_write["retired_boot_count"] = prev_boot_cnt
+            conn_to_write["retired_boot_epoch"] = now_epoch
+
         update_doc: Dict[str, Any] = {
             "connection": conn_to_write,
             "connection_state": state,
@@ -651,10 +747,57 @@ def _apply_presence_and_ota_audit_transactional(
         ota_result_status: Optional[str] = None
         reported_fw = str(connection.get("fw") or "").strip().lstrip("vV")
 
+        def _mark_ota_observing(history_ref: Any, cmd_id: str, prev_ver: str) -> None:
+            """Firmware novo no ar, particao ainda em observacao: `ota_status.status = "verifying"`."""
+            transaction.set(
+                history_ref,
+                {
+                    "type": "ota_verification",
+                    "source": "system",
+                    "device_id": device_id,
+                    "command_id": cmd_id,
+                    "status": "started",
+                    "result": "pending",
+                    "reason": "ota_observing",
+                    "message": f"Firmware v{reported_fw} iniciou; observação de estabilidade em andamento",
+                    "timestamp": now_server,
+                    "updated_at": now_server,
+                    "details": {
+                        "fw": reported_fw,
+                        "part": connection.get("part"),
+                        "previous_fw": prev_ver,
+                        "boot_id": connection.get("boot_id"),
+                        "boot_count": connection.get("boot_count"),
+                        "reset_reason": connection.get("reset_reason"),
+                    },
+                },
+                merge=True,
+            )
+            update_doc["ota_status"] = {
+                "in_progress": False,
+                "awaiting_reboot": False,
+                "status": "verifying",
+                "reason": "ota_observing",
+                "verifying_fw": reported_fw,
+                "verifying_boot_id": connection.get("boot_id"),
+                "verifying_since": now_server,
+                "updated_at": now_server,
+            }
+            demo_view_updates["ota_status"] = {
+                "in_progress": False,
+                "awaiting_reboot": False,
+                "status": "verifying",
+                "reason": "ota_observing",
+                "verifying_fw": reported_fw,
+                "updated_at": now_server,
+            }
+
         # Avalia pós-OTA estritamente em eventos 'birth' (nunca em 'heartbeat' pré-reboot).
         # v5.30.0 (PRES-BIRTH-LOST-01): o primeiro heartbeat de um boot novo tambem conta (birth perdido).
         if acts_as_birth and reported_fw and snap.exists:
-            ota_status = (dev_data or {}).get("ota_status") or {}
+            ota_status = (dev_data or {}).get("ota_status")
+            if not isinstance(ota_status, dict):  # v5.31.0: campo estranho no documento nao derruba
+                ota_status = {}
             awaiting = bool(ota_status.get("awaiting_reboot") is True)
             in_prog = bool(ota_status.get("in_progress") is True)
             status_cur = str(ota_status.get("status") or "").lower()
@@ -666,7 +809,7 @@ def _apply_presence_and_ota_audit_transactional(
             started_ep = _stored_int(ota_status.get("started_epoch"))
             deadline_ep = expires_ep if expires_ep > 0 else (started_ep + OTA_LOCK_TTL_SECONDS)
 
-            should_evaluate_ota = bool(
+            evaluated_by_state = bool(
                 target_ver
                 and (
                     awaiting
@@ -675,53 +818,27 @@ def _apply_presence_and_ota_audit_transactional(
                     or (status_cur == "started" and in_prog and now_epoch <= deadline_ep)
                 )
             )
+            # v5.31.0 (OTA-STATUS-01): estacao ja na versao alvo de um pedido aberto e prova positiva,
+            # mesmo que o ACK `done` nao tenha chegado (estado ainda `received`/`pending`).
+            proven_by_fw = _ota_result_proven_by_fw(ota_status, reported_fw, now_epoch)
+            should_evaluate_ota = bool(evaluated_by_state or proven_by_fw)
+            if proven_by_fw and not evaluated_by_state:
+                _log(
+                    "INFO",
+                    "ota_result_recovered_from_presence",
+                    command_id=cmd_id,
+                    presence_kind=kind,
+                    ota_status_cur=status_cur,
+                    reported_fw=reported_fw,
+                )
 
             if should_evaluate_ota:
                 history_ref = doc_ref.collection("history").document(f"ota-boot-{cmd_id}")
-                if reported_fw == target_ver and connection.get("ota_pending_verify") is True:
-                    # v5.28.0: firmware novo subiu, mas a particao ainda esta em observacao (reversivel)
-                    transaction.set(
-                        history_ref,
-                        {
-                            "type": "ota_verification",
-                            "source": "system",
-                            "device_id": device_id,
-                            "command_id": cmd_id,
-                            "status": "started",
-                            "result": "pending",
-                            "reason": "ota_observing",
-                            "message": f"Firmware v{reported_fw} iniciou; observação de estabilidade em andamento",
-                            "timestamp": now_server,
-                            "updated_at": now_server,
-                            "details": {
-                                "fw": reported_fw,
-                                "part": connection.get("part"),
-                                "previous_fw": prev_ver,
-                                "boot_id": connection.get("boot_id"),
-                                "boot_count": connection.get("boot_count"),
-                                "reset_reason": connection.get("reset_reason"),
-                            },
-                        },
-                        merge=True,
-                    )
-                    update_doc["ota_status"] = {
-                        "in_progress": False,
-                        "awaiting_reboot": False,
-                        "status": "verifying",
-                        "reason": "ota_observing",
-                        "verifying_fw": reported_fw,
-                        "verifying_boot_id": connection.get("boot_id"),
-                        "verifying_since": now_server,
-                        "updated_at": now_server,
-                    }
-                    demo_view_updates["ota_status"] = {
-                        "in_progress": False,
-                        "awaiting_reboot": False,
-                        "status": "verifying",
-                        "reason": "ota_observing",
-                        "verifying_fw": reported_fw,
-                        "updated_at": now_server,
-                    }
+                if reported_fw == target_ver and connection.get("ota_pending_verify") is not False:
+                    # v5.28.0: firmware novo subiu, mas a particao ainda esta em observacao (reversivel).
+                    # v5.31.0 (OTA-STATUS-01, nota L12): sem o campo tambem e "em observacao"; so o
+                    # `ota_pending_verify=false` explicito confirma.
+                    _mark_ota_observing(history_ref, cmd_id, prev_ver)
                     ota_result_status = "verifying"
                 elif reported_fw == target_ver:
                     msg = f"Boot confirmado no novo firmware v{reported_fw} (Self-Test aprovado)"
@@ -836,25 +953,46 @@ def _apply_presence_and_ota_audit_transactional(
 
         # v5.28.0: promocao "verifying" -> "verified_online" quando o MESMO boot avisa que a
         # particao foi aprovada (presenca nao-birth com ota_pending_verify=false).
-        elif (
-            state == "online"
-            and not acts_as_birth
-            and reported_fw
-            and snap.exists
-            and connection.get("ota_pending_verify") is False
-        ):
-            ota_status = (dev_data or {}).get("ota_status") or {}
+        # v5.31.0 (OTA-STATUS-01): a presenca nao-birth na versao alvo de um pedido ainda aberto
+        # (o `done` chegou depois do `birth`, ou se perdeu) tambem fecha o OTA: "em observacao"
+        # enquanto a estacao nao aprova, "confirmado" quando ela manda ota_pending_verify=false.
+        elif state == "online" and not acts_as_birth and reported_fw and snap.exists:
+            ota_status = (dev_data or {}).get("ota_status")
+            if not isinstance(ota_status, dict):  # v5.31.0: campo estranho no documento nao derruba
+                ota_status = {}
             status_cur = str(ota_status.get("status") or "").lower()
             target_ver = str(ota_status.get("target_version") or "").strip().lstrip("vV")
             prev_ver = str(ota_status.get("previous_version") or "").strip().lstrip("vV")
             verifying_boot = str(ota_status.get("verifying_boot_id") or "").strip()
             cmd_id = str(ota_status.get("last_command_id") or "ota-boot")
-            if (
-                target_ver
+            pending_flag = connection.get("ota_pending_verify")
+            proven_by_fw = _ota_result_proven_by_fw(ota_status, reported_fw, now_epoch)
+            if proven_by_fw:
+                _log(
+                    "INFO",
+                    "ota_result_recovered_from_presence",
+                    command_id=cmd_id,
+                    presence_kind=kind,
+                    ota_status_cur=status_cur,
+                    reported_fw=reported_fw,
+                )
+            if proven_by_fw and pending_flag is not False:
+                _mark_ota_observing(
+                    doc_ref.collection("history").document(f"ota-boot-{cmd_id}"), cmd_id, prev_ver
+                )
+                ota_result_status = "verifying"
+            elif (
+                pending_flag is False
+                and target_ver
                 and reported_fw == target_ver
                 and status_cur not in ("verified_online", "rolled_back", "failed")
-                and (status_cur == "verifying" or bool(verifying_boot))
-                and (not verifying_boot or verifying_boot == new_boot_id)
+                and (
+                    proven_by_fw
+                    or (
+                        (status_cur == "verifying" or bool(verifying_boot))
+                        and (not verifying_boot or verifying_boot == new_boot_id)
+                    )
+                )
             ):
                 history_ref = doc_ref.collection("history").document(f"ota-boot-{cmd_id}")
                 msg = (
@@ -961,7 +1099,7 @@ def _handle_warmup() -> Dict[str, Any]:
     return {
         "warmup": "ok",
         "firestore": fs_state,
-        "version": "5.30.0",
+        "version": "5.31.0",
         "ms": int((time.perf_counter() - t0) * 1000),
     }
 

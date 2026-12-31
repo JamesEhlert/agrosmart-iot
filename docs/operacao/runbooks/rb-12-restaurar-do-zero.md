@@ -21,7 +21,7 @@ ensaiado por inteiro.** Tempo de volta (RTO) e perda máxima de dados (RPO) são
 | Leituras (`AgroTelemetryData_V5`) | Recuperação por ponto no tempo (PITR), de 1 a 35 dias conforme a configuração | O que a estação mandou depois do ponto escolhido |
 | Resumos de 15 min | **Refeitos** a partir das leituras ([RB-16](rb-16-resumos-da-telemetria.md)) | Nada |
 | Limites de pedidos | Tabela vazia serve | Nada: os contadores duram minutos |
-| Firestore (estação, agendas, comandos, histórico) | Backup agendado ou PITR do Google, **se estiverem ligados** | Sem backup, tudo: por isso o passo 0 |
+| Firestore (estação, agendas, comandos, histórico) | Volta por ponto no tempo (PITR), a qualquer minuto dos últimos 7 dias; ou backup diário, guardado 7 dias | Com a PITR, até 1 minuto; com o backup diário, até 24 h |
 | Infraestrutura (regras do IoT, API, alarmes, papéis) | Scripts do repositório privado | Tempo |
 | Certificado da estação e chave do firmware | Cópia offline do titular ([RB-07](rb-07-troca-de-certificado.md), [RB-10](rb-10-chave-do-ota.md)) | Sem a cópia, a volta passa pelo cabo USB |
 | Estação | Continua regando e guardando leituras no cartão | Nada enquanto o cartão tiver espaço |
@@ -44,8 +44,9 @@ gcloud firestore backups schedules list --database='(default)'
 gcloud firestore backups list --format='table(name,database,state)'
 ```
 
-Se o Firestore não tiver nem PITR nem backup agendado, **esta é a primeira coisa a corrigir**, e não há runbook que
-substitua.
+O esperado no Firestore: PITR e proteção contra apagar o banco ligadas, um agendamento diário e cópias com estado `READY`. A PITR
+e a proteção foram conferidas em 2026-12-29, dia em que o backup diário foi ligado; a primeira cópia ficou pronta em 2026-12-30.
+Se um dia não houver nem PITR nem backup, **esta é a primeira coisa a corrigir**, e não há runbook que substitua.
 
 ## Duas regras que valem para toda restauração
 
@@ -87,6 +88,10 @@ A tabela restaurada **não** traz estas configurações, que precisam ser refeit
 Depois, refaça os resumos ([RB-16](rb-16-resumos-da-telemetria.md)).
 
 ### 3. Firestore
+
+Erro de menos de 7 dias (documento apagado ou gravado errado): comece pela [volta por ponto no
+tempo](https://firebase.google.com/docs/firestore/use-pitr), que perde menos. O backup diário abaixo serve quando ela não
+alcança.
 
 1. Restaure para um banco **novo** ([documentação do Google](https://docs.cloud.google.com/firestore/docs/backups)):
 

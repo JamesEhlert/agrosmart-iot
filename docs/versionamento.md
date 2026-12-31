@@ -6,14 +6,14 @@ parte tem a sua própria versão**, e uma mudança só aumenta a versão da part
 
 ## Componentes e onde a versão está escrita
 
-| Componente | Versão no ar (2026-12-29) | Tag | Onde a versão está no código |
+| Componente | Versão no ar (2026-12-31) | Tag | Onde a versão está no código |
 |---|---|---|---|
 | Firmware da estação | 5.35.3 (por OTA em 25/12, publicada em 29/12; a estação ainda está na bancada) | `fw-vX.Y.Z` | `FW_VERSION` em [`platformio.ini`](../firmware/station/platformio.ini) (valor de reserva em [`app_config.h`](../firmware/station/include/config/app_config.h)) |
 | Site (painel web) | 5.90.0 | `web-vX.Y.Z` | `version` em [`apps/web/package.json`](../apps/web/package.json); o build injeta como `__APP_VERSION__` |
 | Comandos (Lambda SendCommand) | 5.48.0 | `cmd-vX.Y.Z` | cabeçalho `VERSAO:` e campo `fw_backend` da resposta, em [`AgroSmart_V5_SendCommand.py`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) (módulos em [`sendcommand/`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/sendcommand/README.md)) |
 | Confirmações (Lambda AckToFirestore) | 5.39.0 | `ack-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_V5_AckToFirestore.py`](../cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFirestore.py) |
-| Agendador (Lambda Scheduler_Logic) | 5.35.0 | `sched-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_Scheduler_Logic.py`](../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
-| Presença (Lambda PresenceToFirestore) | 5.30.0 | `presence-vX.Y.Z` (desde 5.30.0) | cabeçalho `VERSAO:` |
+| Agendador (Lambda Scheduler_Logic) | 5.36.0 | `sched-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_Scheduler_Logic.py`](../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
+| Presença (Lambda PresenceToFirestore) | 5.31.0 | `presence-vX.Y.Z` (desde 5.30.0) | cabeçalho `VERSAO:` |
 | Autorizador (Lambda Node.js) | 5.34.0 | `auth-vX.Y.Z` (desde 5.34.0) | cabeçalho `VERSAO:`, constante `VERSION` e `version` do `package.json`, em [`AgroSmart_Firebase_Authorizer`](../cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/) (um teste confere que os três dizem o mesmo) |
 | Leituras (Lambda GetTelemetry) | 5.33.0 | `tel-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` e campo `fw_backend` dos logs, em [`AgroSmart_V5_GetTelemetry.py`](../cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetry.py) |
 | Resumos da telemetria (Lambda TelemetryRollup) | 5.2.0 | `rollup-vX.Y.Z` (desde 5.0.0) | cabeçalho `VERSAO:` e constante `VERSAO`, em [`AgroSmart_V5_TelemetryRollup.py`](../cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/AgroSmart_V5_TelemetryRollup.py) |
