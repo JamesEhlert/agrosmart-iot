@@ -81,7 +81,7 @@ class _ClientError(Exception):
 
 
 class _Cond:
-    """Imitação mínima de boto3.dynamodb.conditions.Key (eq, between e &)."""
+    """Imitação mínima de boto3.dynamodb.conditions.Key (eq, between, lte e &)."""
 
     def __init__(self, *a, **k):
         self.desc = a
@@ -91,6 +91,9 @@ class _Cond:
 
     def between(self, *a):
         return _Cond("between", *a)
+
+    def lte(self, *a):
+        return _Cond("lte", *a)
 
     def __and__(self, other):
         return _Cond("and", self, other)

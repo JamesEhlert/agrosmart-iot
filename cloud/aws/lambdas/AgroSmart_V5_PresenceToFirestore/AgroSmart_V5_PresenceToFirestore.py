@@ -4,12 +4,40 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_PresenceToFirestore/AgroSmart_V5_Pres
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 & 3 — F1.2, F3.1, F3.3)
 DATA DE CRIACAO: 2026-02-18 06:30
-ULTIMA ATT: 2026-12-08T02:00:00Z (UTC)
-VERSAO: v5.29.1 (FW-09: texto do historico do boot pos-OTA com acentos)
+ULTIMA ATT: 2026-12-25T04:02:00Z (UTC)
+VERSAO: v5.30.0 (auditoria das Lambdas de 23/12: estacao nao cadastrada, birth perdido, entrada e variaveis)
 =====================================================================================
 PROPÓSITO ARQUITETURAL:
 Função AWS Lambda acionada pela IoT Rule `AgroSmart_V5_PresenceToFirestore` sempre que
 uma estação ESP32 publica no tópico MQTT `agrosmart/v5/+/presence`.
+
+CHANGELOG v5.30.0 (2026-12-25) - auditoria das Lambdas de 23/12:
+- DEV-GHOST-01 (metade da Presence): presenca de uma estacao AINDA NAO CADASTRADA (documento
+  `devices/{id}` inexistente) nao grava mais nada. Antes o `set(..., merge=True)` criava o documento
+  sem `owner_uid`, e as regras do Firestore so deixam cadastrar se o documento nao existir: ligar a
+  estacao nova antes de cadastrar no site travava o cadastro. Agora sai o aviso
+  `presence_unknown_device_ignored` e a resposta `{"ok": False, "error": "unknown_device"}`; a
+  primeira presenca depois do cadastro grava normalmente. Mesmo criterio da AckToFirestore 5.38.0.
+- PRES-BIRTH-LOST-01: o primeiro `heartbeat` de um boot novo (outro `boot_id` e `boot_count` MAIOR
+  que o gravado) passa a valer como `birth`: fecha na nuvem a valvula que ficou "aberta" do boot
+  anterior e avalia o pos-OTA (verificando / confirmado / rollback). Antes, se o `birth` se perdia,
+  so o `online` era curado. Sai o aviso `presence_birth_missed_heartbeat_promoted`. Sem os dois
+  contadores (firmware antigo) ou com contador menor/igual, nada muda (um heartbeat atrasado de um
+  boot velho nunca fecha a valvula do boot atual).
+- INPUT-TYPES-01 (metade da Presence): numeros da estacao (`boot_count`, `session_seq`, `uptime_ms`,
+  `epoch`) so entram se forem finitos e couberem na faixa (infinito gerava `OverflowError` e a AWS
+  repetia a chamada); textos (`fw`, `part`, `ip`, `boot_id`, `reset_reason`, `kind`) so entram se
+  forem texto ou numero (objeto/lista viram ausente); o estado invalido e cortado em 24 caracteres
+  na mensagem de erro.
+- CFG-INT-01 (metade da Presence): `OTA_LOCK_TTL_SECONDS`, `COMMAND_TTL_SECONDS` e
+  `MAX_CLOCK_SKEW_SEC` eram lidas com `int()` direto: um valor invalido impedia a funcao de carregar.
+  Agora valor invalido ou fora da faixa volta ao padrao com o aviso `config_env_invalid` (so o nome).
+- Aquecimento (`{"agrosmart_warmup": true}` no nivel mais alto, como nas outras funcoes): deixa o
+  cliente do Firestore pronto e devolve `{"warmup": "ok", "firestore": ..., "version": ...}` sem ler
+  nem gravar nada. So vale para evento SEM `topic_device_id` (o que vem da regra do IoT sempre traz
+  esse campo, entao uma estacao nao consegue usar o aquecimento para pular a gravacao). E o que o
+  script de deploy chama para saber que a funcao nova carrega.
+- Comportamento com a estacao cadastrada e mensagens bem formadas: identico ao da 5.29.1.
 
 CHANGELOG v5.29.1 (2026-12-08) - FW-09:
 - Dois textos do historico do OTA estavam sem acentos: "Self-Test aprovado apos observacao de
@@ -94,9 +122,11 @@ FIREBASE_SA_SECRET_ARN = (
     os.getenv("FIREBASE_SA_SECRET_ARN", "").strip()
     or os.getenv("GCP_SECRET_ARN", "").strip()
 )
-OTA_LOCK_TTL_SECONDS = int(os.getenv("OTA_LOCK_TTL_SECONDS", "300"))
-COMMAND_TTL_SECONDS = int(os.getenv("COMMAND_TTL_SECONDS", "120"))
-MAX_CLOCK_SKEW_SEC = int(os.getenv("MAX_CLOCK_SKEW_SEC", "120"))
+# v5.30.0 (CFG-INT-01): OTA_LOCK_TTL_SECONDS, COMMAND_TTL_SECONDS e MAX_CLOCK_SKEW_SEC sao lidas logo
+# depois do `_log`, por `_env_int_range` (valor invalido ou fora da faixa = padrao + aviso).
+
+# v5.30.0 (INPUT-TYPES-01): teto dos numeros vindos da estacao (2^53 = maior inteiro exato num double)
+_MAX_DEVICE_INT = 9_007_199_254_740_992
 
 _ALLOWED_STATES = {"online", "offline"}
 _DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
@@ -125,6 +155,9 @@ _DEFAULT_BOTO_CONFIG = BotoConfig(
 
 _firestore_client: Optional[firestore.Client] = None
 
+# v5.30.0 (DEV-GHOST-01): marca devolvida pela transacao quando a estacao nao esta cadastrada
+_UNKNOWN_DEVICE = "unknown_device"
+
 
 def _log(level: str, event_name: str, **fields: Any) -> None:
     lvl_upper = level.upper()
@@ -147,13 +180,66 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "PresenceToFirestore",
-        "fw_backend": "v5.29.1",
+        "fw_backend": "v5.30.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         **{k: v for k, v in fields.items() if v is not None},
     }
     print(json.dumps(payload, ensure_ascii=False, default=str))
+
+
+def _env_int_range(name: str, default: int, min_value: int, max_value: int) -> int:
+    """v5.30.0 (CFG-INT-01): inteiro do ambiente dentro da faixa.
+
+    Variavel ausente ou vazia = padrao, em silencio. Valor que nao e inteiro ou esta fora da faixa =
+    padrao + aviso `config_env_invalid` com o NOME da variavel (nunca o valor). A funcao sempre carrega.
+    """
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        _log("WARN", "config_env_invalid", name=name, problem="not_an_integer")
+        return default
+    if value < min_value or value > max_value:
+        _log("WARN", "config_env_invalid", name=name, problem="out_of_range")
+        return default
+    return value
+
+
+OTA_LOCK_TTL_SECONDS = _env_int_range("OTA_LOCK_TTL_SECONDS", 300, 60, 3600)
+COMMAND_TTL_SECONDS = _env_int_range("COMMAND_TTL_SECONDS", 120, 30, 600)
+MAX_CLOCK_SKEW_SEC = _env_int_range("MAX_CLOCK_SKEW_SEC", 120, 0, 3600)
+
+
+def _device_int(value: Any) -> Optional[int]:
+    """v5.30.0 (INPUT-TYPES-01): numero da estacao -> inteiro >= 0, ou None se nao servir.
+
+    Recusa booleano, texto, NaN, infinito, negativo e o que passa de 2^53.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+        return None
+    if value < 0 or value > _MAX_DEVICE_INT:
+        return None
+    return int(value)
+
+
+def _device_text(value: Any, max_len: int) -> Optional[str]:
+    """v5.30.0 (INPUT-TYPES-01): texto da estacao cortado em `max_len`; objeto, lista e booleano = None."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    text = str(value).strip()[:max_len]
+    return text or None
+
+
+def _stored_int(value: Any) -> int:
+    """Inteiro ja gravado no Firestore (0 se ausente ou estranho); nunca levanta excecao."""
+    parsed = _device_int(value)
+    return parsed if parsed is not None else 0
 
 
 def _load_firebase_service_account() -> Dict[str, Any]:
@@ -233,11 +319,14 @@ def _extract_trusted_presence_origin(event: Any) -> Tuple[Optional[str], Optiona
 def _normalize_presence(
     payload: Dict[str, Any], trusted_device_id: str
 ) -> Tuple[str, Dict[str, Any]]:
-    state = str(_safe_get(payload, "state", "")).lower().strip()
+    # v5.30.0 (INPUT-TYPES-01): estado so como texto, e cortado na mensagem de erro
+    raw_state = _safe_get(payload, "state", "")
+    state = raw_state.lower().strip() if isinstance(raw_state, str) else ""
     if not state or state not in _ALLOWED_STATES:
-        raise ValueError(f"Estado de presença inválido: '{state}' (esperado 'online' ou 'offline')")
+        shown = _device_text(raw_state, 24) or ""
+        raise ValueError(f"Estado de presença inválido: '{shown}' (esperado 'online' ou 'offline')")
 
-    kind = str(_safe_get(payload, "kind", "evt")).lower().strip()[:24] or "evt"
+    kind = (_device_text(_safe_get(payload, "kind", "evt"), 24) or "evt").lower()
 
     fw = _safe_get(payload, "fw", None)
     part = _safe_get(payload, "part", None)
@@ -255,15 +344,15 @@ def _normalize_presence(
     conn: Dict[str, Any] = {
         "state": state,
         "kind": kind,
-        "fw": str(fw).strip()[:32] if fw is not None else None,
-        "part": str(part).strip()[:16] if part is not None else None,
-        "ip": str(ip).strip()[:45] if ip is not None else None,
-        "boot_id": str(boot_id).strip()[:32] if boot_id is not None else None,
-        "boot_count": int(boot_count) if isinstance(boot_count, (int, float)) and not isinstance(boot_count, bool) else None,
-        "session_seq": int(session_seq) if isinstance(session_seq, (int, float)) and not isinstance(session_seq, bool) else None,
-        "reset_reason": str(reset_reason).strip()[:32] if reset_reason is not None else None,
-        "uptime_ms": int(uptime_ms) if isinstance(uptime_ms, (int, float)) and not isinstance(uptime_ms, bool) else None,
-        "device_epoch": int(epoch) if isinstance(epoch, (int, float)) and not isinstance(epoch, bool) else None,
+        "fw": _device_text(fw, 32),
+        "part": _device_text(part, 16),
+        "ip": _device_text(ip, 45),
+        "boot_id": _device_text(boot_id, 32),
+        "boot_count": _device_int(boot_count),
+        "session_seq": _device_int(session_seq),
+        "reset_reason": _device_text(reset_reason, 32),
+        "uptime_ms": _device_int(uptime_ms),
+        "device_epoch": _device_int(epoch),
         "ota_pending_verify": ota_pending_verify,
         "updatedAt": firestore.SERVER_TIMESTAMP,
     }
@@ -315,16 +404,16 @@ def _is_incoming_presence_stale(
     prev_boot_id = str(prev_conn.get("boot_id") or "").strip()
     inc_boot_id = str(incoming_conn.get("boot_id") or "").strip()
 
-    prev_boot_cnt = int(prev_conn.get("boot_count") or 0)
-    inc_boot_cnt = int(incoming_conn.get("boot_count") or 0)
+    prev_boot_cnt = _stored_int(prev_conn.get("boot_count"))
+    inc_boot_cnt = _stored_int(incoming_conn.get("boot_count"))
 
-    prev_sess_seq = int(prev_conn.get("session_seq") or 0)
-    inc_sess_seq = int(incoming_conn.get("session_seq") or 0)
+    prev_sess_seq = _stored_int(prev_conn.get("session_seq"))
+    inc_sess_seq = _stored_int(incoming_conn.get("session_seq"))
 
     if inc_boot_cnt > 0 and prev_boot_cnt > 0 and inc_boot_cnt < prev_boot_cnt:
         now_ep = now_epoch if now_epoch is not None else int(time.time())
-        inc_epoch = int(incoming_conn.get("device_epoch") or 0)
-        prev_epoch = int(prev_conn.get("device_epoch") or 0)
+        inc_epoch = _stored_int(incoming_conn.get("device_epoch"))
+        prev_epoch = _stored_int(prev_conn.get("device_epoch"))
         is_fresh_nvs_reset = (
             inc_state == "online"
             and inc_kind in ("birth", "heartbeat")
@@ -360,8 +449,8 @@ def _is_incoming_presence_stale(
                 return True, f"online_replay_for_closed_session({inc_sess_seq})"
             return False, ""
 
-        prev_uptime = int(prev_conn.get("uptime_ms") or 0)
-        inc_uptime = int(incoming_conn.get("uptime_ms") or 0)
+        prev_uptime = _stored_int(prev_conn.get("uptime_ms"))
+        inc_uptime = _stored_int(incoming_conn.get("uptime_ms"))
         if inc_state == "offline" and inc_kind == "lwt" and prev_online and prev_conn.get("kind") == "birth":
             if inc_uptime > 0 and prev_uptime > 0 and inc_uptime < prev_uptime:
                 return True, f"legacy_lwt_uptime_older({inc_uptime}<{prev_uptime})"
@@ -387,6 +476,16 @@ def _apply_presence_and_ota_audit_transactional(
     @firestore.transactional
     def _tx_presence(transaction: firestore.Transaction) -> Tuple[Optional[str], bool]:
         snap = doc_ref.get(transaction=transaction)
+        if not snap.exists:
+            # v5.30.0 (DEV-GHOST-01): estacao ainda nao cadastrada. Nada e gravado: criar
+            # `devices/{id}` aqui (sem dono) travava o cadastro pelo site.
+            _log(
+                "WARN",
+                "presence_unknown_device_ignored",
+                incoming_state=state,
+                incoming_kind=kind,
+            )
+            return _UNKNOWN_DEVICE, False
         demo_view_snap = demo_view_ref.get(transaction=transaction)
         dev_data = snap.to_dict() if snap.exists else {}
         prev_online = bool((dev_data or {}).get("online") is True)
@@ -411,13 +510,42 @@ def _apply_presence_and_ota_audit_transactional(
             )
             return None, True
 
+        prev_boot_id = str(prev_conn.get("boot_id") or "").strip()
+        new_boot_id = str(connection.get("boot_id") or "").strip()
+        prev_sess_seq = _stored_int(prev_conn.get("session_seq"))
+        new_sess_seq = _stored_int(connection.get("session_seq"))
+        prev_boot_cnt = _stored_int(prev_conn.get("boot_count"))
+        new_boot_cnt = _stored_int(connection.get("boot_count"))
+
+        # v5.30.0 (PRES-BIRTH-LOST-01): o primeiro heartbeat de um boot NOVO vale como birth.
+        # Exige outro boot_id E contador de boots maior que o gravado: um heartbeat atrasado de um
+        # boot velho (contador menor ou ausente) nunca fecha a valvula nem mexe no OTA do boot atual.
+        birth_missed = bool(
+            state == "online"
+            and kind == "heartbeat"
+            and new_boot_id
+            and prev_boot_id
+            and new_boot_id != prev_boot_id
+            and prev_boot_cnt > 0
+            and new_boot_cnt > prev_boot_cnt
+        )
+        acts_as_birth = bool(state == "online" and (kind == "birth" or birth_missed))
+        if birth_missed:
+            _log(
+                "WARN",
+                "presence_birth_missed_heartbeat_promoted",
+                prev_boot_id=prev_boot_id,
+                new_boot_id=new_boot_id,
+                prev_boot_count=prev_boot_cnt,
+                new_boot_count=new_boot_cnt,
+            )
+
         # Leitura antecipada do comando pendente (se necessário) antes de qualquer escrita na transação
         pending_cmd_ref = None
         pending_cmd_data: Dict[str, Any] = {}
         cur_cmd_id = cur_state.get("current_command_id")
         if (
-            state == "online"
-            and kind == "birth"
+            acts_as_birth
             and cur_state.get("valve_pending") is True
             and isinstance(cur_cmd_id, str)
             and cur_cmd_id
@@ -429,10 +557,6 @@ def _apply_presence_and_ota_audit_transactional(
 
         # Preserva lastConnectAt em heartbeats da mesma sessão já online
         conn_to_write = dict(connection)
-        prev_boot_id = str(prev_conn.get("boot_id") or "").strip()
-        new_boot_id = str(connection.get("boot_id") or "").strip()
-        prev_sess_seq = int(prev_conn.get("session_seq") or 0)
-        new_sess_seq = int(connection.get("session_seq") or 0)
 
         is_same_online_session_heartbeat = (
             state == "online"
@@ -462,7 +586,7 @@ def _apply_presence_and_ota_audit_transactional(
             update_doc["last_seen_at"] = now_server
             demo_view_updates["last_seen_at"] = now_server
 
-        if state == "online" and kind == "birth":
+        if acts_as_birth:
             if new_boot_id and prev_boot_id and new_boot_id != prev_boot_id:
                 if cur_state.get("valve_open") is True:
                     healed_state = {
@@ -487,11 +611,10 @@ def _apply_presence_and_ota_audit_transactional(
                         reconciled_command_id=cur_cmd_id,
                     )
                 elif cur_state.get("valve_pending") is True:
-                    reserved_ep = int(cur_state.get("reserved_epoch") or 0)
-                    res_exp_ep = int(cur_state.get("reservation_expires_epoch") or 0)
-                    on_exp_ep = int(
-                        pending_cmd_data.get("on_expires_epoch")
-                        or (reserved_ep + COMMAND_TTL_SECONDS if reserved_ep > 0 else 0)
+                    reserved_ep = _stored_int(cur_state.get("reserved_epoch"))
+                    res_exp_ep = _stored_int(cur_state.get("reservation_expires_epoch"))
+                    on_exp_ep = _stored_int(pending_cmd_data.get("on_expires_epoch")) or (
+                        reserved_ep + COMMAND_TTL_SECONDS if reserved_ep > 0 else 0
                     )
                     if (on_exp_ep > 0 and now_epoch > on_exp_ep) or (res_exp_ep > 0 and now_epoch > res_exp_ep):
                         healed_pending_state = {
@@ -528,8 +651,9 @@ def _apply_presence_and_ota_audit_transactional(
         ota_result_status: Optional[str] = None
         reported_fw = str(connection.get("fw") or "").strip().lstrip("vV")
 
-        # Avalia pós-OTA estritamente em eventos 'birth' (nunca em 'heartbeat' pré-reboot)
-        if state == "online" and kind == "birth" and reported_fw and snap.exists:
+        # Avalia pós-OTA estritamente em eventos 'birth' (nunca em 'heartbeat' pré-reboot).
+        # v5.30.0 (PRES-BIRTH-LOST-01): o primeiro heartbeat de um boot novo tambem conta (birth perdido).
+        if acts_as_birth and reported_fw and snap.exists:
             ota_status = (dev_data or {}).get("ota_status") or {}
             awaiting = bool(ota_status.get("awaiting_reboot") is True)
             in_prog = bool(ota_status.get("in_progress") is True)
@@ -538,8 +662,8 @@ def _apply_presence_and_ota_audit_transactional(
             prev_ver = str(ota_status.get("previous_version") or "").strip().lstrip("vV")
             ota_origin_boot_id = str(ota_status.get("origin_boot_id") or "").strip()
             cmd_id = str(ota_status.get("last_command_id") or "ota-boot")
-            expires_ep = int(ota_status.get("expires_epoch") or 0)
-            started_ep = int(ota_status.get("started_epoch") or 0)
+            expires_ep = _stored_int(ota_status.get("expires_epoch"))
+            started_ep = _stored_int(ota_status.get("started_epoch"))
             deadline_ep = expires_ep if expires_ep > 0 else (started_ep + OTA_LOCK_TTL_SECONDS)
 
             should_evaluate_ota = bool(
@@ -714,7 +838,7 @@ def _apply_presence_and_ota_audit_transactional(
         # particao foi aprovada (presenca nao-birth com ota_pending_verify=false).
         elif (
             state == "online"
-            and kind != "birth"
+            and not acts_as_birth
             and reported_fw
             and snap.exists
             and connection.get("ota_pending_verify") is False
@@ -827,11 +951,30 @@ def _apply_presence_with_contention_retry(**kwargs: Any) -> Tuple[Optional[str],
             time.sleep(delay)
 
 
+def _handle_warmup() -> Dict[str, Any]:
+    """v5.30.0: aquecimento. Deixa o cliente do Firestore pronto; nao le nem grava documento nenhum."""
+    t0 = time.perf_counter()
+    try:
+        fs_state = "ok" if _get_firestore_client() is not None else "sem_cliente"
+    except Exception as exc:  # nunca falha o aquecimento
+        fs_state = "erro:" + type(exc).__name__
+    return {
+        "warmup": "ok",
+        "firestore": fs_state,
+        "version": "5.30.0",
+        "ms": int((time.perf_counter() - t0) * 1000),
+    }
+
+
 def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
     request_id = getattr(context, "aws_request_id", "n/a")
     _current_request_id.set(request_id)
     _request_start_ns.set(time.perf_counter_ns())
     _current_device_id.set(None)
+
+    # v5.30.0: aquecimento so para evento que NAO veio da regra do IoT (sem `topic_device_id`)
+    if isinstance(event, dict) and event.get("agrosmart_warmup") is True and "topic_device_id" not in event:
+        return _handle_warmup()
 
     try:
         trusted_device_id, origin_err = _extract_trusted_presence_origin(event)
@@ -865,6 +1008,16 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
             connection=connection,
         )
         tx_ms = round((time.perf_counter() - t0_tx) * 1000.0, 2)
+
+        if ota_post_boot_status == _UNKNOWN_DEVICE:
+            # v5.30.0 (DEV-GHOST-01): nada foi gravado; o aviso ja saiu dentro da transacao.
+            return {
+                "ok": False,
+                "error": _UNKNOWN_DEVICE,
+                "device_id": device_id,
+                "state": state,
+                "request_id": request_id,
+            }
 
         _log(
             "INFO",

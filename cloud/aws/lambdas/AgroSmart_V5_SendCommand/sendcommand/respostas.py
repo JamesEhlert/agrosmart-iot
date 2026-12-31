@@ -143,3 +143,7 @@ def parse_json_body(event: dict[str, Any], *, MAX_BODY_BYTES) -> dict[str, Any]:
         return parsed
     except json.JSONDecodeError:
         raise ValueError("Body não é um JSON válido")
+    except RecursionError:
+        # v5.48.0 (JSON-DEPTH-01): milhares de níveis de `[` ou `{` estouram a pilha do analisador.
+        # É entrada inválida (400), não erro do servidor (500).
+        raise ValueError("Body não é um JSON válido")

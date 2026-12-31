@@ -3,9 +3,28 @@
 ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_TelemetryRollup/AgroSmart_V5_TelemetryRollup.py
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 DATA DE CRIACAO: 2026-12-18
-ULTIMA ATT: 2026-12-24T05:00:00Z (UTC)
-VERSAO: v5.1.1 (DATA-QUAL-02: mais 2 períodos de teste em quarentena)
+ULTIMA ATT: 2026-12-25T04:07:00Z (UTC)
+VERSAO: v5.2.0 (auditoria das Lambdas de 23/12: resumo ilegível, lote perdido, gravação repetida, avisos)
 =====================================================================================
+CHANGELOG v5.2.0 (2026-12-25, auditoria das Lambdas de 23/12, pacote 3i do backlog):
+- ROLLUP-DECODE-01: um resumo gravado que não dá para ler (bytes corrompidos, formato de outra versão ou item
+  sem o campo `slots_z`) era tratado como VAZIO: a leitura seguinte regravava só os intervalos tocados e os
+  outros sumiam até um "backfill" manual (no teste, 60 leituras boas viraram 0). Agora o dia INTEIRO é
+  recalculado a partir da leitura bruta, com o aviso `rollup_item_unreadable_full_day_recompute`.
+- ROLLUP-NOOP-WRITE-01: lote repetido (o Stream reentrega) regravava o mesmo conteúdo e subia o `rev` a cada
+  vez. Agora o resumo recalculado é comparado com o gravado e, se for igual, nada é gravado.
+- ROLLUP-DROP-01: depois de 10 tentativas ou 6 h o Stream descarta o lote e nada refazia sozinho. Agora, uma
+  vez por dia (a partir de 00:30 UTC), o primeiro lote de cada estação CONFERE O DIA ANTERIOR: recalcula o dia
+  inteiro, grava se houver diferença (aviso `rollup_day_repaired`) e marca o item com `closed_at`. Se a
+  conferência falhar, o lote NÃO falha: sai o aviso `rollup_day_close_failed` e ela é tentada de novo depois
+  de 15 min. Custo: 1 leitura do item por dia e por ambiente de execução, 1 leitura bruta do dia (~4 MB a
+  30 s) e 1 gravação por estação por dia. Leitura atrasada que mude um dia já conferido tira a marca e o dia é
+  conferido de novo. Resta: lote perdido de um dia mais antigo que ontem (aí continua o "backfill" manual).
+- OBS-SKIP-01 (lado dos resumos): registro do Stream descartado por chave inválida vira o aviso contável
+  `rollup_stream_records_skipped` (antes era só um campo do log informativo).
+- O "verify" devolve também `stored_readable` e `closed_at`. Formato do resumo igual (ROLLUP_SCHEMA 1): o
+  `closed_at` é um atributo do item, fora do bloco comprimido; a GetTelemetry não o lê.
+
 CHANGELOG v5.1.1 (2026-12-24, backlog DATA-QUAL-02 / TB-62):
 - Os cards de 1 ano ainda mostravam mínima −16,4 °C e máxima 42,3 °C: valores dentro da faixa física, mas de
   testes do titular (raio-X v2: 05/11 08:15Z e 09/12 18:30–19:30Z). Dois períodos novos no bloco QUARENTENA
@@ -70,7 +89,7 @@ import boto3
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 
-VERSAO = "v5.1.1"
+VERSAO = "v5.2.0"
 AWS_REGION = os.getenv("AWS_REGION", "us-east-2")
 RAW_TABLE = os.getenv("RAW_TABLE", "AgroTelemetryData_V5").strip()
 ROLLUP_TABLE = os.getenv("ROLLUP_TABLE", "AgroTelemetryRollup_V5").strip()
@@ -110,6 +129,12 @@ MAX_PUT_RETRIES = 4
 BACKFILL_MAX_DAYS = 800
 BACKFILL_SAFE_REMAINING_MS = 20000
 STREAM_SAFE_REMAINING_MS = 8000
+# v5.2.0 (ROLLUP-DROP-01): conferência do dia anterior, uma vez por dia e por estação
+CLOSE_GRACE_S = 1800             # só depois de 00:30 UTC (as últimas leituras do dia já chegaram)
+CLOSE_SAFE_REMAINING_MS = 30000  # só com folga de tempo na execução
+CLOSE_RETRY_S = 900              # se falhar, tenta de novo depois de 15 min
+CLOSE_MAX_DEVICES_PER_BATCH = 5
+CLOSE_MEMO_MAX = 500
 
 _BOTO_CONFIG = BotoConfig(connect_timeout=3, read_timeout=10, retries={"max_attempts": 4, "mode": "standard"})
 ddb = boto3.client("dynamodb", region_name=AWS_REGION, config=_BOTO_CONFIG)
@@ -506,12 +531,39 @@ def encode_payload(payload: Dict[str, Any]) -> bytes:
     return zlib.compress(json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8"), 6)
 
 
-def decode_payload(blob: Any) -> Dict[str, Any]:
+def decode_payload_checked(blob: Any) -> Tuple[Dict[str, Any], bool]:
+    """
+    (resumo, legível). v5.2.0 (ROLLUP-DECODE-01): `legível` False = os bytes não abrem, não são JSON ou são
+    de outro formato (`v`, `res` ou as listas de 96 não batem). Quem grava NÃO pode tratar isso como dia vazio.
+    """
     try:
         raw = bytes(blob) if not isinstance(blob, (bytes, bytearray)) else blob
-        return normalize_payload(json.loads(zlib.decompress(raw).decode("utf-8")))
+        parsed = json.loads(zlib.decompress(raw).decode("utf-8"))
     except Exception:
-        return empty_payload()
+        return empty_payload(), False
+    if (
+        not isinstance(parsed, dict)
+        or parsed.get("v") != ROLLUP_SCHEMA
+        or parsed.get("res") != RES_S
+        or not isinstance(parsed.get("n"), list)
+        or len(parsed["n"]) != SLOTS_PER_DAY
+        or not isinstance(parsed.get("s"), dict)
+    ):
+        return empty_payload(), False
+    return normalize_payload(parsed), True
+
+
+def decode_payload(blob: Any) -> Dict[str, Any]:
+    return decode_payload_checked(blob)[0]
+
+
+def diff_slots(a: Dict[str, Any], b: Dict[str, Any]) -> List[int]:
+    """Intervalos em que dois resumos bem formados diferem (quantidade ou qualquer número de sensor)."""
+    return [
+        i for i in range(SLOTS_PER_DAY)
+        if a["n"][i] != b["n"][i]
+        or any(a["s"][name][k][i] != b["s"][name][k][i] for name in SENSORS for k in ("n", "avg", "min", "max"))
+    ]
 
 
 def _num_attr(value: float) -> Dict[str, str]:
@@ -520,8 +572,18 @@ def _num_attr(value: float) -> Dict[str, str]:
     return {"N": repr(round(float(value), 2))}
 
 
-def build_item(device_id: str, day: str, payload: Dict[str, Any], rev: int, now_epoch: int) -> Dict[str, Any]:
+def build_item(device_id: str, day: str, payload: Dict[str, Any], rev: int, now_epoch: int,
+               closed_at: int = 0) -> Dict[str, Any]:
     summary = day_summary(payload)
+    item = _build_item_base(device_id, day, payload, rev, now_epoch, summary)
+    if closed_at > 0:
+        # v5.2.0 (ROLLUP-DROP-01): dia conferido por inteiro contra a leitura bruta neste horário
+        item["closed_at"] = {"N": str(int(closed_at))}
+    return item
+
+
+def _build_item_base(device_id: str, day: str, payload: Dict[str, Any], rev: int, now_epoch: int,
+                     summary: Dict[str, Dict[str, float]]) -> Dict[str, Any]:
     return {
         "device_id": {"S": device_id},
         "bucket": {"S": bucket_key(day)},
@@ -573,8 +635,11 @@ def query_raw(device_id: str, ts_from: int, ts_to: int) -> List[Dict[str, Any]]:
     return items
 
 
-def load_rollup(device_id: str, day: str) -> Tuple[Dict[str, Any], int]:
-    """Resumo gravado do dia e o `rev` dele (0 = ainda não existe)."""
+def load_rollup_state(device_id: str, day: str) -> Dict[str, Any]:
+    """
+    Resumo gravado do dia: `payload`, `rev` (0 = ainda não existe), `readable` (v5.2.0, ROLLUP-DECODE-01:
+    False = o item existe mas não dá para ler) e `closed_at` (v5.2.0, ROLLUP-DROP-01: 0 = dia não conferido).
+    """
     resp = ddb.get_item(
         TableName=ROLLUP_TABLE,
         Key={"device_id": {"S": device_id}, "bucket": {"S": bucket_key(day)}},
@@ -582,15 +647,26 @@ def load_rollup(device_id: str, day: str) -> Tuple[Dict[str, Any], int]:
     )
     item = resp.get("Item")
     if not item:
-        return empty_payload(), 0
+        return {"payload": empty_payload(), "rev": 0, "readable": True, "closed_at": 0}
     rev = int(_num(item.get("rev")) or 0)
-    blob = (item.get("slots_z") or {}).get("B")
-    return (decode_payload(blob) if blob is not None else empty_payload()), rev
+    closed_at = int(_num(item.get("closed_at")) or 0)
+    blob = (item.get("slots_z") or {}).get("B") if isinstance(item.get("slots_z"), dict) else None
+    if blob is None:
+        return {"payload": empty_payload(), "rev": rev, "readable": False, "closed_at": closed_at}
+    payload, readable = decode_payload_checked(blob)
+    return {"payload": payload, "rev": rev, "readable": readable, "closed_at": closed_at}
 
 
-def put_rollup(device_id: str, day: str, payload: Dict[str, Any], prev_rev: int, now_epoch: int) -> bool:
+def load_rollup(device_id: str, day: str) -> Tuple[Dict[str, Any], int]:
+    """Resumo gravado do dia e o `rev` dele (0 = ainda não existe)."""
+    state = load_rollup_state(device_id, day)
+    return state["payload"], state["rev"]
+
+
+def put_rollup(device_id: str, day: str, payload: Dict[str, Any], prev_rev: int, now_epoch: int,
+               closed_at: int = 0) -> bool:
     """Grava o resumo só se ninguém gravou desde a leitura (`rev` igual). False = perdeu a corrida."""
-    item = build_item(device_id, day, payload, prev_rev + 1, now_epoch)
+    item = build_item(device_id, day, payload, prev_rev + 1, now_epoch, closed_at)
     try:
         if prev_rev <= 0:
             ddb.put_item(TableName=ROLLUP_TABLE, Item=item, ConditionExpression="attribute_not_exists(#r)",
@@ -617,16 +693,19 @@ def _runs(slots: List[int]) -> List[Tuple[int, int]]:
     return out
 
 
-def recompute(device_id: str, day: str, slots: Optional[Iterable[int]], now_epoch: int) -> Dict[str, int]:
+def recompute(device_id: str, day: str, slots: Optional[Iterable[int]], now_epoch: int,
+              close: bool = False) -> Dict[str, int]:
     """
     Recalcula os `slots` do dia (None = o dia inteiro) a partir da leitura bruta e grava com trava otimista.
-    Idempotente: rodar de novo com os mesmos dados grava o mesmo conteúdo.
+    Idempotente: rodar de novo com os mesmos dados dá o mesmo conteúdo e, desde a v5.2.0, não grava nada
+    (ROLLUP-NOOP-WRITE-01). `close=True` (só com o dia inteiro) marca o item como conferido (`closed_at`).
+    Devolve também `unchanged` (1 = nada gravado por ser igual) e `changed_slots` (intervalos que mudaram).
     """
     start = day_start_ts(day)
     wanted = sorted(set(range(SLOTS_PER_DAY) if slots is None else (int(s) for s in slots)))
     wanted = [s for s in wanted if 0 <= s < SLOTS_PER_DAY]
     if not wanted:
-        return {"raw": 0, "slots": 0, "queries": 0}
+        return {"raw": 0, "slots": 0, "queries": 0, "unchanged": 0, "changed_slots": 0}
     runs = _runs(wanted)
     if len(runs) > MAX_RUNS_BEFORE_FULL_DAY or len(wanted) > MAX_SLOTS_BEFORE_FULL_DAY:
         wanted = list(range(SLOTS_PER_DAY))
@@ -635,17 +714,81 @@ def recompute(device_id: str, day: str, slots: Optional[Iterable[int]], now_epoc
     raw: List[Dict[str, Any]] = []
     for first, last in runs:
         raw.extend(query_raw(device_id, start + first * RES_S, start + (last + 1) * RES_S - 1))
+    queries = len(runs)
 
     for _attempt in range(MAX_PUT_RETRIES):
-        payload, rev = load_rollup(device_id, day)
+        state = load_rollup_state(device_id, day)
+        payload, rev = state["payload"], state["rev"]
+        if not state["readable"]:
+            # v5.2.0 (ROLLUP-DECODE-01): o item gravado não dá para ler. Regravar só os intervalos tocados
+            # apagaria o resto do dia; então o dia inteiro é refeito a partir da leitura bruta.
+            _log("WARN", "rollup_item_unreadable_full_day_recompute", device_id=device_id, day=day, rev=rev)
+            if len(wanted) != SLOTS_PER_DAY:
+                wanted = list(range(SLOTS_PER_DAY))
+                raw = query_raw(device_id, start, start + DAY_S - 1)
+                queries += 1
+        before = json.loads(json.dumps(payload))
         used = aggregate_into(payload, wanted, raw, start)
         if rev == 0 and used == 0:
             # dia sem nenhuma leitura e sem resumo gravado: não cria item vazio (preenchimento de períodos
             # em que a estação ficou desligada). Dia que JÁ tem resumo é regravado mesmo vazio (apagaram a leitura).
-            return {"raw": 0, "slots": len(wanted), "queries": len(runs)}
-        if put_rollup(device_id, day, payload, rev, now_epoch):
-            return {"raw": used, "slots": len(wanted), "queries": len(runs)}
+            return {"raw": 0, "slots": len(wanted), "queries": queries, "unchanged": 0, "changed_slots": 0}
+        closing = bool(close and len(wanted) == SLOTS_PER_DAY)
+        changed = len(diff_slots(before, payload))
+        if state["readable"] and rev > 0 and changed == 0 and (not closing or state["closed_at"] > 0):
+            # v5.2.0 (ROLLUP-NOOP-WRITE-01): conteúdo igual ao gravado = nada a gravar.
+            return {"raw": used, "slots": len(wanted), "queries": queries, "unchanged": 1, "changed_slots": 0}
+        # Gravação parcial que muda um dia já conferido tira a marca: o dia volta a ser conferido.
+        if put_rollup(device_id, day, payload, rev, now_epoch, closed_at=now_epoch if closing else 0):
+            return {"raw": used, "slots": len(wanted), "queries": queries, "unchanged": 0,
+                    "changed_slots": changed}
     raise RuntimeError("resumo disputado por outra execução (trava otimista esgotada)")
+
+
+# v5.2.0 (ROLLUP-DROP-01): estação -> (dia já conferido, não tentar de novo antes deste horário)
+_close_memo: Dict[str, Tuple[str, int]] = {}
+
+
+def close_previous_day(device_id: str, now_epoch: int, context: Any) -> Optional[str]:
+    """
+    v5.2.0 (ROLLUP-DROP-01): confere o dia anterior da estação, uma vez por dia. Um lote que o Stream
+    descartou (10 tentativas ou 6 h) deixava o resumo errado até um "backfill" manual; aqui o dia inteiro é
+    recalculado e, se houver diferença, regravado com aviso. Nunca levanta exceção: a conferência é um extra
+    e não pode fazer o lote falhar. Devolve "already", "closed", "repaired", "empty", "failed" ou None (não é hora).
+    """
+    today_start = (int(now_epoch) // DAY_S) * DAY_S
+    if now_epoch - today_start < CLOSE_GRACE_S:
+        return None
+    prev_day = day_of_ts(today_start - DAY_S)
+    memo = _close_memo.get(device_id)
+    if memo is not None and memo[0] == prev_day and now_epoch < memo[1]:
+        return None
+    rem = _remaining_ms(context)
+    if rem is not None and rem < CLOSE_SAFE_REMAINING_MS:
+        return None
+    if len(_close_memo) >= CLOSE_MEMO_MAX:
+        _close_memo.clear()
+    try:
+        state = load_rollup_state(device_id, prev_day)
+        if state["readable"] and state["rev"] > 0 and state["closed_at"] > 0:
+            _close_memo[device_id] = (prev_day, today_start + DAY_S)
+            return "already"
+        res = recompute(device_id, prev_day, None, now_epoch, close=True)
+        _close_memo[device_id] = (prev_day, today_start + DAY_S)
+        if res["raw"] == 0 and state["rev"] == 0:
+            return "empty"
+        changed = int(res.get("changed_slots") or 0)
+        if changed > 0 and state["readable"]:
+            # Havia diferença entre o gravado e a leitura bruta: um lote se perdeu (ou a regra mudou sem backfill).
+            _log("WARN", "rollup_day_repaired", device_id=device_id, day=prev_day, changed_slots=changed,
+                 raw_items=res["raw"], had_item=state["rev"] > 0)
+            return "repaired"
+        _log("INFO", "rollup_day_closed", device_id=device_id, day=prev_day, raw_items=res["raw"])
+        return "closed"
+    except Exception as err:
+        _close_memo[device_id] = (prev_day, int(now_epoch) + CLOSE_RETRY_S)
+        _log("WARN", "rollup_day_close_failed", device_id=device_id, day=prev_day, error=type(err).__name__)
+        return "failed"
 
 
 # =====================================================================================
@@ -683,6 +826,10 @@ def handle_stream(records: List[Any], context: Any) -> Dict[str, Any]:
     done = 0
     raw_total = 0
     failures = 0
+    unchanged = 0
+    if skipped:
+        # v5.2.0 (OBS-SKIP-01): chave inválida no Stream é aviso contável (antes era só um campo informativo)
+        _log("WARN", "rollup_stream_records_skipped", skipped=skipped, records=len(records))
     for (device_id, day), slots in sorted(affected.items()):
         rem = _remaining_ms(context)
         if rem is not None and rem < STREAM_SAFE_REMAINING_MS:
@@ -694,15 +841,30 @@ def handle_stream(records: List[Any], context: Any) -> Dict[str, Any]:
             res = recompute(device_id, day, slots, now_epoch)
             done += 1
             raw_total += res["raw"]
+            unchanged += int(res.get("unchanged") or 0)
         except Exception as err:
             failures += 1
             _log("ERROR", "rollup_recompute_failed", device_id=device_id, day=day, error=type(err).__name__)
+    closed: Dict[str, int] = {}
+    if not failures:
+        # v5.2.0 (ROLLUP-DROP-01): conferência do dia anterior (no máximo uma por estação por dia)
+        attempts = 0
+        for device_id in sorted({dev for (dev, _day) in affected}):
+            if attempts >= CLOSE_MAX_DEVICES_PER_BATCH:
+                break
+            outcome = close_previous_day(device_id, now_epoch, context)
+            if outcome is None:
+                continue  # já conferida hoje (ou ainda não é hora): não gasta o teto do lote
+            attempts += 1
+            if outcome != "already":
+                closed[outcome] = closed.get(outcome, 0) + 1
     _log("INFO", "rollup_stream_batch", records=len(records), skipped_bad_key=skipped or None,
-         days=len(affected), days_done=done, raw_items=raw_total, failures=failures or None)
+         days=len(affected), days_done=done, days_unchanged=unchanged or None, raw_items=raw_total,
+         failures=failures or None, prev_day_check=closed or None)
     if failures:
         # A Lambda devolve erro e o DynamoDB Streams reentrega o lote (limites no mapeamento do gatilho).
         raise RuntimeError("rollup_batch_failed")
-    return {"ok": True, "days": done, "raw_items": raw_total, "skipped": skipped}
+    return {"ok": True, "days": done, "raw_items": raw_total, "skipped": skipped, "unchanged": unchanged}
 
 
 # =====================================================================================
@@ -799,26 +961,23 @@ def handle_verify(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     start = day_start_ts(day)
     fresh = empty_payload()
     used = aggregate_into(fresh, range(SLOTS_PER_DAY), query_raw(device_id, start, start + DAY_S - 1), start)
-    stored, rev = load_rollup(device_id, day)
-    diff_slots = [
-        i for i in range(SLOTS_PER_DAY)
-        if fresh["n"][i] != stored["n"][i]
-        or any(
-            fresh["s"][name][k][i] != stored["s"][name][k][i]
-            for name in SENSORS for k in ("n", "avg", "min", "max")
-        )
-    ]
-    _log("INFO", "rollup_verify", device_id=device_id, day=day, raw_items=used, rev=rev, diff_slots=len(diff_slots))
+    state = load_rollup_state(device_id, day)
+    stored, rev = state["payload"], state["rev"]
+    differing = diff_slots(fresh, stored)
+    _log("INFO", "rollup_verify", device_id=device_id, day=day, raw_items=used, rev=rev, diff_slots=len(differing),
+         stored_readable=state["readable"])
     return {
         "ok": True,
         "mode": "verify",
         "day": day,
-        "equal": not diff_slots,
+        "equal": not differing and state["readable"],
         "raw_items": used,
         "stored_raw_count": int(sum(stored["n"])),
         "rev": rev,
-        "diff_slots": diff_slots[:SLOTS_PER_DAY],
+        "diff_slots": differing[:SLOTS_PER_DAY],
         "day_summary": day_summary(fresh),
+        "stored_readable": state["readable"],
+        "closed_at": state["closed_at"] or None,
     }
 
 

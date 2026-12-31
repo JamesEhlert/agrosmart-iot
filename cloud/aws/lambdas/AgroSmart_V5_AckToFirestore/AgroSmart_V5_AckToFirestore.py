@@ -4,9 +4,30 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFire
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3C — Itens 1 e 4)
 DATA DE CRIACAO: 2026-02-18 06:15
-ULTIMA ATUALIZACAO: 2026-12-24T05:00:00Z (UTC)
-VERSAO: v5.38.0 — robustez de entrada: rega recusada não conta água, estação sem cadastro, status desconhecido
+ULTIMA ATUALIZACAO: 2026-12-25T05:07:00Z (UTC)
+VERSAO: v5.39.0 — "válvula aberta" confirmada com atraso depois de uma reconexão deixa de ficar em "reserva pendente"
 =====================================================================================
+CHANGELOG v5.39.0 (2026-12-25; WEB-LATE-ON-PEND-01 de 16/12, investigado no site 5.89.0):
+- ACK-START-SESSION-01: o `started` de um LIGAR só marcava `state.valve_open` quando vinha da MESMA sessão
+  MQTT gravada pela PresenceToFirestore (`boot_id` e `session_seq` iguais). Quando o MQTT reconecta entre o
+  comando e a confirmação, os dois números deixam de bater de duas formas: (a) a estação guarda o `started`
+  na fila com o `session_seq` de quando abriu a válvula e o reenvia na sessão seguinte; (b) o comando chega
+  logo depois da reconexão e o `started` sai antes de a presença da sessão nova ser gravada. Nos dois casos o
+  comando ficava `started` (o site mostrava "confirmado com atraso") e o estado ficava `valve_pending=true`
+  até o fim da rega: a tela dizia "Reserva pendente / Cancelar reserva" com a válvula aberta.
+  Agora o `started` de outra sessão vale quando: é do MESMO boot (`boot_id` igual ao gravado), o comando é o
+  dono da reserva (ou é um comando local sem reserva), o horário da estação existe, não está mais de 120 s no
+  futuro e a rega ainda não deveria ter acabado (`ts + duração > agora`). O fim previsto (`valve_ends_at`)
+  sai do horário da estação, não do horário em que a confirmação chegou. Log INFO
+  `started_ack_session_bridged`. De outro boot, sem horário ou com a rega já vencida: nada muda (log INFO
+  `started_ack_other_session_ignored` com o motivo), e o `done` continua fechando o estado.
+- ACK-DOTKEY-01: o horário de cada etapa do comando passa a ser gravado no mapa `status_ts`
+  (`status_ts: {started: ...}`). Antes a chave `"status_ts.started"` ia para um `set(merge=True)`, que não
+  divide a chave no ponto: o Firestore criava um campo solto chamado `status_ts.started` (conferido com a
+  biblioteca `google-cloud-firestore` 2.34.3) e a coleta `tools/cloud/google/coleta_google.sh`, que lê o
+  mapa, não achava nada. Os campos antigos ficam como estão (ninguém os lê) e continuam valendo para não
+  gravar o mesmo horário duas vezes.
+- Nada muda para confirmação da mesma sessão, DESLIGAR, OTA, água, recibos e convidado.
 CHANGELOG v5.38.0 (2026-12-24; auditoria das Lambdas de 23/12, docs/auditorias/2026-12-23-auditoria-lambdas.md):
 - WATER-NOTOPEN-01: LIGAR recusado pela estação ANTES de abrir a válvula (`command_expired`/`ttl_exceeded`,
   `superseded_by_off`/`older_than_last_off`, `valve_cooldown` e `rate_limited` com `retry_after_s=N`,
@@ -255,7 +276,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "AckToFirestore",
-        "fw_backend": "v5.38.0",
+        "fw_backend": "v5.39.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -914,6 +935,42 @@ def _ota_ack_bridges_session(
     if not cmd or cmd != active:
         return False
     return cur_ota_status.get("in_progress") is True
+
+
+# v5.39.0 (ACK-START-SESSION-01): tolerância para o relógio da estação adiantado em relação ao da AWS.
+STARTED_BRIDGE_FUTURE_SKEW_S = 120
+# Teto físico da válvula (900 s) + folga de relógio; o mesmo número de WATER_MAX_OPEN_S, mais abaixo.
+STARTED_BRIDGE_MAX_OPEN_S = 960
+
+
+def _started_ack_bridge(
+    ack_boot: Any, dev_boot: Any, ack_sess: Any, ts_unix: Any, duration_seconds: Any, now_epoch: int
+) -> Tuple[Optional[int], str]:
+    """
+    v5.39.0 (ACK-START-SESSION-01): um `started` de LIGAR vindo de OUTRA sessão MQTT pode marcar a válvula
+    como aberta? Devolve `(fim_previsto_epoch, "ok")` ou `(None, motivo)`.
+
+    Só vale dentro do MESMO boot: enquanto a estação não reinicia, a válvula que ela abriu continua sob o
+    mesmo temporizador, então a confirmação é verdadeira mesmo que o MQTT tenha reconectado no meio. De
+    outro boot nunca vale (a estação nova liga com a válvula fechada, e é a presença que cura o estado).
+    Exige o horário da estação: sem ele não dá para saber se a rega ainda está em curso, e um `started`
+    reenviado depois do fim não pode reabrir a tela (quem fecha é o `done`, que é durável).
+    """
+    boot = str(ack_boot or "").strip()
+    if not boot or boot != str(dev_boot or "").strip():
+        return None, "other_boot"
+    if isinstance(ack_sess, bool) or not isinstance(ack_sess, int) or ack_sess <= 0:
+        return None, "no_session"
+    if isinstance(ts_unix, bool) or not isinstance(ts_unix, int) or ts_unix <= 0:
+        return None, "no_device_ts"
+    if isinstance(duration_seconds, bool) or not isinstance(duration_seconds, int) or duration_seconds <= 0:
+        return None, "no_duration"
+    if ts_unix > now_epoch + STARTED_BRIDGE_FUTURE_SKEW_S:
+        return None, "device_ts_in_future"
+    ends = ts_unix + min(duration_seconds, STARTED_BRIDGE_MAX_OPEN_S)
+    if now_epoch >= ends:
+        return None, "already_over"
+    return ends, "ok"
 
 
 def _compute_expected_ends_at(duration_seconds: Optional[int]) -> Optional[datetime.datetime]:
@@ -1678,11 +1735,9 @@ def _process_ack_unified_transaction(
                 existing_cmd.get("reason"),
             )
 
-        status_ts_field = (
-            f"status_ts.{status}"
-            if status in _ALLOWED_STATUSES
-            else "status_ts.unknown"
-        )
+        status_ts_key = status if status in _ALLOWED_STATUSES else "unknown"
+        # Nome antigo: até a 5.38.0 o horário era gravado num campo com ponto no nome (ACK-DOTKEY-01).
+        status_ts_field = f"status_ts.{status_ts_key}"
 
         cmd_update: Dict[str, Any] = {
             "device_id": device_id,
@@ -1715,10 +1770,13 @@ def _process_ack_unified_transaction(
         status_ts_map = existing_cmd.get("status_ts")
         has_status_ts = (
             status_ts_field in existing_cmd
-            or (isinstance(status_ts_map, dict) and status in status_ts_map)
+            or (isinstance(status_ts_map, dict) and status_ts_key in status_ts_map)
         )
         if not has_status_ts:
-            cmd_update[status_ts_field] = now_server
+            # v5.39.0 (ACK-DOTKEY-01): mapa de verdade. `set(merge=True)` não divide a chave no ponto
+            # (só o `update()` faz isso): "status_ts.started" virava um campo solto com ponto no nome, que
+            # nenhuma leitura de `status_ts` enxergava. O mapa aninhado é mesclado chave a chave.
+            cmd_update["status_ts"] = {status_ts_key: now_server}
 
         if event_id:
             cmd_update["terminal_event_id"] = event_id
@@ -1982,15 +2040,44 @@ def _process_ack_unified_transaction(
             status == "started"
             and action == "on"
             and req_action == "on"
-            and same_session
             and not is_out_of_order_regression
         ):
-            if current_active_cmd_id == command_id or (
+            owns_valve_state = current_active_cmd_id == command_id or (
                 current_active_cmd_id is None
                 and not existing_cmd.get("valve_reservation_schema")
                 and state_data.get("valve_pending") is not True
-            ):
-                expected_ends_at = _compute_expected_ends_at(duration or req_duration)
+            )
+            # v5.39.0 (ACK-START-SESSION-01): `started` de outra sessão do MESMO boot ainda vale.
+            bridged_ends_epoch: Optional[int] = None
+            if owns_valve_state and not same_session:
+                bridged_ends_epoch, bridge_reason = _started_ack_bridge(
+                    ack_boot, dev_boot, ack_sess, ts_unix, duration or req_duration, now_tx_epoch
+                )
+                if bridged_ends_epoch is not None:
+                    _log(
+                        "INFO",
+                        "started_ack_session_bridged",
+                        command_id=command_id,
+                        ack_session_seq=ack_sess,
+                        device_session_seq=dev_sess,
+                        late_s=max(0, now_tx_epoch - int(ts_unix)),
+                    )
+                else:
+                    _log(
+                        "INFO",
+                        "started_ack_other_session_ignored",
+                        command_id=command_id,
+                        reason=bridge_reason,
+                        ack_session_seq=ack_sess,
+                        device_session_seq=dev_sess,
+                    )
+            if owns_valve_state and (same_session or bridged_ends_epoch is not None):
+                if bridged_ends_epoch is not None:
+                    expected_ends_at = datetime.datetime.fromtimestamp(
+                        bridged_ends_epoch, datetime.timezone.utc
+                    )
+                else:
+                    expected_ends_at = _compute_expected_ends_at(duration or req_duration)
                 started_state = {
                     "valve_open": True,
                     "valve_pending": False,

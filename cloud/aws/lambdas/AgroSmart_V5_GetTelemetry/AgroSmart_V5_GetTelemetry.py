@@ -4,14 +4,30 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetr
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1 & 3 — F1.1, F1.5, F3.3, F3.4)
 DATA DE CRIACAO: 2026-02-18 06:45
-ULTIMA ATT: 2026-12-24T05:00:00Z (UTC)
-VERSAO: v5.32.1 (DATA-QUAL-02: mais 2 períodos de teste em quarentena)
+ULTIMA ATT: 2026-12-25T03:59:00Z (UTC)
+VERSAO: v5.33.0 (auditoria das Lambdas: erro de dependência vira 503, "última leitura" sem horário do futuro)
 =====================================================================================
 PROPÓSITO ARQUITETURAL:
 Função AWS Lambda acionada pelo Amazon API Gateway (`GET /telemetry`) para consultar
 séries temporais de telemetria armazenadas na tabela `AgroTelemetryData_V5` do Amazon
 DynamoDB, com validação estrita de propriedade Multi-Tenant (`owner_uid`) ou sessão
 temporária Zero-Credential (`demo_sid` e `demo_device_id`) via `private/demo_auth`.
+
+CHANGELOG v5.33.0 (2026-12-25, auditoria das Lambdas de 23/12, pacote `tel` 5.33.0):
+- ERR-CLASS-01: "não consegui conferir" deixa de virar "sem permissão". Falha do Firestore na leitura da
+  posse (titular ou convidado) respondia 403; agora responde 503 com `Retry-After` e
+  `reason="dependency_unavailable"`. DynamoDB limitando ou fora do ar na leitura respondia 500 sem
+  `Retry-After`; agora também é 503. Recusa de verdade (outra conta, sessão revogada) continua 403.
+- SCH-FUTURE-TS-01 (metade da GetTelemetry): a "última leitura" (pedido sem `start_time`/`end_time`)
+  passa a consultar `timestamp <= agora + MAX_FUTURE_CLOCK_SKEW_SEC` (padrão 60 s). Antes, uma leitura
+  gravada com o relógio adiantado ficava no topo e escondia as leituras boas até o tempo real alcançar
+  aquele horário. Consulta por período não muda (o fim da janela já vem do pedido).
+- OBS-SKIP-01: dia de resumo que não deu para ler (formato desconhecido ou corrompido) deixa de ser
+  pulado em silêncio: sai um WARN `telemetry_rollup_day_unreadable` com a quantidade, uma vez por pedido.
+- CFG-INT-01: as 11 variáveis numéricas passam a ser lidas com faixa; valor que não é número ou está fora
+  da faixa volta ao padrão e sai um WARN `config_env_invalid` só com o nome. Antes um valor inválido
+  impedia a função de carregar (todo pedido virava 502).
+- O campo `fw_backend` do log acompanha a versão.
 
 CHANGELOG v5.32.1 (2026-12-24, backlog DATA-QUAL-02 / TB-62):
 - Mesmo bloco QUARENTENA da TelemetryRollup 5.1.1: mais 2 períodos de teste do titular (05/11 08:15–09:15Z,
@@ -201,7 +217,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "GetTelemetry",
-        "fw_backend": "v5.32.1",
+        "fw_backend": "v5.33.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -232,25 +248,52 @@ for _flag_nome, _flag_valor in (("REQUIRE_AUTH", REQUIRE_AUTH), ("ENFORCE_DEVICE
     if not _flag_valor:
         _log("WARN", "security_flag_disabled", flag=_flag_nome)
 
-MAX_LIMIT = int(os.getenv("MAX_LIMIT", "200"))
-MAX_RANGE_LIMIT = int(os.getenv("MAX_RANGE_LIMIT", "3000"))
-MAX_RAW_SCAN_ITEMS = int(os.getenv("MAX_RAW_SCAN_ITEMS", "3000"))
-MAX_CHART_RAW_SCAN_ITEMS = int(os.getenv("MAX_CHART_RAW_SCAN_ITEMS", "6000"))
-MAX_INTERNAL_DYNAMO_PAGES = int(os.getenv("MAX_INTERNAL_DYNAMO_PAGES", "6"))
-MAX_TIME_WINDOW_SEC = int(os.getenv("MAX_TIME_WINDOW_SEC", str(90 * 86400)))
+def _env_number(name: str, default: float, min_val: float, max_val: float, *, as_float: bool = False) -> Any:
+    """v5.33.0 (CFG-INT-01): número do ambiente com faixa. Ausente = padrão. Valor que não é número, não é
+    finito ou está fora da faixa também volta ao padrão, com um WARN que traz só o NOME da variável
+    (nunca o valor). Antes era `int(os.getenv(...))` direto: um valor inválido impedia a função de carregar."""
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        parsed = float(str(raw).strip()) if as_float else int(str(raw).strip())
+    except (TypeError, ValueError):
+        parsed = None
+    if parsed is None or not math.isfinite(parsed) or parsed < min_val or parsed > max_val:
+        _log("WARN", "config_env_invalid", name=name)
+        return default
+    return parsed
 
-MAX_QUERY_TIME_SEC = float(os.getenv("MAX_QUERY_TIME_SEC", "2.5"))
-SAFE_REMAINING_TIME_MS = int(os.getenv("SAFE_REMAINING_TIME_MS", "1800"))
 
-OWNERSHIP_CACHE_TTL_SEC = int(os.getenv("OWNERSHIP_CACHE_TTL_SEC", "30"))
+def _env_int(name: str, default: int, min_val: int, max_val: int) -> int:
+    """Inteiro do ambiente dentro da faixa (ver `_env_number`)."""
+    return _env_number(name, default, min_val, max_val)
+
+
+MAX_LIMIT = _env_int("MAX_LIMIT", 200, 1, 1000)
+MAX_RANGE_LIMIT = _env_int("MAX_RANGE_LIMIT", 3000, 1, 10000)
+MAX_RAW_SCAN_ITEMS = _env_int("MAX_RAW_SCAN_ITEMS", 3000, 1, 20000)
+MAX_CHART_RAW_SCAN_ITEMS = _env_int("MAX_CHART_RAW_SCAN_ITEMS", 6000, 1, 20000)
+MAX_INTERNAL_DYNAMO_PAGES = _env_int("MAX_INTERNAL_DYNAMO_PAGES", 6, 1, 50)
+MAX_TIME_WINDOW_SEC = _env_int("MAX_TIME_WINDOW_SEC", 90 * 86400, 3600, 366 * 86400)
+
+MAX_QUERY_TIME_SEC = _env_number("MAX_QUERY_TIME_SEC", 2.5, 0.1, 25.0, as_float=True)
+SAFE_REMAINING_TIME_MS = _env_int("SAFE_REMAINING_TIME_MS", 1800, 0, 60000)
+
+OWNERSHIP_CACHE_TTL_SEC = _env_int("OWNERSHIP_CACHE_TTL_SEC", 30, 0, 3600)
 # Cache demo = 0s por padrão para garantir revogação imediata sincronizada com o Firestore
-DEMO_OWNERSHIP_CACHE_TTL_SEC = int(os.getenv("DEMO_OWNERSHIP_CACHE_TTL_SEC", "0"))
+DEMO_OWNERSHIP_CACHE_TTL_SEC = _env_int("DEMO_OWNERSHIP_CACHE_TTL_SEC", 0, 0, 300)
+# v5.33.0 (SCH-FUTURE-TS-01): quanto o horário de uma leitura pode passar do relógio da nuvem e ainda
+# entrar na "última leitura". Mesmo padrão do agendador 5.35.0.
+MAX_FUTURE_CLOCK_SKEW_SEC = _env_int("MAX_FUTURE_CLOCK_SKEW_SEC", 60, 0, 3600)
+# v5.33.0 (ERR-CLASS-01): espera sugerida quando o Firestore ou o DynamoDB não responderam (503).
+DEPENDENCY_RETRY_AFTER_SEC = 5
 FIRESTORE_INIT_RETRY_COOLDOWN_SEC = 15.0
 
 MIN_DOWNSAMPLE_POINTS = 10
 MAX_DOWNSAMPLE_POINTS = 1500
 
-TOKEN_TTL_SEC = int(os.getenv("TOKEN_TTL_SEC", "3600"))
+TOKEN_TTL_SEC = _env_int("TOKEN_TTL_SEC", 3600, 60, 86400)
 
 # v5.30.0 (CORS-02): o padrão tem só os domínios oficiais. Para testar o site local (localhost:5173),
 # coloque a origem na variável ALLOWED_ORIGINS; sem a variável, localhost não vale em produção.
@@ -621,6 +664,43 @@ def _get_firestore() -> Optional[Any]:
         return None
 
 
+class _OwnershipCheckUnavailable(Exception):
+    """v5.33.0 (ERR-CLASS-01): não deu para conferir a posse (Firestore fora, prazo, erro de leitura).
+    É diferente de "não tem permissão": quem chama responde 503 + Retry-After, não 403."""
+
+
+def _dependency_unavailable_response(event: Dict[str, Any]) -> Dict[str, Any]:
+    return build_response(
+        503,
+        {
+            "message": "Serviço temporariamente indisponível. Tente de novo em instantes.",
+            "reason": "dependency_unavailable",
+            "retry_after_sec": DEPENDENCY_RETRY_AFTER_SEC,
+        },
+        event,
+        extra_headers={
+            "Retry-After": str(DEPENDENCY_RETRY_AFTER_SEC),
+            "Access-Control-Expose-Headers": "Retry-After",
+        },
+    )
+
+
+def _is_dynamo_transient(exc: BaseException) -> bool:
+    """v5.33.0 (ERR-CLASS-01): o DynamoDB limitou ou não respondeu agora (o site pode tentar de novo)."""
+    code = ""
+    resposta = getattr(exc, "response", None)
+    if isinstance(resposta, dict) and isinstance(resposta.get("Error"), dict):
+        code = str(resposta["Error"].get("Code") or "")
+    if code in (
+        "ProvisionedThroughputExceededException", "ThrottlingException", "RequestLimitExceeded",
+        "InternalServerError", "ServiceUnavailable", "LimitExceededException",
+    ):
+        return True
+    return type(exc).__name__ in (
+        "EndpointConnectionError", "ConnectTimeoutError", "ReadTimeoutError", "ConnectionClosedError",
+    )
+
+
 def _assert_device_ownership(
     device_id: str,
     user_uid: str,
@@ -633,13 +713,15 @@ def _assert_device_ownership(
       - Operador Titular: `devices/{device_id}.owner_uid == user_uid` (cache 30s);
       - Sessão Demo: `devices/{device_id}/private/demo_auth` com `pass_claimed == True`,
         `now_epoch < expires_epoch` e `session_id == caller_demo_sid` (sem cache por padrão).
+    v5.33.0 (ERR-CLASS-01): devolve False só quando a resposta do Firestore diz que NÃO pode. Se a
+    leitura falhar, levanta `_OwnershipCheckUnavailable` (quem chama responde 503).
     """
     if not user_uid:
         return False
 
     db = _get_firestore()
     if db is None:
-        return False
+        raise _OwnershipCheckUnavailable("firestore_client_unavailable")
 
     now_mono = time.monotonic()
 
@@ -699,8 +781,8 @@ def _assert_device_ownership(
             )
             return True
         except Exception as e:
-            _log("ERROR", "demo_ownership_check_error", error=str(e))
-            return False
+            _log("ERROR", "demo_ownership_check_error", error_type=type(e).__name__, error=str(e))
+            raise _OwnershipCheckUnavailable("demo_auth_read_failed") from None
 
     # Caminho 2: Operador Titular (com cache positivo curto)
     cache_key = (device_id, user_uid)
@@ -728,8 +810,8 @@ def _assert_device_ownership(
         return is_owner
 
     except Exception as e:
-        _log("ERROR", "ownership_check_error", error=str(e))
-        return False
+        _log("ERROR", "ownership_check_error", error_type=type(e).__name__, error=str(e))
+        raise _OwnershipCheckUnavailable("device_read_failed") from None
 
 
 # =====================================================================================
@@ -1484,9 +1566,11 @@ def _agg_from_rollup(device_id: str, t_start: int, t_end: int, max_points: int, 
     slots: Dict[int, Tuple[int, Dict[str, Tuple[float, float, float, float]]]] = {}
     updated_at = 0
     days_ok = 0
+    days_unreadable = 0
     for raw_day in day_items:
         decoded = _agg_decode_day(raw_day)
         if decoded is None:
+            days_unreadable += 1
             continue
         days_ok += 1
         day_ts, payload = decoded
@@ -1513,6 +1597,9 @@ def _agg_from_rollup(device_id: str, t_start: int, t_end: int, max_points: int, 
                 except (TypeError, KeyError, IndexError, ValueError):
                     continue
             slots[ts] = (n_total, per)
+    if days_unreadable:
+        # v5.33.0 (OBS-SKIP-01): dia de resumo ilegível não some em silêncio (aviso contável, 1 por pedido).
+        _log("WARN", "telemetry_rollup_day_unreadable", days=days_unreadable, days_ok=days_ok)
     if days_ok == 0:
         return None
 
@@ -1698,19 +1785,19 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
 
     if ENFORCE_DEVICE_OWNERSHIP:
         if _get_firestore() is None:
-            return build_response(
-                503,
-                {"message": "Serviço de verificação temporariamente indisponível"},
-                event,
-            )
+            return _dependency_unavailable_response(event)
 
-        ok = _assert_device_ownership(
-            device_id=device_id,
-            user_uid=user_uid,
-            caller_demo_sid=auth_ctx.get("demo_sid", ""),
-            caller_demo_device_id=auth_ctx.get("demo_device_id", ""),
-            caller_is_demo_jwt=caller_is_demo,
-        )
+        try:
+            ok = _assert_device_ownership(
+                device_id=device_id,
+                user_uid=user_uid,
+                caller_demo_sid=auth_ctx.get("demo_sid", ""),
+                caller_demo_device_id=auth_ctx.get("demo_device_id", ""),
+                caller_is_demo_jwt=caller_is_demo,
+            )
+        except _OwnershipCheckUnavailable:
+            # v5.33.0 (ERR-CLASS-01): o Firestore não respondeu; nada foi lido da telemetria.
+            return _dependency_unavailable_response(event)
         if not ok:
             return build_response(403, {"message": "Forbidden"}, event)
 
@@ -1747,6 +1834,12 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
                     event,
                 )
             key_condition = key_condition & Key("timestamp").between(t_start, t_end)
+        else:
+            # v5.33.0 (SCH-FUTURE-TS-01): sem janela, a consulta devolve as leituras de MAIOR horário. Uma
+            # leitura gravada com o relógio adiantado ficaria no topo e esconderia as boas; o teto tira
+            # só o que está além da tolerância. A chave `timestamp` é numérica (o `between` acima já
+            # consulta com inteiros).
+            key_condition = key_condition & Key("timestamp").lte(int(time.time()) + int(MAX_FUTURE_CLOCK_SKEW_SEC))
 
         decoded_start_key: Optional[Dict[str, Any]] = None
         if next_token:
@@ -1846,6 +1939,10 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, Any]:
         return build_response(200, result, event)
 
     except Exception as e:
+        if _is_dynamo_transient(e):
+            # v5.33.0 (ERR-CLASS-01): limite ou instabilidade do DynamoDB = 503 + Retry-After, não 500.
+            _log("WARN", "dynamo_query_throttled", error_type=type(e).__name__)
+            return _dependency_unavailable_response(event)
         _log("ERROR", "dynamo_query_failed", error=str(e))
         return build_response(500, {"error": "Internal Server Error"}, event)
 

@@ -267,7 +267,7 @@ class TestStream(_Base):
         base = T0 + 4 * 900
         self.ddb.add(*[_bruta(base + i * 30, soil=40 + i, temp=20 + i * 0.1) for i in range(30)])
         r = self.chamar({"Records": [_registro(base + i * 30) for i in range(30)]})
-        self.assertEqual(r, {"ok": True, "days": 1, "raw_items": 30, "skipped": 0})
+        self.assertEqual(r, {"ok": True, "days": 1, "raw_items": 30, "skipped": 0, "unchanged": 0})
         item, p = self.resumo()
         self.assertEqual(p["n"][4], 30)
         self.assertEqual(sum(p["n"]), 30)
@@ -298,7 +298,8 @@ class TestStream(_Base):
         self.chamar(evento)
         item2, p2 = self.resumo()
         self.assertEqual(p1, p2)
-        self.assertEqual(item2["rev"]["N"], "2")
+        # v5.2.0 (ROLLUP-NOOP-WRITE-01): conteúdo igual não é regravado (antes o `rev` subia para 2)
+        self.assertEqual(item2["rev"]["N"], "1")
         self.assertEqual(item1["raw_count"], item2["raw_count"])
 
     def test_leitura_atrasada_corrige_so_o_intervalo_dela(self):
@@ -362,7 +363,7 @@ class TestStream(_Base):
             {"eventSource": "aws:dynamodb", "dynamodb": {"Keys": {"device_id": {"S": DEVICE}, "timestamp": {"N": "abc"}}}},
         ]
         r = self.chamar({"Records": ruins})
-        self.assertEqual(r, {"ok": True, "days": 0, "raw_items": 0, "skipped": 5})
+        self.assertEqual(r, {"ok": True, "days": 0, "raw_items": 0, "skipped": 5, "unchanged": 0})
         self.assertEqual(self.ddb.calls, [])
 
     def test_corrida_na_gravacao_tenta_de_novo(self):

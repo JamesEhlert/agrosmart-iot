@@ -363,7 +363,9 @@ def _check_command_rate_limits(
     ok, retry_after = _consume_rate_window("cmd_user", _hash_rate_subject(user_id), user_max, now_epoch)
     if not ok:
         return "user_rate_limited", retry_after
-    if action == "config":
+    # v5.48.0 (CMD-CFG-RL-PREAUTH-01): o convidado nunca pode `config` (a transação recusa com 403), então
+    # o pedido dele não gasta o limite da ESTAÇÃO; antes, 6 recusas dele deixavam o titular com 429.
+    if action == "config" and not is_demo:
         ok, retry_after = _consume_rate_window("cfg_dev", device_id, DEVICE_CONFIG_PER_MIN, now_epoch)
         if not ok:
             return "config_rate_limited", retry_after

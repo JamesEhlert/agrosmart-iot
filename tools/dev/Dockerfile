@@ -55,8 +55,10 @@ RUN cd /tmp/pio && pio pkg install -e esp32doit-devkit-v1 && rm -rf /tmp/pio
 # e o emulador do Firestore baixados aqui, para a suite das regras rodar sem baixar nada.
 COPY apps/web/package.json apps/web/package-lock.json /repo/apps/web/
 COPY docs/contratos/package.json docs/contratos/package-lock.json /repo/docs/contratos/
+COPY cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/package.json cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/package-lock.json /repo/cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/
 RUN cd /repo/apps/web && npm ci --no-audit --no-fund \
  && cd /repo/docs/contratos && npm ci --no-audit --no-fund \
+ && cd /repo/cloud/aws/lambdas/AgroSmart_Firebase_Authorizer && npm ci --ignore-scripts --no-audit --no-fund \
  && npx --yes firebase-tools@15.38.1 setup:emulators:firestore
 
 # Por ultimo o codigo (o .dockerignore deixa de fora node_modules, builds e qualquer arquivo de segredo).

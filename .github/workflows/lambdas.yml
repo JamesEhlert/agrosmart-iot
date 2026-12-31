@@ -44,6 +44,12 @@ jobs:
       - name: Check the authorizer (ES module)
         run: node --check cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/AgroSmart_Firebase_Authorizer.mjs
 
+      - name: Install the authorizer's only dependency (jose, pinned by the lockfile; no install scripts)
+        run: npm ci --prefix cloud/aws/lambdas/AgroSmart_Firebase_Authorizer --ignore-scripts --no-audit --no-fund
+
+      - name: Authorizer behaviour tests (node:test, generated keys, fake fetch, no network)
+        run: node --test cloud/aws/tests/authorizer/authorizer_v534.test.mjs 2>&1 | tee "$RUNNER_TEMP/authorizer.txt"
+
       - name: Unit tests
         run: python -B -m unittest discover -s cloud/aws/tests -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/unittest.txt"
 
@@ -59,6 +65,7 @@ jobs:
           {
             echo "### Cloud functions"
             echo '```'
+            grep -E '^# (tests|pass|fail) ' "$RUNNER_TEMP/authorizer.txt" 2>/dev/null || true
             grep -E '^(Ran |OK|FAILED)' "$RUNNER_TEMP/unittest.txt" || true
             tail -1 "$RUNNER_TEMP/pytest.txt" 2>/dev/null || true
             echo '```'

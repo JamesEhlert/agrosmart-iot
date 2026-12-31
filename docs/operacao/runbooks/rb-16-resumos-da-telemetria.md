@@ -18,7 +18,9 @@ resumo. Na pior hipótese o gráfico longo fica como era antes dos resumos.
 | Situação | O que acontece sem ninguém fazer nada |
 |---|---|
 | A função de resumos falha num lote | O lote é tentado de novo (até 10 vezes), dividido ao meio para isolar o registro ruim |
-| O mesmo aviso chega duas vezes | Nada muda: o intervalo é recalculado da leitura bruta e dá o mesmo resultado |
+| O mesmo aviso chega duas vezes | Nada muda: o intervalo é recalculado da leitura bruta, dá o mesmo resultado e, desde a 5.2.0, nem é regravado |
+| Um lote se perde de vez (10 tentativas ou 6 horas) | Desde a 5.2.0, o primeiro lote do dia seguinte (a partir de 00:30 UTC) confere o dia anterior inteiro contra a leitura bruta, conserta a diferença e registra `rollup_day_repaired` |
+| Um resumo gravado fica ilegível | Desde a 5.2.0, o dia inteiro é refeito da leitura bruta (`rollup_item_unreadable_full_day_recompute`), em vez de regravar só o intervalo tocado |
 | Leitura atrasada (fila do cartão SD) | Atualiza o intervalo do horário **da leitura**, mesmo dias depois |
 | Tabela de resumos ausente, vazia ou sem permissão | A função de leituras registra `telemetry_rollup_unavailable` ou `telemetry_rollup_empty_fallback_raw` e responde pelo caminho antigo |
 | Últimos 30 minutos | Sempre vêm da leitura bruta, então o resumo pode atrasar alguns minutos sem aparecer na tela |
@@ -32,6 +34,9 @@ resumo. Na pior hipótese o gráfico longo fica como era antes dos resumos.
    - `rollup_recompute_failed` (nível `ERROR`): um dia de uma estação não pôde ser recalculado (o campo `error` diz o tipo);
    - `rollup_stream_batch` com `failures` maior que zero: o lote teve falha e será tentado de novo;
    - `rollup_manual_rejected`: uma chamada manual com dia ou estação inválidos;
+   - `rollup_day_repaired` (nível `WARN`): a conferência diária achou diferença no dia anterior e consertou (um lote se perdeu);
+   - `rollup_day_close_failed` (nível `WARN`): a conferência diária falhou e será tentada de novo em 15 minutos;
+   - `rollup_stream_records_skipped` (nível `WARN`): registros com chave inválida foram ignorados;
    - nenhuma linha nos últimos 10 minutos com a estação ligada: o gatilho está parado.
 3. **Refazer os resumos** (seguro, pode repetir): `bash ~/infra6_aws_v1.sh BACKFILL < /dev/null`.
    Ele percorre do primeiro dia com leitura até hoje, regrava os resumos e **confere** dois dias fechados contra a

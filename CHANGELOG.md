@@ -12,6 +12,7 @@ uses [Semantic Versioning](https://semver.org/) with its own tag:
 | Telemetry summary function (AWS Lambda, Python) | `rollup-v` (since 5.0.0) | `cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/` |
 | Acknowledgement function (AWS Lambda, Python) | `ack-v` | `cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/` |
 | Scheduler (AWS Lambda, Python) | `sched-v` | `cloud/aws/lambdas/AgroSmart_Scheduler_Logic/` |
+| API authorizer (AWS Lambda, Node.js) | `auth-v` (since 5.34.0) | `cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/` |
 | Station firmware (ESP32) | `fw-v` | `firmware/station/` |
 | External supervisor firmware (ESP32-C3) | `sup` (version in its `platformio.ini`; published with a `repo-v` release) | `firmware/supervisor-c3/` |
 | Firestore rules | `rules-v` | `cloud/firebase/firestore.rules` |
@@ -21,7 +22,151 @@ This repository is generated from a private repository by an allowlist-based exp
 secret scanning (see [ADR 0005](docs/adr/0005-public-repo-generated-by-exporter.md)), so its
 history contains release snapshots rather than every working commit.
 
-## [repo 1.16.34] — Unreleased
+## [repo 1.16.35] — Unreleased
+
+### Fixed
+- **Supervisor build check in CI.** The first run of the ESP32-C3 build job rejected the field image because it could not
+  find the version text in it. That image is built without the boot log, the only place that prints the version, so the
+  check was wrong and the image was right. The version is now required in the bench build only, and the field build fails
+  if it carries the bench log.
+
+## [ack 5.39.0] — 2026-12-29
+
+### Fixed
+- **A valve that opened during an MQTT reconnection no longer stays shown as "reservation pending".** The `started`
+  acknowledgement only marked the valve as open when it came from the same MQTT session the presence function had
+  recorded. If the connection dropped and came back between the command and the acknowledgement, the command was
+  marked `started` but the device state stayed `valve_pending` until the irrigation ended, so the dashboard offered
+  "cancel reservation" while water was running. A `started` from another session now counts when it comes from the
+  **same boot**, the command owns the reservation, the station's timestamp is present (at most 120 s ahead) and the
+  irrigation should not have ended yet; the expected end is computed from the station's timestamp. An
+  acknowledgement from another boot never counts.
+
+- Per-step timestamps of a command are written to a real `status_ts` map. They were going to stray fields with a
+  dot in their name (`status_ts.started`), because a merge write does not split a dotted key.
+
+### Added
+- 24 tests (`cloud/aws/tests/test_ack_sessao_v539.py`).
+
+## [auth 5.34.0] — 2026-12-29
+
+First tagged release of the API authorizer, and the first one deployed by a script instead of by hand.
+
+### Fixed
+- **Google's public keys being unreachable no longer looks like an invalid token.** When the authorizer could not
+  fetch the keys that verify a Firebase ID token (network error, timeout, a non-200 or malformed answer), the request
+  was rejected as `Unauthorized`, so the web app said "your session expired" although the session was fine. A bad
+  token is still `401`; a key outage is now a different error (API Gateway answers `500`, "try again") and is logged
+  as `authorizer_dependency_unavailable`. Neither case authorizes the call.
+- The same for App Check keys: an outage is reported as `unavailable` instead of `invalid`, and in `enforce` mode it
+  no longer returns a Deny policy, which API Gateway would cache for minutes.
+- A function deployed without its project id answers `500` (broken configuration) instead of `401`.
+
+### Changed
+- **Logs carry no full user id and no method ARN.** Each line has the first 8 characters of the user id and a
+  truncated SHA-256, the same pseudonym the command and telemetry functions use, and the short route (`GET/telemetry`)
+  instead of the ARN with the account and API ids. The reason for a rejection is a code, never free text.
+- An unexpected error in the authorizer itself is logged as `authorizer_internal_error` instead of passing for a
+  rejected token.
+- The warm-up answer includes `version`.
+
+### Added
+- **`package.json` and `package-lock.json` pin the only dependency** (`jose`, exact version, sha512 integrity) and
+  Dependabot watches the folder. The deployment package is built from the lockfile.
+- **46 behaviour tests** (`cloud/aws/tests/authorizer/`, `node:test`, keys generated in the test, fake `fetch`, no
+  network): valid owner and guest tokens are allowed on the right resource; expired tokens, wrong audience or issuer,
+  algorithm confusion (HS256 signed with the public key, `none`), a missing or unknown key id, a signature from
+  another key and a tampered body are rejected; the three App Check modes; key outages; no personal data in any log
+  line. They run in the `Cloud functions` workflow on Node.js 20. Until now CI only checked the file's syntax.
+- New `auth-v` tag prefix.
+- Runbook RB-00 (alarm received) describes the second version of the "silent warnings" alarm: one metric filter per
+  function, seven functions instead of four, with the new countable warnings (`config_env_invalid`,
+  `presence_unknown_device_ignored`, `rollup_day_repaired`, `rollup_day_close_failed`,
+  `authorizer_dependency_unavailable`, `authorizer_internal_error`) and what to do for each. The authorizer runs on
+  Node.js, whose log lines reach CloudWatch with a timestamp and request id before the JSON, so its filter matches
+  the event name as text instead of as a JSON field.
+
+## [cmd 5.48.0] — 2026-12-29
+
+Hardening of the command function, from the full audit of the Lambda functions (2026-12-23).
+
+### Fixed
+- **A dependency failure is answered with 503, never 403 or 500.** When Firestore or AWS IoT cannot be reached the
+  API now returns `503` with `Retry-After` and `reason: dependency_unavailable`. "Off" and configuration requests
+  used to get `403` ("no permission") when the ownership check could not run, which is not true and made clients
+  give up. The same `command_id` can be retried safely: it never runs twice.
+- **A publish request refused by the cloud releases the valve reservation at once** (same rule as the scheduler
+  5.35.0). When delivery is uncertain the reservation is kept until it expires.
+- **A guest can no longer use up the station's configuration rate limit.** The per-station configuration bucket is
+  only consumed by the owner; guests were already refused, but each refused request used to count.
+- **Malformed pass-claim requests are rate limited before anything else**, so a burst of them gets `429` instead of
+  holding the function in its anti-enumeration delay.
+- **A deeply nested JSON body returns 400** instead of 500, and a `command_id` in the reserved `__x__` form is refused.
+
+### Tests
+- 35 new tests ([`test_sendcommand_v5_48_0.py`](cloud/aws/tests/caracterizacao/test_sendcommand_v5_48_0.py)); 23 of
+  them fail against the previous version. The API contract ([`openapi.yaml`](docs/contratos/openapi.yaml)) documents
+  the 503 response and the contract checker enforces it.
+
+## [tel 5.33.0] — 2026-12-29
+
+### Fixed
+- **A dependency failure is answered with 503** (with `Retry-After`): an ownership check that could not run and a
+  throttled or briefly unavailable DynamoDB used to be reported as `403` and `500`.
+- **"Latest reading" ignores readings from the future.** A request without a time window now asks for readings up
+  to "now + 60 s", so one reading from a station with a fast clock no longer shows up as the most recent one.
+- **Numeric environment variables are read safely** (an invalid or out-of-range value falls back to the default and
+  is logged by name only); the function can no longer fail to load because of a mistyped setting.
+- **An unreadable daily summary is logged** (`telemetry_rollup_day_unreadable`) instead of being skipped silently.
+
+### Tests
+- 22 new tests ([`test_get_telemetry_v533.py`](cloud/aws/tests/test_get_telemetry_v533.py)); 17 fail against the
+  previous version.
+
+## [presence 5.30.0] — 2026-12-29
+
+First tagged release of the presence function.
+
+### Fixed
+- **Presence from a station that is not registered no longer creates its document.** The document used to be created
+  without an owner, and since the Firestore rules only allow registration when the document does not exist, powering
+  a new station before registering it blocked the registration. The message is now counted and dropped
+  (`presence_unknown_device_ignored`); the first presence after registration is stored normally.
+- **A lost "birth" message heals itself.** The first heartbeat of a new boot (different boot id and a higher boot
+  counter) is now treated as the birth message: the cloud state of a valve left "open" by the previous boot is
+  closed, an expired reservation is released and the post-update check (verifying, confirmed or rolled back) runs.
+  A late heartbeat from an older boot never touches the current one.
+- **Station input is validated**: counters must be finite and within range (an infinite value used to raise and make
+  AWS retry the event), text fields must be text, and an invalid state is truncated in logs and responses.
+- **Numeric environment variables are read safely.**
+
+### Added
+- A warm-up event used by the deployment script. It neither reads nor writes station data and is ignored for events
+  that come from the IoT rule.
+
+### Tests
+- 66 new tests ([`test_presence_v530.py`](cloud/aws/tests/test_presence_v530.py)) with an in-memory Firestore; 30
+  fail against the previous version. Line coverage of the function went from 21 % to 91 %.
+
+## [rollup 5.2.0] — 2026-12-29
+
+The 15-minute summaries now repair themselves. The summary format is unchanged.
+
+### Fixed
+- **An unreadable stored summary is rebuilt from the raw readings.** It used to be treated as an empty day, and the
+  next reading rewrote only the intervals it touched, so the rest of the day disappeared until a manual backfill.
+- **A lost batch is repaired the next day.** After 10 attempts or 6 hours DynamoDB Streams drops a batch and nothing
+  used to redo it. Once a day (from 00:30 UTC) the first batch of each station now re-checks the whole previous day
+  against the raw readings, rewrites it if it differs (`rollup_day_repaired`) and marks it as checked. A failure of
+  this check never fails the batch. No new AWS resource or permission is needed.
+- **A redelivered batch with the same content is not written again** (three deliveries used to mean three writes).
+- **Stream records with an invalid key are logged as a countable warning.**
+
+### Tests
+- 38 new tests ([`test_telemetry_rollup_v520.py`](cloud/aws/tests/test_telemetry_rollup_v520.py)); 32 fail against
+  the previous version.
+
+## [repo 1.16.34] — 2026-12-29 (no tag of its own)
 
 ### Added
 - **Quality workflow** (`quality.yml`): Python lint with defect rules only (ruff), cppcheck on both firmwares, workflow lint (actionlint, zizmor), a
@@ -57,7 +202,7 @@ history contains release snapshots rather than every working commit.
   tells the real 40.7-hour outage of December 27: all 4,862 stored readings arrived, none twice, and 2 readings were lost
   before being stored.
 
-## [web 5.90.0] — Unreleased
+## [web 5.90.0] — 2026-12-29
 
 Structural batch of the front-end audit. No screen changes its layout.
 
@@ -113,7 +258,7 @@ Structural batch of the front-end audit. No screen changes its layout.
   field joins the guest projection in tel 5.34.0. Until then the projection test names it as decided and pending,
   and fails if the name is no longer read by the app or is already delivered.
 
-## [web 5.89.0] — Unreleased
+## [web 5.89.0] — 2026-12-29 (no tag of its own; shipped inside web 5.90.0)
 
 Second and third batches of the front-end audit: weight, tooling and accessibility guards.
 
@@ -152,8 +297,6 @@ Second and third batches of the front-end audit: weight, tooling and accessibili
 - 923 unit tests (79 files) and 30 end-to-end scenarios.
 
 ## [fw 5.35.3] — 2026-12-25
-
-### Fixed
 - **Air sensor readings are checked before they become telemetry.** The AHT20 sends a CRC-8 byte after each
   measurement; the firmware ignored it, so a single flipped bit on the I2C wire could become 149.8 °C on a chart. The
   read now takes 7 bytes, verifies the CRC (polynomial 0x31, init 0xFF), re-reads the same result once on a mismatch
@@ -162,12 +305,8 @@ Second and third batches of the front-end audit: weight, tooling and accessibili
 - **`sys.aht_ok` no longer says "ok" next to a failed reading.** A failed read is sent as 0 °C / 0 % (unchanged); the
   sensor used to be re-initialised in the same cycle, so the flag could be true. The sensor is now re-initialised
   before the next read, and the flag describes the reading it travels with.
-
 ## [fw 5.35.2] — 2026-12-25
-
 Shipped to the station as part of fw 5.35.3; there is no separate `fw-v5.35.2` tag.
-
-### Fixed
 - **Fast recovery when the MQTT TLS handshake runs out of memory.** After an automatic SD-card remount the heap can be
   left fragmented: plenty of free memory, but no contiguous block large enough for the TLS handshake. On 2026-12-18
   the station had a good Wi-Fi link and still stayed offline for 30 minutes (90 handshakes in a row failed with the
@@ -178,7 +317,6 @@ Shipped to the station as part of fw 5.35.3; there is no separate `fw-v5.35.2` t
   restarts allowed per 24 h. Network failures, timeouts and credential errors reset the streak: a restart would not
   help there, and the existing 30-minute and 6-hour rules still apply. The reason is reported as
   `sys.rb_why = "tls_mem"`.
-
 - **SD-card remounts that fragment the heap.** Six days of on-card black-box logs (2026-12-16 to 2026-12-21) showed
   37 failed write verifications of the telemetry queue: the card reported a successful write and the file did not
   grow. 33 were fixed by the second or third attempt; 4 ended in a card remount. The remount did not cure the failure
@@ -194,15 +332,12 @@ Shipped to the station as part of fw 5.35.3; there is no separate `fw-v5.35.2` t
   without reallocating; the likely cause of the memory cost was checked against the ESP-IDF 4.4.7 sources (the FAT
   context is freed and requested again, and the allocator rounds the request up, so the hole of the same size is not
   reused) but has not been measured on the board yet.
-
 - **OTA command left without a final answer after a power cut at the very end of the update.** When an update
   finished, the "download in progress" mark was erased before the "verification pending" record was written. A power
   cut between the two writes left the OTA command with no final ACK, and the app waited for its 15-minute warning.
   The record is now written first, and at boot a leftover mark for a command that already has a pending
   verification is dropped without a `failed` ACK: the verification of the new version answers. The failure path of
   the OTA is unchanged.
-
-### Added
 - **Slow crash warning (`sys.crash_slow`).** The crash-loop guard only sees crashes that happen within 10 minutes of
   boot. A station crashing every 20 minutes, or every time a watering ends, would restart forever without any signal
   of its own once the 24-hour OTA probation is over. A long-term count now works like a leaky bucket: each abnormal
@@ -236,7 +371,7 @@ Shipped to the station as part of fw 5.35.3; there is no separate `fw-v5.35.2` t
   Tailwind CSS and is not part of the deployed web app (`npm audit --omit=dev` reports 0). The generated CSS is
   byte-for-byte identical before and after the update.
 
-## [repo 1.16.28] — Unreleased
+## [repo 1.16.28] — 2026-12-29 (no tag of its own)
 
 ### Documentation
 - **General review of the documentation against the code** (requested by the owner, 2026-12-25). The previous review

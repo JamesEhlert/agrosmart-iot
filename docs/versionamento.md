@@ -6,17 +6,17 @@ parte tem a sua própria versão**, e uma mudança só aumenta a versão da part
 
 ## Componentes e onde a versão está escrita
 
-| Componente | Versão no ar (2026-12-28) | Tag | Onde a versão está no código |
+| Componente | Versão no ar (2026-12-29) | Tag | Onde a versão está no código |
 |---|---|---|---|
-| Firmware da estação | 5.35.3 (por OTA em 25/12; a estação ainda está na bancada) | `fw-vX.Y.Z` | `FW_VERSION` em [`platformio.ini`](../firmware/station/platformio.ini) (valor de reserva em [`app_config.h`](../firmware/station/include/config/app_config.h)) |
-| Site (painel web) | 5.88.0 | `web-vX.Y.Z` | `version` em [`apps/web/package.json`](../apps/web/package.json); o build injeta como `__APP_VERSION__` |
-| Comandos (Lambda SendCommand) | 5.47.0 | `cmd-vX.Y.Z` | cabeçalho `VERSAO:` e campo `fw_backend` da resposta, em [`AgroSmart_V5_SendCommand.py`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) (módulos em [`sendcommand/`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/sendcommand/README.md)) |
-| Confirmações (Lambda AckToFirestore) | 5.38.0 | `ack-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_V5_AckToFirestore.py`](../cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFirestore.py) |
+| Firmware da estação | 5.35.3 (por OTA em 25/12, publicada em 29/12; a estação ainda está na bancada) | `fw-vX.Y.Z` | `FW_VERSION` em [`platformio.ini`](../firmware/station/platformio.ini) (valor de reserva em [`app_config.h`](../firmware/station/include/config/app_config.h)) |
+| Site (painel web) | 5.90.0 | `web-vX.Y.Z` | `version` em [`apps/web/package.json`](../apps/web/package.json); o build injeta como `__APP_VERSION__` |
+| Comandos (Lambda SendCommand) | 5.48.0 | `cmd-vX.Y.Z` | cabeçalho `VERSAO:` e campo `fw_backend` da resposta, em [`AgroSmart_V5_SendCommand.py`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.py) (módulos em [`sendcommand/`](../cloud/aws/lambdas/AgroSmart_V5_SendCommand/sendcommand/README.md)) |
+| Confirmações (Lambda AckToFirestore) | 5.39.0 | `ack-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_V5_AckToFirestore.py`](../cloud/aws/lambdas/AgroSmart_V5_AckToFirestore/AgroSmart_V5_AckToFirestore.py) |
 | Agendador (Lambda Scheduler_Logic) | 5.35.0 | `sched-vX.Y.Z` | cabeçalho `VERSAO:` em [`AgroSmart_Scheduler_Logic.py`](../cloud/aws/lambdas/AgroSmart_Scheduler_Logic/AgroSmart_Scheduler_Logic.py) |
-| Presença (Lambda PresenceToFirestore) | 5.29.1 | `presence-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` |
-| Leituras (Lambda GetTelemetry) | 5.32.1 | `tel-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` e campo `fw_backend` dos logs, em [`AgroSmart_V5_GetTelemetry.py`](../cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetry.py) |
-| Resumos da telemetria (Lambda TelemetryRollup) | 5.1.1 | `rollup-vX.Y.Z` (desde 5.0.0) | cabeçalho `VERSAO:` e constante `VERSAO`, em [`AgroSmart_V5_TelemetryRollup.py`](../cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/AgroSmart_V5_TelemetryRollup.py) |
-| Autorizador (Lambda Node.js) | 5.33.0 | — | cabeçalho `VERSAO:` (o cabeçalho ainda diz 5.32.0; o código no ar é o de 23/11, 5.33.0) |
+| Presença (Lambda PresenceToFirestore) | 5.30.0 | `presence-vX.Y.Z` (desde 5.30.0) | cabeçalho `VERSAO:` |
+| Autorizador (Lambda Node.js) | 5.34.0 | `auth-vX.Y.Z` (desde 5.34.0) | cabeçalho `VERSAO:`, constante `VERSION` e `version` do `package.json`, em [`AgroSmart_Firebase_Authorizer`](../cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/) (um teste confere que os três dizem o mesmo) |
+| Leituras (Lambda GetTelemetry) | 5.33.0 | `tel-vX.Y.Z` (desde 5.29.0) | cabeçalho `VERSAO:` e campo `fw_backend` dos logs, em [`AgroSmart_V5_GetTelemetry.py`](../cloud/aws/lambdas/AgroSmart_V5_GetTelemetry/AgroSmart_V5_GetTelemetry.py) |
+| Resumos da telemetria (Lambda TelemetryRollup) | 5.2.0 | `rollup-vX.Y.Z` (desde 5.0.0) | cabeçalho `VERSAO:` e constante `VERSAO`, em [`AgroSmart_V5_TelemetryRollup.py`](../cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/AgroSmart_V5_TelemetryRollup.py) |
 | Regras do Firestore | 5.37.0 | `rules-vX.Y.Z` | comentário `VERSAO:` no topo de [`firestore.rules`](../cloud/firebase/firestore.rules) |
 | Repositório (CI, documentação, testes publicados) | topo do CHANGELOG (depois da `repo-v1.16.15` as versões do repositório saem junto das outras publicações, sem tag própria) | `repo-vX.Y.Z` | [`CHANGELOG.md`](../CHANGELOG.md) |
 | Supervisor externo ESP32-C3 | 1.0.0 (código; ainda não gravado na placa) | — (publicado junto de uma `repo-v`) | `SUP_VERSION` em [`platformio.ini`](../firmware/supervisor-c3/platformio.ini) do supervisor |

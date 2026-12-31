@@ -354,8 +354,10 @@ class HandlerTests(unittest.TestCase):
     def test_versao_no_cabecalho_e_no_log(self):
         with open(AK.__file__, encoding="utf-8") as fonte:
             texto = fonte.read()
-        self.assertIn("VERSAO: v5.38.0", texto)
-        self.assertIn('"fw_backend": "v5.38.0"', texto)
+        # A versão exata é cobrada pelo teste da versão mais nova; aqui só que cabeçalho e log dizem o mesmo.
+        versao = re.search(r"^VERSAO: (v5\.\d+\.\d+)", texto, re.M).group(1)
+        self.assertGreaterEqual(tuple(int(n) for n in versao[1:].split(".")), (5, 38, 0))
+        self.assertIn(f'"fw_backend": "{versao}"', texto)
 
 
 if __name__ == "__main__":

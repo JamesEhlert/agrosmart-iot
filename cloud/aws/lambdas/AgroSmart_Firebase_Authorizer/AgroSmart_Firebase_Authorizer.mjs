@@ -2,10 +2,10 @@
  * =====================================================================================
  * ARQUIVO: backend/LambdasFuncs/AgroSmart_Firebase_Authorizer/AgroSmart_Firebase_Authorizer.mjs
  * PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
- * RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 1C — Flag Legada Demo Pass)
+ * RESPONSAVEL PELA ALTERACAO: Auditoria das Lambdas de 23/12/2026 (pacote 3j do backlog)
  * DATA DE CRIACAO: 2026-02-18 05:30
- * ULTIMA ATT: 2026-11-23T09:00:00Z (UTC)
- * VERSAO: v5.32.0 (Fase 2C - Firebase App Check + Authorizer TOKEN/REQUEST)
+ * ULTIMA ATT: 2026-12-25T04:32:00Z (UTC)
+ * VERSAO: v5.34.0 (chaves do Google fora do ar nao viram "token invalido"; log sem UID inteiro)
  * =====================================================================================
  * PROPÓSITO ARQUITETURAL:
  * Custom Authorizer do Amazon API Gateway (ES Module compatível com Node.js 20 e 22)
@@ -18,6 +18,27 @@
  *   3. Controlar o trânsito legado de códigos de convite de uso único (`AGRO-XXXX-XXXX`)
  *      em `POST /command` via flag `ACCEPT_DEMO_PASS_ON_COMMAND` (padrão `"true"`),
  *      permitindo desativação controlada após migração do web app para `POST /demo/claim`.
+ *
+ * CHANGELOG v5.34.0 (2026-12-25, auditoria das Lambdas):
+ * - AUTH-JWKS-ERR-01: falha ao BUSCAR as chaves publicas do Google (rede, prazo, resposta
+ *   invalida) deixa de ser tratada como token invalido. Token com defeito continua saindo
+ *   como `Unauthorized` (401, "entre de novo"); chave indisponivel sai como outro erro
+ *   (o API Gateway devolve 500, "tente de novo") e registra `authorizer_dependency_unavailable`
+ *   em nivel ERROR. Em nenhum dos dois casos a chamada e autorizada.
+ * - O mesmo para o App Check: chave indisponivel vira status `unavailable` (antes `invalid`);
+ *   no modo `enforce` isso nao gera mais uma politica Deny (que o API Gateway guardaria em
+ *   cache e bloquearia o usuario por minutos por causa de uma falha passageira).
+ * - Funcao sem `FIREBASE_PROJECT_ID` (configuracao quebrada) tambem responde 500, nao 401.
+ * - Erro inesperado do proprio codigo vira `authorizer_internal_error` (ERROR, so o nome da
+ *   classe do erro) em vez de se disfarcar de token recusado.
+ * - LOG-MIN-01 / LOG-DETAIL-01: o log nao leva mais o UID inteiro (`uid8` + `uid_hash`, igual
+ *   a SendCommand e a GetTelemetry) nem o `method_arn` (conta e ID da API); vai so a rota
+ *   curta (`route`). O motivo da recusa vai como codigo (`reason`), nunca como texto livre.
+ * - O aquecimento devolve `version`. O cabecalho dizia 5.32.0 com o codigo ja na 5.33.0 (VER-01).
+ * - AUTH-DEP-01: `package.json` e `package-lock.json` ao lado deste arquivo fixam a versao da
+ *   biblioteca `jose`; o pacote de deploy e montado a partir deles (tools/aws).
+ *
+ * CHANGELOG v5.33.0 (2026-11-23): aquecimento (`{"agrosmart_warmup": true}`), ver o fim do arquivo.
  *
  * CHANGELOG v5.32.0 (2026-11-23, Fase 2C.2):
  * - Aceita eventos TOKEN (legado) e REQUEST. No tipo REQUEST le os cabecalhos
@@ -42,7 +63,10 @@
  * =====================================================================================
  */
 
+import { createHash } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const VERSION = "5.34.0";
 
 const PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || "").trim();
 const ISSUER = PROJECT_ID ? `https://securetoken.google.com/${PROJECT_ID}` : null;
@@ -100,12 +124,105 @@ function logJson(level, eventName, fields = {}) {
   const payload = {
     level,
     component: "FirebaseAuthorizer",
-    fw_backend: "v5.33.0",
+    fw_backend: `v${VERSION}`,
     event_name: eventName,
     ts: new Date().toISOString(),
     ...fields,
   };
   console.log(JSON.stringify(payload));
+}
+
+// ---------------------------------------------------------------------------------
+// v5.34.0 — LOG-MIN-01: o UID nunca vai inteiro para o log.
+// `uid8` = 8 primeiros caracteres (o titular reconhece "sou eu"); `uid_hash` = SHA-256
+// truncado em 12 hex, o mesmo pseudonimo usado pela SendCommand e pela GetTelemetry,
+// para correlacionar as linhas das tres funcoes sem o UID.
+// ---------------------------------------------------------------------------------
+function uidFields(uid) {
+  const clean = String(uid ?? "").trim();
+  return {
+    uid8: clean.slice(0, 8),
+    uid_hash: createHash("sha256").update(clean, "utf8").digest("hex").slice(0, 12),
+  };
+}
+
+// ---------------------------------------------------------------------------------
+// v5.34.0 — AUTH-JWKS-ERR-01: tres saidas diferentes para a conferencia do token.
+//   TokenRejected          -> o TOKEN tem defeito (vencido, assinatura, emissor...). 401.
+//   DependencyUnavailable  -> nao deu para BUSCAR as chaves publicas do Google, ou a
+//                             configuracao da funcao esta quebrada. 500.
+//   qualquer outro erro    -> defeito do proprio codigo. 500, com log proprio.
+// Nenhuma delas autoriza a chamada.
+// ---------------------------------------------------------------------------------
+class TokenRejected extends Error {
+  constructor(reason = "rejected") {
+    super("Unauthorized");
+    this.name = "TokenRejected";
+    this.reason = reason;
+  }
+}
+
+class DependencyUnavailable extends Error {
+  constructor(reason = "unknown") {
+    super("AuthorizerUnavailable");
+    this.name = "DependencyUnavailable";
+    this.reason = reason;
+  }
+}
+
+// Codigos da biblioteca `jose` que significam "este token nao serve". Tudo o que o dono do
+// token controla (cabecalho, corpo, assinatura, `kid`) cai aqui e sai como 401.
+const TOKEN_FAULT_CODES = new Set([
+  "ERR_JWT_EXPIRED",
+  "ERR_JWT_CLAIM_VALIDATION_FAILED",
+  "ERR_JWT_INVALID",
+  "ERR_JWS_INVALID",
+  "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+  "ERR_JOSE_ALG_NOT_ALLOWED",
+  "ERR_JOSE_NOT_SUPPORTED",
+  "ERR_JWKS_NO_MATCHING_KEY",
+  "ERR_JWKS_MULTIPLE_MATCHING_KEYS",
+]);
+
+function safeCode(value, fallback) {
+  const text = typeof value === "string" && value ? value : fallback;
+  return String(text).replace(/[^A-Za-z0-9_:.-]/g, "_").slice(0, 80);
+}
+
+/**
+ * Separa "token com defeito" de "nao consegui buscar as chaves". Devolve so codigos
+ * (nunca o texto do erro, que pode trazer endereco ou pedaco do token).
+ */
+function classifyVerifyError(err) {
+  const code = typeof err?.code === "string" ? err.code : "";
+  if (TOKEN_FAULT_CODES.has(code)) {
+    const claim = typeof err?.claim === "string" ? `:${err.claim}` : "";
+    return { kind: "token", reason: safeCode(`${code}${claim}`, "ERR_JWT_INVALID") };
+  }
+  // Prazo estourado (ERR_JWKS_TIMEOUT), resposta que nao e 200 ou nao e JSON (ERR_JOSE_GENERIC),
+  // conjunto de chaves malformado (ERR_JWKS_INVALID) e falha de rede (TypeError do fetch).
+  return { kind: "dependency", reason: safeCode(code || err?.name, "Error") };
+}
+
+/**
+ * Confere o ID Token do Firebase. Lanca TokenRejected ou DependencyUnavailable.
+ */
+async function verifyFirebaseIdToken(token) {
+  try {
+    const { payload } = await jwtVerify(token, JWKS, {
+      issuer: ISSUER,
+      audience: PROJECT_ID,
+      algorithms: ["RS256"],
+      clockTolerance: 5,
+    });
+    return payload;
+  } catch (err) {
+    const verdict = classifyVerifyError(err);
+    if (verdict.kind === "token") {
+      throw new TokenRejected(verdict.reason);
+    }
+    throw new DependencyUnavailable(`firebase_auth_keys:${verdict.reason}`);
+  }
 }
 
 /**
@@ -212,7 +329,7 @@ function routeForLog(methodArn) {
 
 /**
  * Verifica o token do Firebase App Check. Nunca lanca excecao; nunca registra o token.
- * Retorna { status: "valid"|"missing"|"invalid"|"off"|"unavailable", reason?, app? }.
+ * Retorna { status: "valid"|"missing"|"invalid"|"off"|"unavailable", reason?, app?, keysUnavailable? }.
  */
 async function verifyAppCheckToken(rawToken, headersAvailable) {
   if (APPCHECK_MODE === "off") {
@@ -246,9 +363,16 @@ async function verifyAppCheckToken(rawToken, headersAvailable) {
     }
     return { status: "valid", app: appId.slice(-24) };
   } catch (err) {
-    const code = typeof err?.code === "string" ? err.code : "verify_error";
-    const claim = typeof err?.claim === "string" ? `:${err.claim}` : "";
-    return { status: "invalid", reason: `${code}${claim}`.slice(0, 80) };
+    const verdict = classifyVerifyError(err);
+    if (verdict.kind === "token") {
+      return { status: "invalid", reason: verdict.reason };
+    }
+    // v5.34.0: chave do App Check indisponivel nao e atestado invalido.
+    return {
+      status: "unavailable",
+      reason: `keys_unavailable:${verdict.reason}`.slice(0, 80),
+      keysUnavailable: true,
+    };
   }
 }
 
@@ -259,13 +383,13 @@ const agrosmartMainHandler = async (event, context) => {
   try {
     if (!PROJECT_ID || !ISSUER) {
       logJson("ERROR", "authorizer_missing_project_id", { request_id: requestId });
-      throw new Error("Unauthorized");
+      throw new DependencyUnavailable("config:firebase_project_id");
     }
 
     const methodArn = event?.methodArn;
     if (typeof methodArn !== "string" || !methodArn.trim()) {
       logJson("WARN", "authorizer_missing_method_arn", { request_id: requestId });
-      throw new Error("Unauthorized");
+      throw new TokenRejected();
     }
 
     const isRequestEvent = event?.type === "REQUEST";
@@ -283,7 +407,7 @@ const agrosmartMainHandler = async (event, context) => {
       logJson("WARN", "authorizer_empty_or_oversized_token", {
         request_id: requestId,
       });
-      throw new Error("Unauthorized");
+      throw new TokenRejected();
     }
 
     // 1. Fluxo Legado Zero-Credential de Resgate de Passe (controlado por ACCEPT_DEMO_PASS_ON_COMMAND)
@@ -292,17 +416,17 @@ const agrosmartMainHandler = async (event, context) => {
       if (!ACCEPT_DEMO_PASS_ON_COMMAND) {
         logJson("WARN", "authorizer_demo_pass_legacy_disabled", {
           request_id: requestId,
-          method_arn: methodArn,
+          route: routeForLog(methodArn),
         });
-        throw new Error("Unauthorized");
+        throw new TokenRejected();
       }
 
       if (!isPostCommandMethodArn(methodArn)) {
         logJson("WARN", "authorizer_demo_pass_invalid_route", {
           request_id: requestId,
-          method_arn: methodArn,
+          route: routeForLog(methodArn),
         });
-        throw new Error("Unauthorized");
+        throw new TokenRejected();
       }
 
       const elapsedMs = Math.round((performance.now() - startMs) * 100) / 100;
@@ -323,19 +447,14 @@ const agrosmartMainHandler = async (event, context) => {
       logJson("WARN", "authorizer_malformed_jwt_token", {
         request_id: requestId,
       });
-      throw new Error("Unauthorized");
+      throw new TokenRejected();
     }
 
-    const { payload } = await jwtVerify(token, JWKS, {
-      issuer: ISSUER,
-      audience: PROJECT_ID,
-      algorithms: ["RS256"],
-      clockTolerance: 5,
-    });
+    const payload = await verifyFirebaseIdToken(token);
 
     if (typeof payload.exp !== "number" || typeof payload.iat !== "number") {
       logJson("WARN", "authorizer_missing_exp_or_iat", { request_id: requestId });
-      throw new Error("Unauthorized");
+      throw new TokenRejected();
     }
 
     const rawUid = payload.user_id || payload.sub;
@@ -343,7 +462,7 @@ const agrosmartMainHandler = async (event, context) => {
 
     if (!uid || uid === "user" || uid === "demo-pass-claim" || uid.length > 128) {
       logJson("WARN", "authorizer_invalid_uid_claim", { request_id: requestId });
-      throw new Error("Unauthorized");
+      throw new TokenRejected();
     }
 
     const demoSid =
@@ -367,26 +486,26 @@ const agrosmartMainHandler = async (event, context) => {
       if (!demoSid || !demoDeviceId) {
         logJson("WARN", "authorizer_demo_jwt_missing_claims", {
           request_id: requestId,
-          user_id: uid,
+          ...uidFields(uid),
           has_demo_sid: Boolean(demoSid),
           has_demo_device_id: Boolean(demoDeviceId),
         });
-        throw new Error("Unauthorized");
+        throw new TokenRejected();
       }
     } else {
       if (!tokenEmail || !ALLOWED_OWNER_EMAILS.has(tokenEmail)) {
         logJson("WARN", "authorizer_untrusted_operator_blocked", {
           request_id: requestId,
-          user_id: uid,
+          ...uidFields(uid),
         });
-        throw new Error("Unauthorized");
+        throw new TokenRejected();
       }
       if (payload.email_verified !== true) {
         logJson("WARN", "authorizer_owner_email_unverified", {
           request_id: requestId,
-          user_id: uid,
+          ...uidFields(uid),
         });
-        throw new Error("Unauthorized");
+        throw new TokenRejected();
       }
     }
 
@@ -401,6 +520,11 @@ const agrosmartMainHandler = async (event, context) => {
       route: routeForLog(methodArn),
       is_demo_token: isDemoBool,
     });
+    if (APPCHECK_MODE === "enforce" && appCheck.keysUnavailable) {
+      // Falha passageira das chaves: erro (500, "tente de novo") em vez de uma politica Deny,
+      // que o API Gateway guardaria em cache e seguraria o usuario por minutos.
+      throw new DependencyUnavailable(`app_check_keys:${appCheck.reason}`);
+    }
     if (APPCHECK_MODE === "enforce" && appCheck.status !== "valid") {
       logJson("WARN", "authorizer_appcheck_denied", {
         request_id: requestId,
@@ -416,7 +540,7 @@ const agrosmartMainHandler = async (event, context) => {
 
     logJson("INFO", "authorizer_token_verified", {
       request_id: requestId,
-      user_id: uid,
+      ...uidFields(uid),
       is_demo_token: isDemoBool,
       has_demo_sid: Boolean(demoSid),
       demo_device_id: demoDeviceId || undefined,
@@ -436,12 +560,31 @@ const agrosmartMainHandler = async (event, context) => {
     });
   } catch (err) {
     const elapsedMs = Math.round((performance.now() - startMs) * 100) / 100;
-    logJson("WARN", "authorizer_token_rejected", {
+    if (err instanceof TokenRejected) {
+      logJson("WARN", "authorizer_token_rejected", {
+        request_id: requestId,
+        error: "Unauthorized",
+        reason: err.reason,
+        elapsed_ms: elapsedMs,
+      });
+      // "Unauthorized" e o unico texto que faz o API Gateway responder 401.
+      throw new Error("Unauthorized");
+    }
+    if (err instanceof DependencyUnavailable) {
+      logJson("ERROR", "authorizer_dependency_unavailable", {
+        request_id: requestId,
+        reason: err.reason,
+        elapsed_ms: elapsedMs,
+      });
+      // Qualquer outro texto: o API Gateway responde 500 e nao autoriza.
+      throw new Error("AuthorizerUnavailable");
+    }
+    logJson("ERROR", "authorizer_internal_error", {
       request_id: requestId,
-      error: String(err?.message || err),
+      reason: safeCode(err?.name, "Error"),
       elapsed_ms: elapsedMs,
     });
-    throw new Error("Unauthorized");
+    throw new Error("AuthorizerError");
   }
 };
 
@@ -461,7 +604,7 @@ export const handler = async (event, context) => {
     if (falhas > 0) {
       logJson("WARN", "warmup_jwks_reload_failed", { falhas });
     }
-    return { warmup: "ok", jwks_falhas: falhas, ms: Math.round(performance.now() - t0) };
+    return { warmup: "ok", version: VERSION, jwks_falhas: falhas, ms: Math.round(performance.now() - t0) };
   }
   return agrosmartMainHandler(event, context);
 };

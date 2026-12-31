@@ -11,7 +11,10 @@ info:
     **Autenticação.** `/command` e `/telemetry` exigem `Authorization: Bearer <token do Firebase>`.
     Um *Authorizer* confere o token antes da Lambda; a Lambda confere de novo se aquele usuário tem
     direito àquela estação (contra IDOR/BOLA). `/demo/claim` não tem Authorizer: é a porta de entrada
-    do convidado e tem limites próprios (RN-051).
+    do convidado e tem limites próprios (RN-051). `401` quer dizer token ausente, vencido ou inválido
+    (entre de novo). Se o Authorizer não conseguir conferir o token por uma falha passageira (as chaves
+    públicas do Google fora do ar), a resposta é `500` do próprio API Gateway, sem corpo útil: vale
+    tentar de novo, a sessão continua boa (autorizador 5.34.0).
 
     **Erros.** O corpo de erro sempre tem `message` (texto para a pessoa). Quando existe, `reason` é
     um código estável para o programa e `retry_after_sec` diz quanto esperar. Erros internos nunca
@@ -458,7 +461,7 @@ components:
         reason:
           type: string
           description: Código estável para o programa.
-          examples: [demo_duration_limit, demo_quota_exhausted, demo_cooldown, device_rate_limited, user_rate_limited, config_rate_limited, app_check_failed]
+          examples: [demo_duration_limit, demo_quota_exhausted, demo_cooldown, device_rate_limited, user_rate_limited, config_rate_limited, app_check_failed, dependency_unavailable]
         retry_after_sec: { type: integer }
     ErroValvulaOcupada:
       type: object
@@ -501,7 +504,15 @@ components:
           schema: { $ref: '#/components/schemas/Erro' }
           example: { message: Erro interno na Lambda }
     Indisponivel:
-      description: Um serviço necessário (Firestore, emissão de token) está temporariamente fora; nada foi executado.
+      description: |
+        Um serviço necessário (Firestore, DynamoDB, IoT Core, emissão de token) não respondeu agora. Vem com
+        `Retry-After` e, nas rotas `/command` e `/telemetry`, com `reason: dependency_unavailable`. Não é
+        falta de permissão (isso é 403): o pedido pode ser repetido, e no `/command` o mesmo `command_id`
+        nunca executa duas vezes.
+      headers:
+        Retry-After:
+          schema: { type: integer }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Erro' }
+          example: { message: Serviço temporariamente indisponível. Tente de novo em instantes., reason: dependency_unavailable, retry_after_sec: 5 }

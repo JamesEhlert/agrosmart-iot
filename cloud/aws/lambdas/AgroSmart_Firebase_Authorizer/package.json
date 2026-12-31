@@ -1,0 +1,13 @@
+{
+  "name": "agrosmart-firebase-authorizer",
+  "version": "5.34.0",
+  "private": true,
+  "description": "AgroSmart V5 - autorizador do API Gateway (Firebase ID Token + App Check). A unica dependencia e a biblioteca jose, fixada aqui e no package-lock.json (AUTH-DEP-01).",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
+  }
+}

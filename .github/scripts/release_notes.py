@@ -39,6 +39,8 @@ COMPONENTS = {
     # rollup 5.0.0 (18/12/2026, DATA-01): the function that keeps the 15-minute summaries of the telemetry.
     "rollup": ("Telemetry summary function", ("rollup", "telemetryrollup"),
                "cloud/aws/lambdas/AgroSmart_V5_TelemetryRollup/"),
+    # auth 5.34.0 (25/12/2026): the API authorizer gets its own tag with its first scripted deploy.
+    "auth": ("API authorizer", ("auth", "authorizer"), "cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/"),
 }
 TAG_RE = re.compile(r"^(?P<comp>" + "|".join(COMPONENTS) + r")-v(?P<ver>\d+\.\d+\.\d+)$")
 # Shaped like a component tag ("abc-v1.2.0") but with a prefix COMPONENTS does not know: an error, not a skip.

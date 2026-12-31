@@ -7,7 +7,7 @@
 
 | Alarme | Dispara quando | Primeira suspeita | Vá para |
 |---|---|---|---|
-| `AgroSmart-Erros-Lambdas` | Qualquer função (inclusive o autorizador) registrou 1 erro em 5 min | Deploy recente, credencial do Google, Firestore ou DynamoDB fora. **Esperado em todo deploy de Lambda:** o teste de borda "token falso" faz o autorizador recusar o token, e a AWS conta isso como 1 erro (OBS-AUTH-NOISE-01); se o log do autorizador mostra só `authorizer_token_rejected` no horário do deploy, não há nada a fazer | Passo 2; se houve deploy, [RB-08](rb-08-desfazer-deploy-lambda.md) |
+| `AgroSmart-Erros-Lambdas` | Qualquer função (inclusive o autorizador) registrou 1 erro em 5 min | Deploy recente, credencial do Google, Firestore ou DynamoDB fora. **Esperado em todo deploy de Lambda:** o teste de borda "token falso" faz o autorizador recusar o token, e a AWS conta isso como 1 erro (OBS-AUTH-NOISE-01); se o log do autorizador mostra só `authorizer_token_rejected` no horário do deploy, não há nada a fazer. A partir do autorizador 5.34.0, os eventos que pedem ação são outros dois: `authorizer_dependency_unavailable` (as chaves públicas do Google não responderam; a API devolve 500 e o site pede para tentar de novo; costuma passar sozinho, e se durar mais de 15 min confira o estado do Firebase) e `authorizer_internal_error` (defeito do código: desfazer o deploy) | Passo 2; se houve deploy, [RB-08](rb-08-desfazer-deploy-lambda.md) |
 | `AgroSmart-V5-IoT-Regras-Erros` | Uma regra do IoT não conseguiu entregar uma mensagem da estação | Tabela indisponível, mensagem fora do formato ou permissão | [RB-09](rb-09-reprocessar-regra-iot.md) |
 | `AgroSmart-Scheduler-Parado` | O agendador não rodou nenhuma vez no período | Gatilho de 1 minuto desligado ou função com erro antes de começar | Passo 2 com a função do agendador; FM-22 |
 | `AgroSmart-API-5XX` | A API devolveu 5 ou mais erros de servidor | Mesmo que erros das Lambdas | Passo 2 |
@@ -48,15 +48,19 @@ alarmes de 4XX e de tokens recusados.
    vier vazio mas o alarme disparou, troque o filtro por
    `--filter-pattern '?Traceback ?"Task timed out" ?"[ERROR]"'`.
 
-   **2b. Alarme `AgroSmart-V5-Avisos-Silenciosos`.** Ele soma linhas de 11 eventos em 4 funções (agendador, ACK,
-   comandos e leituras). Para saber qual evento foi, filtre pelo mesmo padrão nas 4 funções (o filtro de métrica
-   `AgroSmart-V5-AvisosSilenciosos` de cada grupo de log mostra o padrão inteiro):
+   **2b. Alarme `AgroSmart-V5-Avisos-Silenciosos`.** Ele soma linhas de log de eventos escolhidos: 11 eventos em
+   4 funções (agendador, ACK, comandos e leituras) desde a primeira versão e, depois que a segunda versão do
+   pacote for aplicada, 17 eventos em 7 funções (entram presença, resumos e autorizador), com um padrão próprio
+   em cada função. Para saber qual evento foi, filtre cada função pelo padrão do filtro de métrica
+   `AgroSmart-V5-AvisosSilenciosos` do grupo de log dela (função sem filtro é pulada):
 
    ```bash
-   for FN in AgroSmart_Scheduler_Logic AgroSmart_V5_AckToFirestore AgroSmart_V5_SendCommand AgroSmart_V5_GetTelemetry; do
+   for FN in AgroSmart_Scheduler_Logic AgroSmart_V5_AckToFirestore AgroSmart_V5_SendCommand AgroSmart_V5_GetTelemetry \
+             AgroSmart_V5_PresenceToFirestore AgroSmart_V5_TelemetryRollup AgroSmart_Firebase_Authorizer; do
      echo "== $FN"
      P=$(aws logs describe-metric-filters --log-group-name "/aws/lambda/$FN" \
          --filter-name-prefix AgroSmart-V5-AvisosSilenciosos --query 'metricFilters[0].filterPattern' --output text)
+     [ -z "$P" ] || [ "$P" = "None" ] && { echo "(sem filtro neste grupo)"; continue; }
      aws logs filter-log-events --log-group-name "/aws/lambda/$FN" \
        --start-time $(( ($(date +%s) - 3600) * 1000 )) --filter-pattern "$P" \
        --query 'events[].message' --output text | head -20
@@ -73,6 +77,10 @@ alarmes de 4XX e de tokens recusados.
    | `cmd_rate_limit_fallback_ram`, `demo_rate_limit_fallback_ram` | A tabela de limites falhou e os limites passaram a valer só na memória da função | Confira a tabela `AgroSmart_RateLimit_V5` (DynamoDB) |
    | `ip_hmac_key_unavailable` | A chave que protege o IP nos limites não foi lida | Confira o parâmetro da chave no SSM (sem imprimir o valor) |
    | `security_flag_disabled` | A conferência de dono da estação está desligada de propósito | Se não foi você, volte `ENFORCE_DEVICE_OWNERSHIP` para `true` na configuração da função na hora (FLAG-01) |
+   | `config_env_invalid` (segunda versão) | Uma variável numérica da função tem valor inválido ou fora da faixa; a função segue com o valor padrão | A linha traz o nome da variável (nunca o valor): corrija na configuração da função |
+   | `presence_unknown_device_ignored` (segunda versão) | Uma estação com certificado válido, mas sem cadastro, tentou marcar presença; nada foi gravado | Se é uma estação nova, termine o cadastro; se não reconhece o `device_id`, revogue o certificado dela |
+   | `rollup_day_repaired`, `rollup_day_close_failed` (segunda versão) | A conferência diária dos resumos achou diferença no dia anterior e consertou, ou não conseguiu rodar | Consertado: os gráficos já estão certos, mas um lote de leituras se perdeu no caminho (veja os erros da função de resumos). Falhou: ela tenta de novo sozinha; se repetir, [RB-16](rb-16-resumos-da-telemetria.md) |
+   | `authorizer_dependency_unavailable`, `authorizer_internal_error` (segunda versão) | O autorizador não conseguiu conferir o login (chaves do Google fora do ar ou configuração faltando) ou falhou no próprio código; o site mostra "tente de novo" | Fora do ar por minutos: esperar. Depois de um deploy: voltar o código ([RB-08](rb-08-desfazer-deploy-lambda.md)). Não é token recusado, que tem alarme próprio |
 
    Uma linha com `"agrosmart_teste": true` é o teste do próprio alarme (TA-38) e pode ser ignorada.
 

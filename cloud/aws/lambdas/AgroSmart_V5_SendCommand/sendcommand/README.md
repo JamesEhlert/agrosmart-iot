@@ -14,7 +14,7 @@ produção e pouco ganho.
 |---|---|---|
 | `ambiente.py` | Leitura defensiva de variáveis de ambiente | v5.41.0 (onda a) |
 | `regras.py` | Regras puras de identidade e autoria: rota de resgate, *hash* da sessão do convidado, autoria de `command_id`, trava de resgate | v5.41.0 (onda a) |
-| `requisicao.py` | Leitura do evento HTTP (método, cabeçalhos, IP de origem), *hashes* para limites, conversões; desde a v5.43.0, o HMAC do IP (`_hmac_ip`, chave recebida por parâmetro) | v5.41.0 (onda a) |
+| `requisicao.py` | Leitura do evento HTTP (método, cabeçalhos, IP de origem), *hashes* para limites, conversões; desde a v5.43.0, o HMAC do IP (`_hmac_ip`, chave recebida por parâmetro); desde a v5.48.0, a classificação dos erros (`_publish_was_rejected`, `_publish_error_is_transient`, `_is_dependency_error`) e o nome reservado do Firestore (`_is_firestore_reserved_id`) | v5.41.0 (onda a) |
 | `limites.py` | Limites de pedidos: janela por pessoa e por estação, tentativas de resgate por IP, cotas do convidado, balde de LIGAR da estação (RN-006, RN-007, RN-051, RN-052) | v5.42.0 (onda b) |
 | `ota.py` | Versão, assinatura ECDSA conferida no servidor, artefato no S3 com link temporário, prontidão da estação (RN-080 a RN-082) | v5.42.0 (onda b) |
 | `comandos.py` | Prefixos reservados, conflito de idempotência, trava da válvula, tópicos MQTT, código do passe | v5.42.0 (onda b) |

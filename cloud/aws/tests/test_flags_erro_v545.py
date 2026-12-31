@@ -184,7 +184,9 @@ class TestHandlerGravaSoOCodigo(unittest.TestCase):
         mod._check_command_rate_limits = lambda *a, **k: None
         mod._execute_atomic_command_reservation = _reserva
         mod._publish_to_iot_with_retry = _publica
-        mod._firestore_mark_publish_failed_and_rollback_lock = lambda d, c, a, msg: gravado.append(msg)
+        soltou = []
+        mod._firestore_mark_publish_failed_and_rollback_lock = (
+            lambda d, c, a, msg, publish_rejected=False: (gravado.append(msg), soltou.append(publish_rejected)))
 
         evento = {
             "httpMethod": "POST",
@@ -197,9 +199,13 @@ class TestHandlerGravaSoOCodigo(unittest.TestCase):
         with contextlib.redirect_stdout(saida):
             resp = mod.lambda_handler(evento, types.SimpleNamespace(aws_request_id="req-teste"))
 
-        self.assertEqual(resp["statusCode"], 500)
+        # v5.48.0 (ERR-CLASS-01): falha de rede ao publicar é passageira = 503 + Retry-After (antes 500).
+        self.assertEqual(resp["statusCode"], 503)
+        self.assertTrue(resp["headers"].get("Retry-After"))
         self.assertNotIn("ENDERECO-INTERNO", resp["body"])
         self.assertEqual(gravado, ["EndpointConnectionError"])
+        # v5.48.0 (CMD-PUBFAIL-LOCK-01): entrega incerta não solta a reserva.
+        self.assertEqual(soltou, [False])
         # O texto completo continua no log interno, para diagnóstico.
         self.assertIn("send_command_internal_error", saida.getvalue())
 

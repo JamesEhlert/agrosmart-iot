@@ -4,9 +4,32 @@ ARQUIVO: backend/LambdasFuncs/AgroSmart_V5_SendCommand/AgroSmart_V5_SendCommand.
 PROJETO: AgroSmart Precision System (AgroSmart Precision IoT V5)
 RESPONSAVEL PELA ALTERACAO: Revisao de Seguranca (Fase 3 / Parte A — OTA Assinado + Anti-Downgrade)
 DATA DE CRIACAO: 2026-02-18 06:00
-ULTIMA ATUALIZACAO: 2026-12-17T17:00:00Z (UTC)
-VERSAO: v5.47.0 — LIGAR vale 45 s, LIGAR recusado com a estação offline, trava do OTA no download (TB-46 de 16/12)
+ULTIMA ATUALIZACAO: 2026-12-25T03:51:00Z (UTC)
+VERSAO: v5.48.0 — erro de dependência vira 503, reserva solta em publicação recusada, limite do `config` só do titular
 =====================================================================================
+CHANGELOG v5.48.0 (2026-12-25, auditoria das Lambdas de 23/12, pacote `cmd` 5.48.0):
+- ERR-CLASS-01: "não consegui conferir" deixa de virar "sem permissão". DESLIGAR e `config` sem cliente do
+  Firestore respondiam 403 (o LIGAR já dava 503); falha do Firestore na transação da reserva respondia 500.
+  Os dois casos agora respondem 503 com `Retry-After` e `reason="dependency_unavailable"`. Nada é
+  publicado nesses casos (igual a antes): a decisão sobre o DESLIGAR sem Firestore é o CMD-OFF-FS-DEP-01.
+  Publicação que o IoT Core não aceitou por limite, erro interno ou rede também responde 503 (antes 500);
+  o comando fica `publish_failed` e o reenvio do mesmo `command_id` republica dentro da validade.
+- CMD-PUBFAIL-LOCK-01: publicação RECUSADA pela AWS (acesso negado, pedido inválido, limite estourado nas
+  duas tentativas) solta a reserva da válvula na hora, porque o comando não saiu da nuvem. Antes a
+  reserva ficava até vencer (até ~16 min num LIGAR de 15 min) e outro LIGAR recebia 409: o ramo que a
+  soltaria exigia `valve_pending` diferente de True e a reserva nova é sempre `valve_pending=True`.
+  Tempo esgotado e erro interno da AWS (entrega incerta) continuam mantendo a reserva. Mesma lista de
+  códigos do agendador 5.35.0.
+- CMD-CFG-RL-PREAUTH-01: o limite de ajustes por estação (`cfg_dev`, 6 por minuto) deixa de ser gasto
+  pelo pedido de `config` do convidado, que é sempre recusado com 403. Antes, 6 pedidos recusados do
+  convidado deixavam o titular com 429 no minuto. O limite por pessoa do convidado continua valendo.
+- JSON-DEPTH-01: corpo JSON com milhares de níveis (`RecursionError`) responde 400, como qualquer JSON
+  inválido; antes era 500 com log de erro, inclusive na rota anônima `/demo/claim`.
+- DEMO-CLAIM-SLEEP-01: no resgate do passe, o limite por IP é gasto ANTES da conferência do `device_id`.
+  Antes, pedido anônimo com `device_id` inválido dormia 0,35 s sem gastar o limite.
+- INPUT-TYPES-01 (nota da Ack 5.38.0): `command_id` no formato `__x__` (nome que o Firestore reserva)
+  é recusado com 400 em vez de falhar na gravação.
+- O campo `fw_backend` do log volta a dizer a versão certa (estava parado em `v5.46.1`).
 CHANGELOG v5.47.0 (2026-12-16, TB-46 do OTA 5.33.3 → 5.34.0):
 - CMD-TTL-ON-01: o LIGAR passa a valer `COMMAND_TTL_ON_SECONDS` (padrão 45 s, faixa 20..120) em vez dos
   120 s de `COMMAND_TTL_SECONDS` (que continua valendo para DESLIGAR, config e OTA). No TB-46 o titular
@@ -309,6 +332,11 @@ from sendcommand.requisicao import (  # noqa: E402,F401
     _get_http_method,
     _hash_rate_subject,
     _hmac_ip,
+    _is_dependency_error,
+    _is_firestore_reserved_id,
+    _publish_error_is_transient,
+    _publish_rejected_aws_codes,
+    _publish_was_rejected,
     _rate_limited_message,
     _safe_error_code,
     _sha256_ip,
@@ -398,7 +426,7 @@ def _log(level: str, event_name: str, **fields: Any) -> None:
     payload = {
         "level": lvl_upper,
         "component": "SendCommand",
-        "fw_backend": "v5.46.1",
+        "fw_backend": "v5.48.0",
         "event_name": event_name,
         "elapsed_ms": elapsed_ms,
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -448,6 +476,8 @@ COMMAND_TTL_SECONDS = _env_int("COMMAND_TTL_SECONDS", 120, min_val=10)
 # v5.47.0 (CMD-TTL-ON-01): validade própria do LIGAR (o DESLIGAR, config e OTA seguem COMMAND_TTL_SECONDS).
 COMMAND_TTL_ON_SECONDS = _env_int("COMMAND_TTL_ON_SECONDS", 45, min_val=20, max_val=120)
 PENDING_RETRY_AFTER_SEC = _env_int("PENDING_RETRY_AFTER_SEC", 30, min_val=1)
+# v5.48.0 (ERR-CLASS-01): espera sugerida quando o Firestore não respondeu (503 + Retry-After).
+DEPENDENCY_RETRY_AFTER_SEC = 5
 STALE_LOCK_GRACE_SEC = _env_int("STALE_LOCK_GRACE_SEC", 15, min_val=0)
 OTA_LOCK_TTL_SECONDS = _env_int("OTA_LOCK_TTL_SECONDS", 300, min_val=30)
 # v5.47.0 (OTA-LOCK-TTL-01): download confirmado (status=started) trava até started_epoch + este prazo
@@ -1650,19 +1680,17 @@ def _handle_claim_demo_pass(
       - Envia `Cache-Control: no-store`, atualiza `demo_view/current` e zera cota Demo;
       - Executa rollback compensatório caso `create_custom_token` falhe.
     """
-    device_id = str(body.get("device_id") or "").strip()
-    if not device_id or not DEVICE_ID_RE.match(device_id):
-        time.sleep(CLAIM_REJECTION_DELAY_SEC)
-        return build_response(
-            400,
-            {"message": "Informe um identificador de estação (device_id) válido."},
-            event,
-            extra_headers=_NO_STORE_HEADERS,
-        )
-    _current_device_id.set(device_id)
-
+    # v5.48.0 (DEMO-CLAIM-SLEEP-01): o limite por IP é gasto antes de qualquer outra conferência; o
+    # pedido com `device_id` inválido também conta (antes ele dormia 0,35 s sem gastar nada).
     source_ip = _extract_source_ip(event)
-    if not _consume_ip_claim_attempt(source_ip):
+    ip_budget_ok = _consume_ip_claim_attempt(source_ip)
+
+    device_id = str(body.get("device_id") or "").strip()
+    device_id_ok = bool(device_id) and bool(DEVICE_ID_RE.match(device_id))
+    if device_id_ok:
+        _current_device_id.set(device_id)
+
+    if not ip_budget_ok:
         _log("WARN", "demo_pass_claim_ip_budget_exhausted", ip_hash=_hash_ip(source_ip))
         time.sleep(CLAIM_REJECTION_DELAY_SEC)
         return build_response(
@@ -1672,6 +1700,15 @@ def _handle_claim_demo_pass(
             },
             event,
             extra_headers={**_NO_STORE_HEADERS, "Retry-After": "60"},
+        )
+
+    if not device_id_ok:
+        time.sleep(CLAIM_REJECTION_DELAY_SEC)
+        return build_response(
+            400,
+            {"message": "Informe um identificador de estação (device_id) válido."},
+            event,
+            extra_headers=_NO_STORE_HEADERS,
         )
 
     if ignore_auth_header:
@@ -2171,10 +2208,10 @@ def _execute_atomic_command_reservation(
 
     db = _get_firestore()
     if db is None:
-        if action in ("on", "ota"):
+        # v5.48.0 (ERR-CLASS-01): sem o Firestore não dá para conferir a posse. Isso é "indisponível"
+        # (503, tente de novo), não "sem permissão" (403), também para DESLIGAR e `config`.
+        if action in ("on", "ota") or enforce_ownership:
             return ("unavailable", "firestore_unavailable", None, now_epoch, default_expires_epoch, None)
-        if enforce_ownership:
-            return ("forbidden", "firestore_unavailable", None, now_epoch, default_expires_epoch, None)
         return ("proceed", None, None, now_epoch, default_expires_epoch, None)
 
     now_server = firestore.SERVER_TIMESTAMP
@@ -2568,12 +2605,16 @@ def _execute_atomic_command_reservation(
 
 
 def _firestore_mark_publish_failed_and_rollback_lock(
-    device_id: str, command_id: str, action: str, message: str
+    device_id: str, command_id: str, action: str, message: str, *, publish_rejected: bool = False
 ) -> None:
     """
     Registra falha de publicação sem sobrescrever um ACK já processado.
     Nota de segurança (A2c): a cota `demo_on_seconds_used` não é devolvida em
     `publish_failed` (decisão conservadora).
+
+    v5.48.0 (CMD-PUBFAIL-LOCK-01): com `publish_rejected=True` (a AWS recusou o pedido: o comando com
+    certeza não saiu da nuvem) a reserva da válvula deste comando é solta na hora. Entrega incerta
+    (tempo esgotado, erro interno) mantém a reserva, como antes.
     """
     db = _get_firestore()
     if db is None:
@@ -2609,7 +2650,24 @@ def _firestore_mark_publish_failed_and_rollback_lock(
         dev_dict = snap.to_dict() or {}
         if action == "on":
             state = dev_dict.get("state") or {}
-            if state.get("current_command_id") == command_id and state.get("valve_pending") is not True:
+            cleared_state = None
+            if (
+                publish_rejected
+                and state.get("current_command_id") == command_id
+                and state.get("valve_open") is not True
+            ):
+                cleared_state = {
+                    "valve_open": False,
+                    "valve_pending": False,
+                    "reservation_expires_epoch": 0,
+                    "reserved_epoch": 0,
+                    "valve_origin": None,
+                    "current_command_id": None,
+                    "valve_ends_at": now_server,
+                    "confirmation_source": "publish_rejected",
+                    "execution_evidence": "not_published",
+                }
+            elif state.get("current_command_id") == command_id and state.get("valve_pending") is not True:
                 cleared_state = {
                     "valve_open": False,
                     "valve_origin": None,
@@ -2617,6 +2675,7 @@ def _firestore_mark_publish_failed_and_rollback_lock(
                     "reserved_epoch": 0,
                     "valve_ends_at": now_server,
                 }
+            if cleared_state is not None:
                 transaction.set(device_ref, {"state": cleared_state}, merge=True)
                 if demo_view_snap.exists:
                     transaction.set(
@@ -2647,7 +2706,8 @@ def _firestore_mark_publish_failed_and_rollback_lock(
     try:
         tx = db.transaction()
         _tx_rollback(tx)
-        _log("INFO", "lock_rolled_back_transactional", device_id=device_id, command_id=command_id)
+        _log("INFO", "lock_rolled_back_transactional", device_id=device_id, command_id=command_id,
+             publish_rejected=bool(publish_rejected))
     except Exception as e:
         _log("WARN", "firestore_rollback_tx_error", device_id=device_id, command_id=command_id, error=str(e))
 
@@ -2747,7 +2807,7 @@ def validate_and_build_command(
                 command_id_prefix=clean_body_command_id[:16],
             )
             raise ValueError("command_id usa prefixo reservado pelo servidor.")
-        if not COMMAND_ID_RE.match(clean_body_command_id):
+        if not COMMAND_ID_RE.match(clean_body_command_id) or _is_firestore_reserved_id(clean_body_command_id):
             raise ValueError("command_id inválido (máximo de 47 caracteres alfanuméricos)")
 
     clean_idempotency_key = (
@@ -2769,7 +2829,7 @@ def validate_and_build_command(
         else:
             command_id = f"cmd-{uuid.uuid4().hex[:24]}"
 
-    if not COMMAND_ID_RE.match(command_id):
+    if not COMMAND_ID_RE.match(command_id) or _is_firestore_reserved_id(command_id):
         raise ValueError("command_id inválido (máximo de 47 caracteres alfanuméricos)")
 
     user_ctx = {"user_id": resolved_auth["user_id"]} if resolved_auth.get("user_id") else {}
@@ -3184,30 +3244,54 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
                 "signed": bool(payload.get("sig") and payload.get("sig_alg")),
             }
 
-        (
-            outcome,
-            detail,
-            cancel_target_id,
-            effective_issued_at,
-            effective_expires_at,
-            limit_retry_after,
-        ) = _execute_atomic_command_reservation(
-            device_id=device_id,
-            command_id=payload["command_id"],
-            action=action,
-            duration=payload["duration"],
-            origin=payload.get("origin", "manual"),
-            user_id=user_id,
-            topics=topics,
-            request_id=request_id,
-            enforce_ownership=ENFORCE_DEVICE_OWNERSHIP,
-            ota_metadata=ota_meta_for_firestore,
-            config_metadata=config_meta_for_firestore,
-            command_expires_epoch=payload["expires_at"],
-            caller_demo_sid=caller_demo_sid,
-            caller_demo_device_id=auth_details.get("demo_device_id", ""),
-            caller_is_demo_jwt=caller_is_demo_jwt,
-        )
+        try:
+            (
+                outcome,
+                detail,
+                cancel_target_id,
+                effective_issued_at,
+                effective_expires_at,
+                limit_retry_after,
+            ) = _execute_atomic_command_reservation(
+                device_id=device_id,
+                command_id=payload["command_id"],
+                action=action,
+                duration=payload["duration"],
+                origin=payload.get("origin", "manual"),
+                user_id=user_id,
+                topics=topics,
+                request_id=request_id,
+                enforce_ownership=ENFORCE_DEVICE_OWNERSHIP,
+                ota_metadata=ota_meta_for_firestore,
+                config_metadata=config_meta_for_firestore,
+                command_expires_epoch=payload["expires_at"],
+                caller_demo_sid=caller_demo_sid,
+                caller_demo_device_id=auth_details.get("demo_device_id", ""),
+                caller_is_demo_jwt=caller_is_demo_jwt,
+            )
+        except Exception as reservation_exc:
+            # v5.48.0 (ERR-CLASS-01): o Firestore falhou na transação da reserva. Nada foi publicado; a
+            # resposta certa é "tente de novo" (503 + Retry-After), não 500. O reenvio com o mesmo
+            # `command_id` é seguro (idempotência). Erro que não é do Firestore segue para o 500.
+            if not _is_dependency_error(reservation_exc):
+                raise
+            _log(
+                "ERROR",
+                "command_reservation_dependency_error",
+                command_id=payload["command_id"],
+                action=action,
+                error_code=_safe_error_code(reservation_exc),
+            )
+            return build_response(
+                503,
+                {
+                    "message": "Serviço temporariamente indisponível. Tente de novo em instantes.",
+                    "reason": "dependency_unavailable",
+                    "retry_after_sec": DEPENDENCY_RETRY_AFTER_SEC,
+                },
+                event,
+                extra_headers={"Retry-After": str(DEPENDENCY_RETRY_AFTER_SEC)},
+            )
 
         payload["issued_at"] = effective_issued_at
         payload["expires_at"] = effective_expires_at
@@ -3217,8 +3301,16 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
         }
 
         if outcome == "unavailable":
+            # v5.48.0 (ERR-CLASS-01): mesma resposta para LIGAR, OTA, DESLIGAR e `config`, com Retry-After.
             return build_response(
-                503, {"message": "Estação indisponível para reservar o comando."}, event
+                503,
+                {
+                    "message": "Estação indisponível para reservar o comando.",
+                    "reason": "dependency_unavailable",
+                    "retry_after_sec": DEPENDENCY_RETRY_AFTER_SEC,
+                },
+                event,
+                extra_headers={"Retry-After": str(DEPENDENCY_RETRY_AFTER_SEC)},
             )
 
         if outcome == "forbidden":
@@ -3516,14 +3608,31 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
         _log("ERROR", "send_command_internal_error", error_type=type(e).__name__, error=str(e))
         try:
             if locals().get("publish_attempted", False):
+                publish_error_code = _safe_error_code(e)  # v5.45.0 (ERR-LEAK-01): nunca o texto da exceção
                 _firestore_mark_publish_failed_and_rollback_lock(
                     payload["device_id"],
                     payload["command_id"],
                     payload["action"],
-                    _safe_error_code(e),  # v5.45.0 (ERR-LEAK-01): nunca o texto da exceção
+                    publish_error_code,
+                    # v5.48.0 (CMD-PUBFAIL-LOCK-01): recusa certa da AWS solta a reserva da válvula
+                    publish_rejected=_publish_was_rejected(publish_error_code),
                 )
         except Exception:
             pass
+
+        # v5.48.0 (ERR-CLASS-01): o IoT Core não aceitou a publicação agora (limite, erro interno, rede).
+        # O reenvio do mesmo `command_id` é seguro, então a resposta é 503 + Retry-After, não 500.
+        if locals().get("publish_attempted", False) and _publish_error_is_transient(_safe_error_code(e)):
+            return build_response(
+                503,
+                {
+                    "message": "Serviço temporariamente indisponível. Tente de novo em instantes.",
+                    "reason": "dependency_unavailable",
+                    "retry_after_sec": DEPENDENCY_RETRY_AFTER_SEC,
+                },
+                event,
+                extra_headers={"Retry-After": str(DEPENDENCY_RETRY_AFTER_SEC)},
+            )
 
         return build_response(
             500,

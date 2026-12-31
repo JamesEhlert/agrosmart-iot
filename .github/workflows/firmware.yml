@@ -240,7 +240,13 @@ jobs:
           BIN=".pio/build/$ENV_NAME/firmware.bin"
           VER=$(sed -nE 's/.*-D SUP_VERSION=\\"([0-9.]+)\\".*/\1/p' platformio.ini | head -1)
           [ -n "$VER" ] || { echo "::error::SUP_VERSION not found in platformio.ini"; exit 1; }
-          grep -aqF "$VER" "$BIN" || { echo "::error::SUP_VERSION $VER not found in the image"; exit 1; }
+          # SUP-VER-01: the version is only used by the boot log, and the field build compiles the log out (SUP_LOG=0),
+          # so its image has no version text. Each build is checked for what it must, or must not, contain.
+          if [ "$ENV_NAME" = "supermini-bancada" ]; then
+            grep -aqF "$VER" "$BIN" || { echo "::error::SUP_VERSION $VER not found in the bench image"; exit 1; }
+          elif grep -aqF "AgroSmart supervisor C3" "$BIN"; then
+            echo "::error::the field image carries the bench boot log"; exit 1
+          fi
           {
             echo "### Supervisor build: $ENV_NAME"
             echo "| Item | Value |"

@@ -52,6 +52,9 @@ suite_nuvem() {
   set -e
   python3 -m py_compile cloud/aws/lambdas/*/*.py
   node --check cloud/aws/lambdas/AgroSmart_Firebase_Authorizer/AgroSmart_Firebase_Authorizer.mjs
+  # auth 5.34.0: testes de comportamento do autorizador (a biblioteca jose vem do package-lock.json)
+  ( cd cloud/aws/lambdas/AgroSmart_Firebase_Authorizer && { [ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund; } )
+  node --test cloud/aws/tests/authorizer/authorizer_v534.test.mjs
   python3 -B -m unittest discover -s cloud/aws/tests -p 'test_*.py'
   python3 -B -m pytest -q -p no:cacheprovider cloud/aws/tests/caracterizacao
 }

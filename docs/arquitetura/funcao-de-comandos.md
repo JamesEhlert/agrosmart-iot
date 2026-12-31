@@ -148,8 +148,10 @@ Cada passo pode encerrar a chamada com uma resposta clara, sem efeito colateral 
 - estação que não existe: **404**;
 - conflito (o mesmo `command_id` com dados diferentes, ou a válvula presa a outro comando): **409**;
 - acima do limite: **429**, com o tempo de espera;
-- Firestore ou IoT fora do ar: **503**, sem efeito pela metade;
-- falha ao publicar: a reserva é desfeita, para o comando poder ser tentado de novo.
+- Firestore ou IoT fora do ar: **503** com `Retry-After` e `reason: dependency_unavailable`, sem efeito pela metade
+  (desde a 5.48.0 isso vale também para DESLIGAR e configuração, que antes respondiam 403);
+- falha ao publicar: se a nuvem **recusou** o pedido, a reserva da válvula é solta na hora; se a entrega ficou
+  incerta (tempo esgotado, erro interno), a reserva fica até vencer e o mesmo `command_id` pode ser repetido.
 
 A confirmação de que a válvula abriu **não** passa por aqui: vem da estação para a função de ACK
 ([ADR 0002](../adr/0002-idempotent-commands-with-durable-ack.md)).

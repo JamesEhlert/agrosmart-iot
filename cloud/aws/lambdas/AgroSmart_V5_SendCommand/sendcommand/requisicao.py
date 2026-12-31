@@ -97,6 +97,53 @@ def _safe_error_code(exc: BaseException) -> str:
     return f"{nome}:{codigo}" if codigo else nome
 
 
+def _publish_rejected_aws_codes() -> frozenset[str]:
+    """v5.48.0 (CMD-PUBFAIL-LOCK-01): respostas em que a AWS RECUSOU o pedido de publicação, ou seja, o
+    comando com certeza não saiu da nuvem. Erro interno e tempo esgotado ficam de fora (entrega incerta).
+    Mesma lista do agendador 5.35.0 (modelo `iot-data` do botocore)."""
+    return frozenset({
+        "ForbiddenException",
+        "AccessDeniedException",
+        "UnauthorizedException",
+        "InvalidRequestException",
+        "MethodNotAllowedException",
+        "ThrottlingException",
+    })
+
+
+def _publish_was_rejected(error_code: Any) -> bool:
+    """True quando o código (de `_safe_error_code`, ex. `ClientError:ForbiddenException`) é uma recusa certa."""
+    partes = str(error_code or "").split(":", 1)
+    return len(partes) == 2 and partes[1] in _publish_rejected_aws_codes()
+
+
+def _publish_error_is_transient(error_code: Any) -> bool:
+    """v5.48.0 (ERR-CLASS-01): True quando o código de `_safe_error_code` indica falha passageira do IoT
+    Core ou da rede (o cliente pode tentar de novo)."""
+    partes = str(error_code or "").split(":", 1)
+    if len(partes) == 2:
+        return partes[1] in ("ThrottlingException", "InternalFailureException", "ServiceUnavailableException")
+    return partes[0] in ("EndpointConnectionError", "ConnectTimeoutError", "ReadTimeoutError", "ConnectionClosedError")
+
+
+def _is_dependency_error(exc: BaseException) -> bool:
+    """v5.48.0 (ERR-CLASS-01): True quando a exceção veio do Firestore/Google (serviço fora, prazo, limite),
+    não do nosso código. A conferência é pelo módulo e pelo nome da classe, sem importar a biblioteca aqui."""
+    tipo = type(exc)
+    modulo = str(getattr(tipo, "__module__", "") or "")
+    return modulo.startswith(("google.", "grpc")) or tipo.__name__ in (
+        "ServiceUnavailable", "DeadlineExceeded", "InternalServerError", "Aborted", "ResourceExhausted",
+        "Unavailable", "RetryError", "GatewayTimeout", "BadGateway", "TooManyRequests", "Cancelled", "Unknown",
+        "TransportError", "DefaultCredentialsError", "RefreshError",
+    )
+
+
+def _is_firestore_reserved_id(doc_id: Any) -> bool:
+    """True para `__x__`: o Firestore reserva nomes de documento que começam e terminam com dois sublinhados."""
+    texto = str(doc_id or "")
+    return len(texto) >= 4 and texto.startswith("__") and texto.endswith("__")
+
+
 def _hash_rate_subject(raw: str) -> str:
     """Identificador estável e curto para a chave do limite (nunca grava o UID por inteiro)."""
     return hashlib.sha256(str(raw).encode("utf-8")).hexdigest()[:16]
